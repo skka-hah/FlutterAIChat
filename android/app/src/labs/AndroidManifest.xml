@@ -7,6 +7,11 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
 
+    <!-- Labs-only phone control (OS Agent) permissions (never merged into Standard). -->
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />
+
     <application android:networkSecurityConfig="@xml/dsh_network_security_config">
         <receiver
             android:name=".LabsPersonalTaskAlarmReceiver"
@@ -22,5 +27,27 @@
             android:name=".LabsPersonalTaskExecutionService"
             android:exported="false"
             android:foregroundServiceType="dataSync" />
+
+        <service
+            android:name="com.skka.ai_chat.phone.android.LabsPhoneA11yService"
+            android:label="@string/labs_phone_a11y_service_label"
+            android:exported="true"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/labs_phone_accessibility_config" />
+        </service>
+
+        <service
+            android:name="com.skka.ai_chat.phone.android.LabsPhoneForegroundService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="User-authorized on-device cross-app agent execution" />
+        </service>
     </application>
 </manifest>

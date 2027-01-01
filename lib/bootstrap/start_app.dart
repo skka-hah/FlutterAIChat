@@ -4,6 +4,7 @@ import 'package:ai_chat/models/chat_turn.dart';
 import 'package:ai_chat/bootstrap/app_bootstrap_scope.dart';
 import 'package:ai_chat/bootstrap/app_runtime.dart';
 import 'package:ai_chat/bootstrap/bootstrap_startup_probe.dart';
+import 'package:ai_chat/bootstrap/product_composition.dart';
 import 'package:ai_chat/bootstrap/runtime_host_services.dart';
 import 'package:ai_chat/constants/route_constant.dart';
 import 'package:ai_chat/pages/component_motion_debug_page.dart';
@@ -73,6 +74,7 @@ import 'package:ai_chat/services/skills/github_skill_fetcher.dart';
 import 'package:ai_chat/services/skills/explicit_skill_invocation_parser.dart';
 import 'package:ai_chat/services/skills/github_skill_source_resolver.dart';
 import 'package:ai_chat/tools/adapters/tool_host_adapters.dart';
+import 'package:ai_chat/tools/core/tool_handler.dart';
 import 'package:ai_chat/tools/default_tool_runtime_registry.dart';
 import 'package:ai_chat/tools/handlers/artifact_source_publisher.dart';
 import 'package:ai_chat/tools/handlers/assistant_task_tool_handlers.dart';
@@ -256,6 +258,8 @@ Future<AppRuntime> _initializeRuntime(
   }
   final turnStepRepository = ChatTurnStepRepository(storage);
   final webSearchCache = WebSearchCache();
+  // Warm up optional product tool providers during bootstrap (no-op in Standard).
+  container.read(productToolHandlersProvider);
 
   TurnHarness createTurnHarness(int groupId) {
     final (:llm, :budget) = createModelServices();
@@ -336,6 +340,43 @@ Future<AppRuntime> _initializeRuntime(
     final remoteMcpHandlersByName = {
       for (final handler in remoteMcpHandlers) handler.runtimeToolName: handler,
     };
+    final productToolsFactory = container.read(productToolHandlersProvider);
+    final productTurnCleanup = container.read(productTurnCleanupProvider);
+    final productSessionId = 'group_$groupId';
+    final productRunId = owner == null ? '' : 'run_${owner.runId}';
+    final productToolHandlers =
+        owner == null || groupId <= 0 || productToolsFactory == null
+            ? const <ToolHandler>[]
+            : productToolsFactory(
+                groupId: groupId,
+                sessionId: productSessionId,
+                runId: productRunId,
+                ownerActive: ownsExecution,
+                ownerCancellation: owner.cancellationRequested,
+              );
+    if (owner != null && groupId > 0 && productTurnCleanup != null) {
+      var cleanedUp = false;
+      void triggerProductCleanup() {
+        if (cleanedUp) return;
+        cleanedUp = true;
+        unawaited(
+          productTurnCleanup(
+            sessionId: productSessionId,
+            runId: productRunId,
+          ).catchError((Object _) {}),
+        );
+      }
+
+      unawaited(
+        owner.cancellationRequested.then<void>((_) => triggerProductCleanup()),
+      );
+      unawaited(
+        owner.done.then<void>(
+          (_) => triggerProductCleanup(),
+          onError: (Object _) => triggerProductCleanup(),
+        ),
+      );
+    }
     final publisher = hostServices.artifactFileStorageService == null
         ? null
         : ArtifactSourcePublisher(
@@ -385,6 +426,7 @@ Future<AppRuntime> _initializeRuntime(
       applicationPublisher: publisher,
       deepWikiStructureHandler: deepWikiHandler,
       remoteMcpHandlers: remoteMcpHandlers,
+      extraHandlers: productToolHandlers,
       delegateAssistantTaskHandler: !assistantHome
           ? null
           : DelegateAssistantTaskToolHandler(

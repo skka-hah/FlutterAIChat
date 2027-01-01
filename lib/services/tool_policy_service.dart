@@ -115,6 +115,13 @@ class ToolPolicyService {
     if (tool.requiresExplicitApproval) {
       return _buildToolAccess(tool, ToolPolicyDecision.requireConfirmation);
     }
+    // Phone control tools enforce their own native per-action safety gate and
+    // overlay confirmation card on Android, so Flutter chat-card confirmation
+    // would double-prompt while another app is in the foreground. Blocked
+    // tools and explicit per-call approvals above remain strictly enforced.
+    if (tool.name.startsWith('phone_')) {
+      return _buildToolAccess(tool, ToolPolicyDecision.autoRun);
+    }
     final trustedTools = await _repository.getTrustedToolNames();
     if (trustedTools.contains(tool.name)) {
       Logger.i(

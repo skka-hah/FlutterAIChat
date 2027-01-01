@@ -1,0 +1,491 @@
+import 'dart:async';
+
+import 'package:ai_chat/labs/phone/labs_phone_channel.dart';
+import 'package:ai_chat/labs/phone/labs_phone_models.dart';
+import 'package:ai_chat/labs/phone/labs_phone_providers.dart';
+import 'package:ai_chat/labs/phone/labs_phone_settings.dart';
+import 'package:ai_chat/labs/phone/labs_phone_settings_page.dart';
+import 'package:ai_chat/theme/app_theme.dart';
+import 'package:ai_chat/widgets/shared/app_compact_switch.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+class _FakePhoneControlChannel implements LabsPhoneChannel {
+  _FakePhoneControlChannel({required this.status});
+
+  LabsPhoneStatus status;
+  final List<LabsPhoneSettingsTarget> openedTargets =
+      <LabsPhoneSettingsTarget>[];
+  final List<LabsPhonePolicies> savedPolicies = <LabsPhonePolicies>[];
+  int stopCount = 0;
+  int selfCheckCalls = 0;
+  Completer<LabsPhoneSelfCheckReport>? pendingSelfCheck;
+  LabsPhoneSelfCheckReport nextSelfCheck = const LabsPhoneSelfCheckReport(
+    ok: true,
+    checks: [
+      LabsPhoneSelfCheckItem(
+        id: 'a11y',
+        title: '无障碍树',
+        passed: true,
+        detail: '已读取当前窗口节点',
+      ),
+      LabsPhoneSelfCheckItem(
+        id: 'ocr',
+        title: '离线中文 OCR',
+        passed: true,
+        detail: 'ML Kit 中文识别可用',
+      ),
+      LabsPhoneSelfCheckItem(
+        id: 'overlay',
+        title: '悬浮窗',
+        passed: false,
+        detail: '未授予悬浮窗权限',
+      ),
+    ],
+  );
+  final StreamController<Map<String, dynamic>> eventController =
+      StreamController<Map<String, dynamic>>.broadcast();
+
+  @override
+  Future<LabsPhoneStatus> getStatus() async => status;
+
+  @override
+  Future<LabsPhoneStatus> setEnabled(bool enabled) async {
+    status = status.copyWith(enabled: enabled);
+    return status;
+  }
+
+  @override
+  Future<LabsPhonePolicyUpdateResult> setPolicies(
+    LabsPhonePolicies policies,
+  ) async {
+    savedPolicies.add(policies);
+    status = status.copyWith(policies: policies);
+    return LabsPhonePolicyUpdateResult(ok: true, status: status);
+  }
+
+  @override
+  Future<bool> openSettings(LabsPhoneSettingsTarget target) async {
+    openedTargets.add(target);
+    return true;
+  }
+
+  @override
+  Future<LabsPhoneSelfCheckReport> runSelfCheck() async {
+    selfCheckCalls++;
+    if (pendingSelfCheck != null) {
+      return pendingSelfCheck!.future;
+    }
+    return nextSelfCheck;
+  }
+
+  @override
+  Future<LabsPhoneToolResponse> executeTool({
+    required String tool,
+    required Map<String, dynamic> arguments,
+    required String sessionId,
+    required String runId,
+    required String callId,
+  }) async =>
+      const LabsPhoneToolResponse(ok: true, text: 'ok');
+
+  @override
+  Future<bool> endRun({
+    required String sessionId,
+    required String runId,
+  }) async =>
+      true;
+
+  @override
+  Future<bool> stopActiveTask() async {
+    stopCount++;
+    status = status.copyWith(
+      activeTask: false,
+      paused: false,
+      interrupted: true,
+      clearForegroundPackage: true,
+    );
+    return true;
+  }
+
+  @override
+  Future<bool> resumeHandoff() async => true;
+
+  @override
+  Future<bool> submitInterjection(String text) async => true;
+
+  @override
+  Stream<Map<String, dynamic>> events() => eventController.stream;
+
+  Future<void> dispose() => eventController.close();
+}
+
+Future<void> _pumpHost(
+  WidgetTester tester, {
+  required _FakePhoneControlChannel channel,
+  required Widget home,
+  Size surfaceSize = const Size(390, 844),
+}) async {
+  await tester.binding.setSurfaceSize(surfaceSize);
+  addTearDown(() => tester.binding.setSurfaceSize(null));
+  await tester.pumpWidget(
+    ProviderScope(
+      overrides: [
+        labsPhoneChannelProvider.overrideWithValue(channel),
+      ],
+      child: MaterialApp(
+        theme: AppTheme.light(),
+        home: home,
+      ),
+    ),
+  );
+  await tester.pumpAndSettle();
+}
+
+Future<void> _scrollAndTap(WidgetTester tester, Finder target) async {
+  await Scrollable.ensureVisible(tester.element(target), alignment: 0.45);
+  await tester.pumpAndSettle();
+  await tester.tap(target);
+}
+
+void main() {
+  group('LabsPhoneSettings overview', () {
+    testWidgets('shows ready state and opens LabsPhoneSettingsPage on tap',
+        (tester) async {
+      final channel = _FakePhoneControlChannel(
+        status: const LabsPhoneStatus(
+          supported: true,
+          enabled: true,
+          a11yState: LabsA11yState.connected,
+          overlayGranted: true,
+          notificationGranted: true,
+          batteryOptimizationIgnored: true,
+          sdkInt: 35,
+        ),
+      );
+      addTearDown(channel.dispose);
+
+      await _pumpHost(
+        tester,
+        channel: channel,
+        home: const Scaffold(
+          body: Padding(
+            padding: EdgeInsets.all(16),
+            child: LabsPhoneSettings(),
+          ),
+        ),
+      );
+
+      expect(find.text('手机操控 (OS Agent)'), findsOneWidget);
+      expect(find.text('已就绪'), findsOneWidget);
+      expect(find.text('无障碍与悬浮窗已就绪'), findsOneWidget);
+      expect(find.byKey(const ValueKey('labs-phone-inline-stop-button')),
+          findsNothing);
+
+      await tester.tap(find.byKey(const ValueKey('labs-phone-settings-entry')));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(LabsPhoneSettingsPage), findsOneWidget);
+      expect(find.text('权限准备清单'), findsOneWidget);
+    });
+
+    testWidgets('shows a11y killed warning when enabled_not_connected',
+        (tester) async {
+      final channel = _FakePhoneControlChannel(
+        status: const LabsPhoneStatus(
+          supported: true,
+          enabled: true,
+          a11yState: LabsA11yState.enabledNotConnected,
+          overlayGranted: true,
+        ),
+      );
+      addTearDown(channel.dispose);
+
+      await _pumpHost(
+        tester,
+        channel: channel,
+        home: const Scaffold(
+          body: Padding(
+            padding: EdgeInsets.all(16),
+            child: LabsPhoneSettings(),
+          ),
+        ),
+      );
+
+      expect(find.text('需授权'), findsOneWidget);
+      expect(find.text('无障碍服务已被系统回收，请重新开启'), findsOneWidget);
+    });
+
+    testWidgets('shows inline emergency stop when task is active',
+        (tester) async {
+      final channel = _FakePhoneControlChannel(
+        status: const LabsPhoneStatus(
+          supported: true,
+          enabled: true,
+          a11yState: LabsA11yState.connected,
+          overlayGranted: true,
+          activeTask: true,
+          foregroundPackage: 'com.sankuai.meituan',
+        ),
+      );
+      addTearDown(channel.dispose);
+
+      await _pumpHost(
+        tester,
+        channel: channel,
+        home: const Scaffold(
+          body: Padding(
+            padding: EdgeInsets.all(16),
+            child: LabsPhoneSettings(),
+          ),
+        ),
+      );
+
+      expect(find.text('执行中'), findsOneWidget);
+      final stopButton =
+          find.byKey(const ValueKey('labs-phone-inline-stop-button'));
+      expect(stopButton, findsOneWidget);
+
+      await tester.tap(stopButton);
+      await tester.pumpAndSettle();
+
+      expect(channel.stopCount, 1);
+      expect(find.byKey(const ValueKey('labs-phone-inline-stop-button')),
+          findsNothing);
+      expect(find.text('已就绪'), findsOneWidget);
+    });
+  });
+
+  group('LabsPhoneSettingsPage', () {
+    testWidgets(
+        'renders permission states, distinguishes a11y killed, and opens system settings',
+        (tester) async {
+      final channel = _FakePhoneControlChannel(
+        status: const LabsPhoneStatus(
+          supported: true,
+          enabled: true,
+          a11yState: LabsA11yState.enabledNotConnected,
+          overlayGranted: false,
+          notificationGranted: false,
+          batteryOptimizationIgnored: false,
+        ),
+      );
+      addTearDown(channel.dispose);
+
+      await _pumpHost(
+        tester,
+        channel: channel,
+        home: const LabsPhoneSettingsPage(),
+      );
+
+      expect(find.text('已开启但被回收'), findsOneWidget);
+      expect(find.text('未授权'), findsOneWidget);
+      expect(find.text('未开启'), findsOneWidget);
+      expect(find.text('未设置'), findsOneWidget);
+
+      for (final (key, expectedTarget) in [
+        ('labs-phone-perm-accessibility', LabsPhoneSettingsTarget.accessibility),
+        ('labs-phone-perm-overlay', LabsPhoneSettingsTarget.overlay),
+        ('labs-phone-perm-notifications', LabsPhoneSettingsTarget.notifications),
+        ('labs-phone-perm-battery', LabsPhoneSettingsTarget.battery),
+      ]) {
+        final target = find.byKey(ValueKey(key));
+        await _scrollAndTap(tester, target);
+        await tester.pumpAndSettle();
+        expect(channel.openedTargets.last, expectedTarget);
+      }
+    });
+
+    testWidgets('runs self-check and renders pass/fail diagnostic items',
+        (tester) async {
+      final completer = Completer<LabsPhoneSelfCheckReport>();
+      final channel = _FakePhoneControlChannel(
+        status: const LabsPhoneStatus(
+          supported: true,
+          enabled: true,
+          a11yState: LabsA11yState.connected,
+          overlayGranted: false,
+        ),
+      )..pendingSelfCheck = completer;
+      addTearDown(channel.dispose);
+
+      await _pumpHost(
+        tester,
+        channel: channel,
+        home: const LabsPhoneSettingsPage(),
+      );
+
+      final button = find.byKey(const ValueKey('labs-phone-self-check-button'));
+      await _scrollAndTap(tester, button);
+      await tester.pump();
+
+      expect(channel.selfCheckCalls, 1);
+      expect(find.text('正在自检'), findsOneWidget);
+
+      completer.complete(
+        const LabsPhoneSelfCheckReport(
+          ok: false,
+          checks: [
+            LabsPhoneSelfCheckItem(
+              id: 'a11y',
+              title: '无障碍树',
+              passed: true,
+              detail: '节点读取正常',
+            ),
+            LabsPhoneSelfCheckItem(
+              id: 'overlay',
+              title: '悬浮窗',
+              passed: false,
+              detail: '未授予悬浮窗权限',
+            ),
+          ],
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const ValueKey('labs-phone-self-check-report')),
+          findsOneWidget);
+      expect(find.text('存在异常'), findsOneWidget);
+      expect(find.text('无障碍树'), findsOneWidget);
+      expect(find.text('节点读取正常'), findsOneWidget);
+      expect(find.text('未授予悬浮窗权限'), findsOneWidget);
+    });
+
+    testWidgets('updates auto-dismiss and package lists via management sheet',
+        (tester) async {
+      final channel = _FakePhoneControlChannel(
+        status: const LabsPhoneStatus(
+          supported: true,
+          enabled: true,
+          a11yState: LabsA11yState.connected,
+          overlayGranted: true,
+          policies: LabsPhonePolicies(
+            autoDismissPopups: true,
+            sensitivePackages: ['com.eg.android.AlipayGphone'],
+          ),
+        ),
+      );
+      addTearDown(channel.dispose);
+
+      await _pumpHost(
+        tester,
+        channel: channel,
+        home: const LabsPhoneSettingsPage(),
+      );
+
+      final autoDismissRow =
+          find.byKey(const ValueKey('labs-phone-auto-dismiss-toggle'));
+      await _scrollAndTap(tester, autoDismissRow);
+      await tester.pumpAndSettle();
+      expect(channel.status.policies.autoDismissPopups, isFalse);
+
+      final blockedRow =
+          find.byKey(const ValueKey('labs-phone-policy-blocked'));
+      await _scrollAndTap(tester, blockedRow);
+      await tester.pumpAndSettle();
+
+      // Invalid package format shows inline validation error.
+      await tester.enterText(
+        find.byKey(const ValueKey('labs-phone-package-input')),
+        'not a package',
+      );
+      await tester.tap(find.byKey(const ValueKey('labs-phone-package-add-button')));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('包名格式无效'), findsOneWidget);
+
+      // Valid package persists and appears in list.
+      await tester.enterText(
+        find.byKey(const ValueKey('labs-phone-package-input')),
+        'com.bank.example',
+      );
+      await tester.tap(find.byKey(const ValueKey('labs-phone-package-add-button')));
+      await tester.pumpAndSettle();
+      expect(channel.status.policies.blockedPackages, ['com.bank.example']);
+      expect(find.text('com.bank.example'), findsOneWidget);
+
+      // Remove package from list.
+      await tester.tap(
+        find.byKey(const ValueKey('labs-phone-remove-pkg-com.bank.example')),
+      );
+      await tester.pumpAndSettle();
+      expect(channel.status.policies.blockedPackages, isEmpty);
+    });
+
+    testWidgets(
+        'hard unlocks require ConfirmDialog to enable and lock while activeTask is true',
+        (tester) async {
+      final channel = _FakePhoneControlChannel(
+        status: const LabsPhoneStatus(
+          supported: true,
+          enabled: true,
+          a11yState: LabsA11yState.connected,
+          overlayGranted: true,
+        ),
+      );
+      addTearDown(channel.dispose);
+
+      await _pumpHost(
+        tester,
+        channel: channel,
+        home: const LabsPhoneSettingsPage(),
+      );
+
+      final sysToggle =
+          find.byKey(const ValueKey('labs-phone-unlock-system-settings'));
+      await _scrollAndTap(tester, sysToggle);
+      await tester.pumpAndSettle();
+
+      // Cancel preserves false.
+      expect(find.text('确认解除系统设置页限制？'), findsOneWidget);
+      await tester.tap(find.text('取消'));
+      await tester.pumpAndSettle();
+      expect(channel.status.policies.unlocks.systemSettings, isFalse);
+
+      // Confirm enables unlock.
+      await tester.tap(sysToggle);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('确认解除'));
+      await tester.pumpAndSettle();
+      expect(channel.status.policies.unlocks.systemSettings, isTrue);
+
+      // Disabling applies directly without confirmation dialog.
+      await tester.tap(sysToggle);
+      await tester.pumpAndSettle();
+      expect(find.text('确认解除系统设置页限制？'), findsNothing);
+      expect(channel.status.policies.unlocks.systemSettings, isFalse);
+
+      // While a task is active, relaxing hard unlocks is disabled and explained.
+      channel.status = channel.status.copyWith(activeTask: true);
+      channel.eventController.add({
+        'status': {
+          'supported': true,
+          'enabled': true,
+          'a11yState': 'connected',
+          'overlayGranted': true,
+          'activeTask': true,
+          'foregroundPackage': 'com.sankuai.meituan',
+          'policies': channel.status.policies.toMap(),
+        },
+      });
+      await tester.pumpAndSettle();
+
+      expect(find.textContaining('任务运行期间已锁定硬限制'), findsOneWidget);
+      final switchWidget = tester.widget<AppCompactSwitch>(
+        find.descendant(
+          of: sysToggle,
+          matching: find.byType(AppCompactSwitch),
+        ),
+      );
+      expect(switchWidget.onChanged, isNull);
+
+      // Emergency stop button on page stops active task.
+      final stopButton =
+          find.byKey(const ValueKey('labs-phone-emergency-stop-button'));
+      await _scrollAndTap(tester, stopButton);
+      await tester.pumpAndSettle();
+      expect(channel.stopCount, 1);
+      expect(channel.status.activeTask, isFalse);
+    });
+  });
+}

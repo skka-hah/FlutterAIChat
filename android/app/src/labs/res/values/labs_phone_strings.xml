@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="labs_phone_a11y_service_label">AI Chat Labs 手机操控</string>
+    <string name="labs_phone_a11y_service_description">用于响应用户主动发起的跨应用辅助操作（读取屏幕结构、执行点击与输入），所有高风险操作均会通过悬浮窗向用户逐项确认。</string>
+</resources>

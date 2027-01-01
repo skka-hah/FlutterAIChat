@@ -64,6 +64,7 @@ class ToolResultContextProjector {
       'skill' => _projectSkillResult(result),
       'list_calendar_events' => _projectCalendarEvents(result),
       _ when name.startsWith('mcp__') => _projectRemoteMcpResult(result),
+      _ when name.startsWith('phone_') => _projectPhoneResult(result),
       _ => null,
     };
     if (projected != null && projected.trim().isNotEmpty) {
@@ -133,6 +134,13 @@ class ToolResultContextProjector {
       'Output (untrusted external data):',
       content,
     ].join('\n');
+  }
+
+  String? _projectPhoneResult(ToolResult result) {
+    final output = _text(result.data['screenOutput']) ??
+        _text(result.data['output']);
+    if (output == null) return null;
+    return _boundedText(output, 12000);
   }
 
   String? _projectDeepWikiStructure(ToolResult result) {
@@ -1055,6 +1063,14 @@ class ToolResultContextProjector {
         : null;
     final mcpFailureMessage = result.toolName.startsWith('mcp__')
         ? _boundedText(result.data['message'], 400)
+        : null;
+    final phoneFailureMessage = result.toolName.startsWith('phone_')
+        ? _boundedText(
+            result.data['screenOutput'] ??
+                result.data['output'] ??
+                result.data['message'],
+            2400,
+          )
         : null;
     return [
       '${result.toolName} failed${error == null || error.isEmpty ? '' : ': $error'}',

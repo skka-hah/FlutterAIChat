@@ -5,6 +5,7 @@ import '../services/image_generation_config_resolver.dart';
 import '../services/skills/skill_runtime_service.dart';
 import '../repositories/app_settings_repository.dart';
 import 'core/request_limiter.dart';
+import 'core/tool_handler.dart';
 import 'core/tool_runtime_registry.dart';
 import 'handlers/artifact_source_publisher.dart';
 import 'handlers/ask_user_question_tool_handler.dart';
@@ -62,6 +63,7 @@ ToolRuntimeRegistry buildDefaultToolRuntimeRegistry({
   GetAssistantTaskResultToolHandler? getAssistantTaskResultHandler,
   UpdateAssistantPersonalityToolHandler? updateAssistantPersonalityHandler,
   CreateSkillToolHandler? createSkillHandler,
+  List<ToolHandler> extraHandlers = const <ToolHandler>[],
 }) {
   // Omit both handlers at the registry boundary so a stale call also cannot
   // execute without a supported host, a policy source and local storage.
@@ -255,12 +257,17 @@ ToolRuntimeRegistry buildDefaultToolRuntimeRegistry({
   };
   final safeRemoteMcpHandlers = [
     for (final handler in remoteMcpHandlers)
-      if (!reservedNames.contains(handler.definition.name)) handler,
+      if (reservedNames.add(handler.definition.name)) handler,
+  ];
+  final safeExtraHandlers = [
+    for (final handler in extraHandlers)
+      if (reservedNames.add(handler.definition.name)) handler,
   ];
   return ToolRuntimeRegistry(
     handlers: [
       ...builtInHandlers,
       ...safeRemoteMcpHandlers,
+      ...safeExtraHandlers,
     ],
   );
 }
