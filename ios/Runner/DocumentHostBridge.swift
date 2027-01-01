@@ -100,7 +100,12 @@ final class DocumentHostBridge {
     }
   }
 
-  private static func loadValidatedPdf(hostFilePath: String) -> Result<PDFDocument, FlutterError> {
+  private enum PdfLoadOutcome {
+    case success(PDFDocument)
+    case failure(FlutterError)
+  }
+
+  private static func loadValidatedPdf(hostFilePath: String) -> PdfLoadOutcome {
     let url = URL(fileURLWithPath: hostFilePath)
     guard let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]),
           values.isRegularFile == true,
