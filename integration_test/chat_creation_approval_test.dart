@@ -145,12 +145,14 @@ void main() {
                   required title,
                   required prompt,
                   required runAt,
+                  required recurrence,
                   required requestId,
                 }) async {
                   final task = await taskService.schedule(
                     title: title,
                     prompt: prompt,
                     runAt: runAt,
+                    recurrence: recurrence,
                     requestId: requestId,
                     canCreate: ownsExecution,
                   );

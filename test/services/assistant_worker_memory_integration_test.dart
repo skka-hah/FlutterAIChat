@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:io';
 
-import 'package:ai_chat/controllers/chat_send_coordinator.dart';
 import 'package:ai_chat/database/database_helper.dart';
 import 'package:ai_chat/models/agent/chat_turn_step.dart';
 import 'package:ai_chat/models/agent/model_turn_decision.dart';
@@ -53,7 +52,7 @@ import 'package:path/path.dart' as path;
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
-import '../testing/fake_base_llm.dart';
+import '../testing/fakes/fake_base_llm.dart';
 
 const _providerId = 'assistant-worker-memory-provider';
 const _modelId = 'assistant-worker-memory-model';

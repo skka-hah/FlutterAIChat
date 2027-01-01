@@ -193,6 +193,7 @@ void main() {
           required title,
           required prompt,
           required runAt,
+          required recurrence,
           required requestId,
         }) async =>
             throw UnimplementedError(),

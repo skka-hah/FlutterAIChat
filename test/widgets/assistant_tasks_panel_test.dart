@@ -371,6 +371,97 @@ void main() {
     expect(navigatedIds, [null, task.id]);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets(
+      'task panel renders resultPreview and wires cancel + retry via AssistantTaskService',
+      (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 844);
+    addTearDown(tester.view.reset);
+
+    final fakeService = _FakeAssistantTaskService();
+    final tasks = [
+      AssistantTaskView(
+        task: _makeTask(31, 131, '竞品调研结论'),
+        status: AssistantTaskViewStatus.completed,
+        resultPreview: '已完成 3 款产品的定价与核心能力对比。',
+      ),
+      AssistantTaskView(
+        task: _makeTask(32, 132, '待确认的调研'),
+        status: AssistantTaskViewStatus.awaitingUser,
+      ),
+      AssistantTaskView(
+        task: _makeTask(33, 133, '已中断的整理'),
+        status: AssistantTaskViewStatus.interrupted,
+        resultPreview: '网络中断，未能完成整理。',
+      ),
+    ];
+
+    await tester.pumpWidget(ProviderScope(
+      overrides: [
+        assistantTaskServiceProvider.overrideWith((ref) => fakeService),
+        assistantTasksProvider.overrideWith((ref) async => tasks),
+      ],
+      child: MaterialApp(
+        theme: AppTheme.light(),
+        home: Scaffold(
+          body: Builder(
+            builder: (context) => TextButton(
+              onPressed: () => showAssistantTasksPanel(context),
+              child: const Text('打开任务'),
+            ),
+          ),
+        ),
+      ),
+    ));
+
+    await tester.tap(find.text('打开任务'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('已完成 3 款产品的定价与核心能力对比。'), findsOneWidget);
+    expect(find.text('网络中断，未能完成整理。'), findsOneWidget);
+
+    final stopButton = find.descendant(
+      of: find.byKey(const ValueKey(('assistant-task', 32))),
+      matching: find.byKey(const ValueKey('assistant-task-stop-button')),
+    );
+    final retryButton = find.descendant(
+      of: find.byKey(const ValueKey(('assistant-task', 33))),
+      matching: find.byKey(const ValueKey('assistant-task-retry-button')),
+    );
+    expect(stopButton, findsOneWidget);
+    expect(retryButton, findsOneWidget);
+
+    await tester.tap(stopButton);
+    await tester.pumpAndSettle();
+    expect(fakeService.cancelledIds, [32]);
+
+    await tester.tap(retryButton);
+    await tester.pumpAndSettle();
+    expect(fakeService.retriedIds, [33]);
+    expect(tester.takeException(), isNull);
+  });
+}
+
+class _FakeAssistantTaskService extends ChangeNotifier
+    implements AssistantTaskService {
+  final cancelledIds = <int>[];
+  final retriedIds = <int>[];
+
+  @override
+  Future<bool> cancelTask(int taskId) async {
+    cancelledIds.add(taskId);
+    return true;
+  }
+
+  @override
+  Future<bool> retryTask(int taskId) async {
+    retriedIds.add(taskId);
+    return true;
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
 class _ProfileFixture extends AssistantProfileStore {

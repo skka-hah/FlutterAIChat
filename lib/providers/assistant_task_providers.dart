@@ -96,15 +96,11 @@ final assistantActiveTaskCountProvider = Provider<int>((ref) {
   return summary.runningCount + summary.queuedCount + summary.awaitingUserCount;
 });
 
-/// Extension hook for reading an optional concise preview from
-/// [AssistantTaskView]. Connect to `view?.resultPreview` once populated by
-/// `AssistantTaskService`.
-String? assistantTaskResultPreview(AssistantTaskView? view) => null;
+/// Returns the concise durable result preview for [view], when available.
+String? assistantTaskResultPreview(AssistantTaskView? view) =>
+    view?.resultPreview;
 
 /// Coordinates task-level controls (stop/retry) from the task panel.
-///
-/// Standalone implementation cancels live runs via [AgentRunManager] and can be
-/// delegated directly to `AssistantTaskService.cancelTask` / `retryTask`.
 final assistantTaskActionControllerProvider =
     Provider<AssistantTaskActionController>(
   AssistantTaskActionController.new,
@@ -117,34 +113,41 @@ class AssistantTaskActionController {
 
   /// Whether [taskView] can currently be stopped from the task panel.
   bool canStopTask(AssistantTaskView taskView) {
+    if (!taskView.canCancel) return false;
+    final service = _ref.read(assistantTaskServiceProvider);
+    if (service != null) return true;
     if (taskView.status != AssistantTaskViewStatus.running &&
         taskView.status != AssistantTaskViewStatus.queued) {
       return false;
     }
-    final activeRun =
-        _ref.read(agentRunManagerProvider).mainTurnForGroup(taskView.task.groupId);
+    final activeRun = _ref
+        .read(agentRunManagerProvider)
+        .mainTurnForGroup(taskView.task.groupId);
     return activeRun != null && !activeRun.isCancellationRequested;
   }
 
-  /// Requests cancellation for an active or queued worker run.
+  /// Requests cancellation for an active, queued, or awaiting worker task.
   Future<bool> stopTask(AssistantTaskView taskView) async {
+    final service = _ref.read(assistantTaskServiceProvider);
+    if (service != null) {
+      return service.cancelTask(taskView.task.id);
+    }
     final runs = _ref.read(agentRunManagerProvider);
     final activeRun = runs.mainTurnForGroup(taskView.task.groupId);
     if (activeRun == null) return false;
-    final cancelled = runs.cancel(activeRun.runId);
-    if (cancelled) {
-      _ref
-          .read(assistantTaskServiceProvider)
-          ?.reportGroupChange(taskView.task.groupId);
-    }
-    return cancelled;
+    return runs.cancel(activeRun.runId);
   }
 
   /// Whether [taskView] can be retried from the task panel.
-  bool canRetryTask(AssistantTaskView taskView) => false;
+  bool canRetryTask(AssistantTaskView taskView) =>
+      taskView.canRetry && _ref.read(assistantTaskServiceProvider) != null;
 
-  /// Retries an interrupted or failed delegated task when supported.
-  Future<bool> retryTask(AssistantTaskView taskView) async => false;
+  /// Retries an interrupted or failed delegated task explicitly.
+  Future<bool> retryTask(AssistantTaskView taskView) async {
+    final service = _ref.read(assistantTaskServiceProvider);
+    if (service == null) return false;
+    return service.retryTask(taskView.task.id);
+  }
 }
 
 /// Snapshot of host capabilities available to the assistant.
@@ -181,7 +184,8 @@ final assistantCapabilitiesSummaryProvider =
   try {
     final blocked =
         await ref.watch(appSettingsRepositoryProvider).getBlockedToolNames();
-    if (blocked.contains('create_calendar_event')) {
+    if (blocked.contains('list_calendar_events') &&
+        blocked.contains('create_calendar_event')) {
       calendarAvailable = false;
     }
   } catch (_) {}
