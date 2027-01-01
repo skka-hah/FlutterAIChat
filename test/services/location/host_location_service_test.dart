@@ -189,7 +189,7 @@ void main() {
         'latitude': 39.9042,
         'longitude': 116.4074,
       });
-      await Future<void>.delayed(Duration.zero);
+      await pumpEventQueue();
     });
 
     test('enforces ownership check before and after native response', () async {

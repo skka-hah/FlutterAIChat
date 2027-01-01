@@ -57,7 +57,7 @@ void main() {
   late ProviderContainer scope;
   const instance = '0123456789abcdef0123456789abcdef';
   const otherInstance = 'fedcba9876543210fedcba9876543210';
-  final shortcut = find.byTooltip(AppChatIcon.library.label);
+  final shortcut = find.byKey(const ValueKey('drawer-artifact-library'));
 
   Future<int> save(int index,
           {bool app = false,

@@ -74,7 +74,7 @@ void main() {
         data: {
           'react': {
             'runtime': 'react',
-            'authoring': '${'文' * 599}🌍outside the guide budget',
+            'authoring': '${'文' * 899}🌍outside the guide budget',
             'source': 'private authored source',
           },
         },

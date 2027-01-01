@@ -1,8 +1,11 @@
 import 'package:ai_chat/models/agent/agent_loop_limits.dart';
 import 'package:ai_chat/models/agent/model_tool_call.dart';
 import 'package:ai_chat/repositories/app_settings_repository.dart';
+import 'package:ai_chat/repositories/artifact_repository.dart';
 import 'package:ai_chat/repositories/chat_event_repository.dart';
 import 'package:ai_chat/repositories/chat_turn_repository.dart';
+import 'package:ai_chat/services/application/application_react_compiler.dart';
+import 'package:ai_chat/services/artifact/artifact_file_storage_service.dart';
 import 'package:ai_chat/services/decision_tool_call_executor.dart';
 import 'package:ai_chat/services/tool_call_service.dart';
 import 'package:ai_chat/services/tool_executor.dart';
@@ -16,7 +19,23 @@ import 'package:flutter_test/flutter_test.dart';
 
 class _Storage extends Fake implements ChatStorage {}
 
-class _Publisher extends Fake implements ArtifactSourcePublisher {}
+class _ArtifactRepository extends Fake implements ArtifactRepository {}
+
+class _FileStorageService extends Fake implements ArtifactFileStorageService {}
+
+class _Publisher extends Fake implements ArtifactSourcePublisher {
+  @override
+  final ArtifactRepository artifactRepository = _ArtifactRepository();
+  @override
+  final ArtifactFileStorageService fileStorageService = _FileStorageService();
+  @override
+  ApplicationReactCompiler get compileReact => (
+        source, {
+        bool allowThree = false,
+        Map<String, String> files = const {},
+      }) async =>
+          '';
+}
 
 class _Settings extends Fake implements AppSettingsRepository {}
 
