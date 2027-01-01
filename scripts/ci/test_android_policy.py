@@ -69,8 +69,17 @@ def artifact(product, *, bundle=False):
     strings = [f'Error registering plugin {plugin}, Example' for plugin in plugins]
     types = ['Lcom/skka/ai_chat/MainActivity;']
     if product.labs:
-        types.append('Ljava/lang/ProcessBuilder;')
-        strings.extend(['ai_chat/dsh_android_host', 'libdsh_node.so', 'dsh-android.zip', 'DSH_HOME'])
+        types.extend([
+            'Ljava/lang/ProcessBuilder;',
+            'Lcom/skka/ai_chat/LabsPersonalTaskAlarmReceiver;',
+            'Lcom/skka/ai_chat/LabsPersonalTaskExecutionService;',
+        ])
+        strings.extend([
+            'ai_chat/dsh_android_host', 'libdsh_node.so', 'dsh-android.zip', 'DSH_HOME',
+            'ai_chat/labs_power_settings',
+            'com.skka.ai_chat/personal_tasks', 'com.skka.ai_chat/personal_task_worker',
+            'personalTaskWorkerMain',
+        ])
     else:
         types.append('Lcom/skka/ai_chat/PersonalTaskWorker;')
         strings.extend(['com.skka.ai_chat/personal_tasks', 'com.skka.ai_chat/personal_task_worker',
@@ -160,6 +169,129 @@ class AndroidPolicyTests(unittest.TestCase):
             check_manifest([*manifest(labs), initializer], labs, ('2.0.3', '17'))
         with self.assertRaisesRegex(ValueError, 'Unexpected Personal Agent scheduler'):
             self.inspect({**artifact(labs), 'classes2.dex': artifact(standard)['classes.dex']}, labs)
+
+    def test_only_labs_has_phone_control_permissions_and_services(self):
+        phone_policy = POLICY['labsPhoneControl']
+        phone_permissions = phone_policy['permissions']
+        phone_services = phone_policy['components']['service']
+
+        for channel in ('labsDebug', 'labsRelease'):
+            labs = Product(channel)
+            for permission in phone_permissions:
+                self.assertIn(permission, labs.manifest_permissions)
+            for service_name, spec in phone_services.items():
+                self.assertEqual(labs.manifest_components['service'].get(service_name), spec)
+            check_manifest(manifest(labs), labs, ('2.0.3', '17'))
+
+            for permission in phone_permissions:
+                items = manifest(labs)
+                entry = next(item for item in items if item[1].get('name') == 'android.permission.' + permission)
+                with self.subTest(channel=channel, missing_permission=permission), \
+                        self.assertRaisesRegex(ValueError, 'Permission difference'):
+                    check_manifest([item for item in items if item != entry], labs, ('2.0.3', '17'))
+
+            for service_name in phone_services:
+                items = manifest(labs)
+                entry = next(item for item in items if item[0] == 'service' and item[1].get('name') == service_name)
+                with self.subTest(channel=channel, missing_service=service_name), \
+                        self.assertRaisesRegex(ValueError, 'Component difference'):
+                    check_manifest([item for item in items if item != entry], labs, ('2.0.3', '17'))
+
+            # Accessibility service must remain exported and protected by BIND_ACCESSIBILITY_SERVICE.
+            for mutate_key, mutate_value in [('exported', '0'), ('permission', None)]:
+                items = manifest(labs)
+                a11y = next(attrs for tag, attrs in items
+                            if tag == 'service'
+                            and attrs.get('name') == 'com.skka.ai_chat.phone.android.LabsPhoneA11yService')
+                if mutate_value is None:
+                    a11y.pop(mutate_key, None)
+                else:
+                    a11y[mutate_key] = mutate_value
+                with self.subTest(channel=channel, a11y_tamper=mutate_key), \
+                        self.assertRaisesRegex(ValueError, 'Unexpected access'):
+                    check_manifest(items, labs, ('2.0.3', '17'))
+
+            # Foreground service must stay non-exported.
+            items = manifest(labs)
+            fgs = next(attrs for tag, attrs in items
+                       if tag == 'service'
+                       and attrs.get('name') == 'com.skka.ai_chat.phone.android.LabsPhoneForegroundService')
+            fgs['exported'] = '4294967295'
+            with self.subTest(channel=channel, fgs_tamper='exported'), \
+                    self.assertRaisesRegex(ValueError, 'Unexpected access'):
+                check_manifest(items, labs, ('2.0.3', '17'))
+
+        for channel in ('standardDebug', 'standardRelease', 'standardBundle', 'preview', 'release'):
+            standard = Product(channel)
+            for permission in phone_permissions:
+                self.assertNotIn(permission, standard.manifest_permissions)
+                for tag in ('uses-permission', 'uses-permission-sdk-23'):
+                    with self.subTest(channel=channel, tag=tag, leaked_permission=permission), \
+                            self.assertRaisesRegex(ValueError, 'Permission difference'):
+                        check_manifest(
+                            manifest(standard) + [(tag, {'name': 'android.permission.' + permission})],
+                            standard,
+                            ('2.0.3', '17'),
+                        )
+            for service_name, spec in phone_services.items():
+                self.assertNotIn(service_name, standard.manifest_components['service'])
+                leaked_attrs = {
+                    'name': service_name,
+                    'exported': '4294967295' if spec.get('exported') else '0',
+                }
+                if 'permission' in spec:
+                    leaked_attrs['permission'] = spec['permission']
+                with self.subTest(channel=channel, leaked_service=service_name), \
+                        self.assertRaisesRegex(ValueError, 'Unexpected or duplicate service'):
+                    check_manifest(manifest(standard) + [('service', leaked_attrs)], standard, ('2.0.3', '17'))
+
+    def test_only_labs_has_aggressive_scheduling_permissions_components_and_dex(self):
+        labs_sched = POLICY['labsScheduling']
+        labs_only_permissions = [
+            'USE_EXACT_ALARM',
+            'REQUEST_IGNORE_BATTERY_OPTIMIZATIONS',
+            'FOREGROUND_SERVICE',
+            'FOREGROUND_SERVICE_DATA_SYNC',
+        ]
+        for channel in ('labsDebug', 'labsRelease'):
+            labs = Product(channel)
+            for permission in labs_sched['permissions']:
+                self.assertIn(permission, labs.manifest_permissions)
+            for tag, components in labs_sched['components'].items():
+                for name, spec in components.items():
+                    self.assertEqual(labs.manifest_components[tag].get(name), spec)
+            check_manifest(manifest(labs), labs, ('2.0.3', '17'))
+            self.inspect(artifact(labs), labs)
+
+        for channel in ('standardDebug', 'standardRelease', 'standardBundle', 'preview', 'release'):
+            standard = Product(channel)
+            for permission in labs_only_permissions:
+                self.assertNotIn(permission, standard.manifest_permissions)
+                with self.subTest(channel=channel, leaked_permission=permission), \
+                        self.assertRaisesRegex(ValueError, 'Permission difference'):
+                    check_manifest(
+                        manifest(standard) + [('uses-permission', {'name': 'android.permission.' + permission})],
+                        standard,
+                        ('2.0.3', '17'),
+                    )
+            for tag, components in labs_sched['components'].items():
+                for name in components:
+                    self.assertNotIn(name, standard.manifest_components[tag])
+                    with self.subTest(channel=channel, tag=tag, leaked_component=name), \
+                            self.assertRaisesRegex(ValueError, f'Unexpected or duplicate {tag}'):
+                        check_manifest(
+                            manifest(standard) + [(tag, {'name': name, 'exported': '0'})],
+                            standard,
+                            ('2.0.3', '17'),
+                        )
+
+        standard = Product('standardRelease')
+        leaked_dex = dex(
+            ['Lcom/skka/ai_chat/LabsPersonalTaskExecutionService;'],
+            ['ai_chat/labs_power_settings'],
+        )
+        with self.assertRaisesRegex(ValueError, 'Unexpected Labs aggressive scheduler in Standard DEX'):
+            self.inspect({**artifact(standard), 'classes2.dex': leaked_dex}, standard)
 
     def test_typed_manifest_parser_and_every_product_identity(self):
         self.assertEqual(xmltree('''  E: manifest (line=2)

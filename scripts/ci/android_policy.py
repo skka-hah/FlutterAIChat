@@ -63,13 +63,24 @@ class Product:
 
     @property
     def manifest_permissions(self):
-        extra = [] if self.labs else POLICY['standardScheduling']['permissions']
-        return [*POLICY['permissions'], *extra]
+        if self.labs:
+            extra = [
+                *POLICY['labsPhoneControl']['permissions'],
+                *POLICY['labsScheduling']['permissions'],
+            ]
+        else:
+            extra = POLICY['standardScheduling']['permissions']
+        return list(dict.fromkeys([*POLICY['permissions'], *extra]))
 
     @property
     def manifest_components(self):
-        extra = {} if self.labs else POLICY['standardScheduling']['components']
-        return {tag: {**specs, **extra.get(tag, {})} for tag, specs in POLICY['components'].items()}
+        extras = ([POLICY['labsPhoneControl']['components'], POLICY['labsScheduling']['components']]
+                  if self.labs else [POLICY['standardScheduling']['components']])
+        merged = {tag: dict(specs) for tag, specs in POLICY['components'].items()}
+        for extra in extras:
+            for tag, specs in extra.items():
+                merged.setdefault(tag, {}).update(specs)
+        return merged
 
     @property
     def path(self):
@@ -262,12 +273,25 @@ def check_dex(dexes, product):
     elif launcher or markers & strings or any(b'AndroidDshHost' in ref for ref in refs):
         raise ValueError('Unexpected host implementation in Standard DEX')
     worker = b'Lcom/skka/ai_chat/PersonalTaskWorker;' in refs
+    labs_scheduler_refs = {
+        b'Lcom/skka/ai_chat/LabsPersonalTaskAlarmReceiver;',
+        b'Lcom/skka/ai_chat/LabsPersonalTaskExecutionService;',
+    }
+    labs_power_markers = {b'ai_chat/labs_power_settings'}
     scheduler = {b'com.skka.ai_chat/personal_tasks', b'com.skka.ai_chat/personal_task_worker',
                  b'personalTaskWorkerMain'}
-    if product.labs and (worker or scheduler & strings):
-        raise ValueError('Unexpected Personal Agent scheduler in Labs DEX')
-    if not product.labs and (not worker or not scheduler <= strings):
-        raise ValueError('Incomplete Personal Agent scheduler in Standard DEX')
+    if product.labs:
+        if worker:
+            raise ValueError('Unexpected Personal Agent scheduler in Labs DEX')
+        if (not labs_scheduler_refs <= refs or not labs_power_markers <= strings
+                or not scheduler <= strings):
+            raise ValueError('Incomplete Labs aggressive scheduler in Labs DEX')
+    else:
+        if labs_scheduler_refs & refs or labs_power_markers & strings or any(
+                b'LabsPersonalTask' in ref or b'LabsPowerSettings' in ref for ref in refs):
+            raise ValueError('Unexpected Labs aggressive scheduler in Standard DEX')
+        if not worker or not scheduler <= strings:
+            raise ValueError('Incomplete Personal Agent scheduler in Standard DEX')
     plugins = {s.split(b',', 1)[0][len(b'Error registering plugin '):].decode()
                for s in strings if s.startswith(b'Error registering plugin ')}
     expected = set(POLICY['plugins'])

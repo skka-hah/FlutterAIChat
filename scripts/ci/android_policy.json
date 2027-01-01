@@ -58,6 +58,38 @@
       }
     }
   },
+  "labsPhoneControl": {
+    "permissions": [
+      "SYSTEM_ALERT_WINDOW",
+      "FOREGROUND_SERVICE",
+      "FOREGROUND_SERVICE_SPECIAL_USE",
+      "QUERY_ALL_PACKAGES"
+    ],
+    "components": {
+      "service": {
+        "com.skka.ai_chat.phone.android.LabsPhoneA11yService": {"exported": true, "permission": "android.permission.BIND_ACCESSIBILITY_SERVICE"},
+        "com.skka.ai_chat.phone.android.LabsPhoneForegroundService": {"exported": false}
+      }
+    }
+  },
+  "labsScheduling": {
+    "permissions": [
+      "USE_EXACT_ALARM",
+      "REQUEST_IGNORE_BATTERY_OPTIMIZATIONS",
+      "WAKE_LOCK",
+      "RECEIVE_BOOT_COMPLETED",
+      "FOREGROUND_SERVICE",
+      "FOREGROUND_SERVICE_DATA_SYNC"
+    ],
+    "components": {
+      "receiver": {
+        "com.skka.ai_chat.LabsPersonalTaskAlarmReceiver": {"exported": false}
+      },
+      "service": {
+        "com.skka.ai_chat.LabsPersonalTaskExecutionService": {"exported": false}
+      }
+    }
+  },
   "plugins": [
     "flutter_plugin_android_lifecycle", "flutter_tts", "image_picker_android",
     "jni", "jni_flutter", "permission_handler_android", "photo_manager",
