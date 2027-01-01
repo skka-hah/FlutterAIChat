@@ -4,6 +4,7 @@ import android.app.AlarmManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.os.Build
 import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.MethodCall
@@ -17,6 +18,7 @@ internal const val LABS_TASK_ACTION_EXECUTE = "com.skka.ai_chat.labs.ACTION_EXEC
 internal const val LABS_TASK_ACTION_RECONCILE = "com.skka.ai_chat.labs.ACTION_RECONCILE_PERSONAL_TASKS"
 internal const val LABS_TASK_EXTRA_ID = "id"
 internal const val LABS_TASK_EXTRA_REVISION = "revision"
+internal const val LABS_TASK_EXTRA_RETRIED = "retried"
 internal const val LABS_TASK_MODE_KEY = "mode"
 internal const val LABS_TASK_MODE_RECONCILE = "reconcile"
 private const val WATCHDOG_REQUEST_CODE = 0x5A170001
@@ -123,10 +125,15 @@ internal class LabsPersonalTaskScheduling(
             app: Context,
             identity: LabsPersonalTaskIdentity,
             triggerAtMs: Long,
+            retried: Boolean = false,
         ) {
             val manager = app.getSystemService(Context.ALARM_SERVICE) as AlarmManager
-            val pending = taskPendingIntent(app, identity, PendingIntent.FLAG_UPDATE_CURRENT)
-                ?: return
+            val pending = taskPendingIntent(
+                app,
+                identity,
+                PendingIntent.FLAG_UPDATE_CURRENT,
+                retried = retried,
+            ) ?: return
             val clampedTrigger = triggerAtMs.coerceAtLeast(System.currentTimeMillis() + 250L)
             if (LabsPowerSettingsHost.isUseAlarmClockEnabled(app)) {
                 val showIntent = app.packageManager.getLaunchIntentForPackage(app.packageName)?.let {
@@ -178,15 +185,21 @@ internal class LabsPersonalTaskScheduling(
             }
         }
 
+        internal fun taskIntentUriString(identity: LabsPersonalTaskIdentity): String =
+            "aichat://labs-task/${identity.id}/${identity.revision}"
+
         private fun taskPendingIntent(
             app: Context,
             identity: LabsPersonalTaskIdentity,
             extraFlags: Int,
+            retried: Boolean = false,
         ): PendingIntent? {
             val intent = Intent(app, LabsPersonalTaskAlarmReceiver::class.java).apply {
                 action = LABS_TASK_ACTION_EXECUTE
+                data = Uri.parse(taskIntentUriString(identity))
                 putExtra(LABS_TASK_EXTRA_ID, identity.id)
                 putExtra(LABS_TASK_EXTRA_REVISION, identity.revision)
+                putExtra(LABS_TASK_EXTRA_RETRIED, retried)
             }
             return PendingIntent.getBroadcast(
                 app,
@@ -222,6 +235,7 @@ internal class LabsPersonalTaskUiHost(messenger: BinaryMessenger, context: () ->
         LabsPersonalTaskWorkerHosts.register(this)
     }
     private var active: Dispatch? = null
+    private val activeReconciles = LinkedHashSet<CompletableDeferred<LabsPersonalTaskWorkOutcome>>()
 
     init {
         channel.setMethodCallHandler(scheduling)
@@ -259,23 +273,28 @@ internal class LabsPersonalTaskUiHost(messenger: BinaryMessenger, context: () ->
 
     suspend fun reconcile(): LabsPersonalTaskWorkOutcome {
         val result = CompletableDeferred<LabsPersonalTaskWorkOutcome>()
-        channel.invokeMethod("reconcileScheduled", null, object : MethodChannel.Result {
-            override fun success(value: Any?) {
-                result.complete(
-                    LabsPersonalTaskWorkOutcome.parse(value)
-                        ?: LabsPersonalTaskWorkOutcome.SUCCESS,
-                )
-            }
+        activeReconciles.add(result)
+        return try {
+            channel.invokeMethod("reconcileScheduled", null, object : MethodChannel.Result {
+                override fun success(value: Any?) {
+                    result.complete(
+                        LabsPersonalTaskWorkOutcome.parse(value)
+                            ?: LabsPersonalTaskWorkOutcome.SUCCESS,
+                    )
+                }
 
-            override fun error(code: String, message: String?, details: Any?) {
-                result.complete(LabsPersonalTaskWorkOutcome.RETRY)
-            }
+                override fun error(code: String, message: String?, details: Any?) {
+                    result.complete(LabsPersonalTaskWorkOutcome.RETRY)
+                }
 
-            override fun notImplemented() {
-                result.complete(LabsPersonalTaskWorkOutcome.SUCCESS)
-            }
-        })
-        return result.await()
+                override fun notImplemented() {
+                    result.complete(LabsPersonalTaskWorkOutcome.SUCCESS)
+                }
+            })
+            result.await()
+        } finally {
+            activeReconciles.remove(result)
+        }
     }
 
     fun coldWorkerReleased(work: LabsPersonalTaskWork) {
@@ -289,6 +308,13 @@ internal class LabsPersonalTaskUiHost(messenger: BinaryMessenger, context: () ->
         if (pending != null && !pending.outcome.isCompleted) {
             channel.invokeMethod("cancelScheduled", pending.work.arguments)
             pending.outcome.complete(LabsPersonalTaskWorkOutcome.FAILURE)
+        }
+        val pendingReconciles = activeReconciles.toList()
+        activeReconciles.clear()
+        for (reconcileDeferred in pendingReconciles) {
+            if (!reconcileDeferred.isCompleted) {
+                reconcileDeferred.complete(LabsPersonalTaskWorkOutcome.FAILURE)
+            }
         }
         channel.setMethodCallHandler(null)
     }

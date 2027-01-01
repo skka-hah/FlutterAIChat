@@ -28,6 +28,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 private const val LABS_WORKER_CHANNEL = "com.skka.ai_chat/personal_task_worker"
 private const val LABS_ENTRYPOINT = "personalTaskWorkerMain"
 private const val LABS_STARTUP_TIMEOUT_MS = 30_000L
+private const val LABS_EXECUTION_TIMEOUT_MS = 180_000L
 private const val LABS_WAKE_LOCK_TIMEOUT_MS = 120_000L
 private const val LABS_FG_CHANNEL_ID = "labs_personal_task_execution"
 private const val LABS_FG_NOTIFICATION_ID = 42071
@@ -43,9 +44,11 @@ class LabsPersonalTaskAlarmReceiver : BroadcastReceiver() {
                 val id = intent.getLongExtra(LABS_TASK_EXTRA_ID, -1L)
                 val revision = intent.getLongExtra(LABS_TASK_EXTRA_REVISION, -1L)
                 if (id <= 0L || revision < 0L) return
+                val retried = intent.getBooleanExtra(LABS_TASK_EXTRA_RETRIED, false)
                 serviceIntent.action = LABS_TASK_ACTION_EXECUTE
                 serviceIntent.putExtra(LABS_TASK_EXTRA_ID, id)
                 serviceIntent.putExtra(LABS_TASK_EXTRA_REVISION, revision)
+                serviceIntent.putExtra(LABS_TASK_EXTRA_RETRIED, retried)
             }
             LABS_TASK_ACTION_RECONCILE,
             Intent.ACTION_BOOT_COMPLETED,
@@ -72,6 +75,7 @@ class LabsPersonalTaskAlarmReceiver : BroadcastReceiver() {
 class LabsPersonalTaskExecutionService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var activeCount = 0
+    private var inForeground = false
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -79,7 +83,10 @@ class LabsPersonalTaskExecutionService : Service() {
         ensureForeground()
         val action = intent?.action
         if (action != LABS_TASK_ACTION_EXECUTE && action != LABS_TASK_ACTION_RECONCILE) {
-            stopSelfResult(startId)
+            if (activeCount <= 0) {
+                leaveForeground()
+                stopSelf()
+            }
             return START_NOT_STICKY
         }
         activeCount++
@@ -93,17 +100,19 @@ class LabsPersonalTaskExecutionService : Service() {
                 } else {
                     val id = intent.getLongExtra(LABS_TASK_EXTRA_ID, -1L)
                     val revision = intent.getLongExtra(LABS_TASK_EXTRA_REVISION, -1L)
+                    val retried = intent.getBooleanExtra(LABS_TASK_EXTRA_RETRIED, false)
                     val identity = LabsPersonalTaskIdentity.parse(id, revision)
                     if (identity != null) {
-                        val work = LabsPersonalTaskWork(identity, retried = false)
+                        val work = LabsPersonalTaskWork(identity, retried = retried)
                         val outcome = LabsPersonalTaskWorkerHosts.execute(work) {
                             executeColdPayload(work.arguments)
                         }
-                        if (outcome == LabsPersonalTaskWorkOutcome.RETRY) {
+                        if (shouldRescheduleLabsTaskRetry(outcome, retried)) {
                             LabsPersonalTaskScheduling.scheduleExactTask(
                                 applicationContext,
                                 identity,
                                 System.currentTimeMillis() + LABS_RETRY_BACKOFF_MS,
+                                retried = true,
                             )
                         }
                     }
@@ -114,8 +123,8 @@ class LabsPersonalTaskExecutionService : Service() {
                 if (wakeLock?.isHeld == true) wakeLock.release()
                 activeCount--
                 if (activeCount <= 0) {
-                    stopForeground(STOP_FOREGROUND_REMOVE)
-                    stopSelf(startId)
+                    leaveForeground()
+                    stopSelf()
                 }
             }
         }
@@ -125,6 +134,16 @@ class LabsPersonalTaskExecutionService : Service() {
     override fun onDestroy() {
         scope.cancel()
         super.onDestroy()
+    }
+
+    private fun leaveForeground() {
+        if (!inForeground) return
+        inForeground = false
+        try {
+            stopForeground(STOP_FOREGROUND_REMOVE)
+        } catch (error: RuntimeException) {
+            Log.w("LabsTaskService", "Could not stop foreground: ${error.javaClass.simpleName}")
+        }
     }
 
     private fun ensureForeground() {
@@ -151,14 +170,21 @@ class LabsPersonalTaskExecutionService : Service() {
             .setSmallIcon(android.R.drawable.ic_popup_sync)
             .setOngoing(true)
             .build()
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            startForeground(
-                LABS_FG_NOTIFICATION_ID,
-                notification,
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC,
-            )
-        } else {
-            startForeground(LABS_FG_NOTIFICATION_ID, notification)
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                startForeground(
+                    LABS_FG_NOTIFICATION_ID,
+                    notification,
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC,
+                )
+            } else {
+                startForeground(LABS_FG_NOTIFICATION_ID, notification)
+            }
+            inForeground = true
+        } catch (error: SecurityException) {
+            Log.w("LabsTaskService", "Could not promote to foreground: ${error.javaClass.simpleName}")
+        } catch (error: IllegalStateException) {
+            Log.w("LabsTaskService", "Foreground start not allowed: ${error.javaClass.simpleName}")
         }
     }
 
@@ -191,18 +217,36 @@ class LabsPersonalTaskExecutionService : Service() {
             engine.dartExecutor.executeDartEntrypoint(
                 DartExecutor.DartEntrypoint(loader.findAppBundlePath(), LABS_ENTRYPOINT)
             )
-            if (withTimeoutOrNull(LABS_STARTUP_TIMEOUT_MS) { protocol.taken.await() } == null) {
+            val outcome = awaitColdWorkerOutcome(protocol)
+            if (!protocol.taken.isCompleted) {
                 Log.w("LabsTaskService", "Headless entrypoint did not acknowledge the job")
-                LabsPersonalTaskWorkOutcome.FAILURE
-            } else {
-                protocol.outcome.await()
+            } else if (!protocol.outcome.isCompleted) {
+                Log.w("LabsTaskService", "Headless entrypoint timed out before finishing the job")
             }
+            outcome
         } finally {
             schedulingChannel.setMethodCallHandler(null)
             workerChannel.setMethodCallHandler(null)
             engine.destroy()
         }
     }
+}
+
+internal fun shouldRescheduleLabsTaskRetry(
+    outcome: LabsPersonalTaskWorkOutcome,
+    retried: Boolean,
+): Boolean = outcome == LabsPersonalTaskWorkOutcome.RETRY && !retried
+
+internal suspend fun awaitColdWorkerOutcome(
+    protocol: LabsPersonalTaskWorkerProtocol,
+    startupTimeoutMs: Long = LABS_STARTUP_TIMEOUT_MS,
+    executionTimeoutMs: Long = LABS_EXECUTION_TIMEOUT_MS,
+): LabsPersonalTaskWorkOutcome {
+    if (withTimeoutOrNull(startupTimeoutMs) { protocol.taken.await() } == null) {
+        return LabsPersonalTaskWorkOutcome.FAILURE
+    }
+    return withTimeoutOrNull(executionTimeoutMs) { protocol.outcome.await() }
+        ?: LabsPersonalTaskWorkOutcome.FAILURE
 }
 
 internal class LabsPersonalTaskWorkerProtocol(

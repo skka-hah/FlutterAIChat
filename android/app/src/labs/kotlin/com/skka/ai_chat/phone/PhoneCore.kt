@@ -9,6 +9,7 @@ class PhoneCore(
     private val confirmationTimeoutMs: Long = DEFAULT_CONFIRMATION_TIMEOUT_MS,
     ticketTtlMs: Long = PhoneSafetyGate.DEFAULT_TICKET_TTL_MS,
     private val planPollIntervalMs: Long = PhonePlanInterpreter.DEFAULT_POLL_INTERVAL_MS,
+    private val launchWaitTimeoutMs: Long = DEFAULT_LAUNCH_WAIT_TIMEOUT_MS,
     private val onCancelPrompts: (String) -> Unit = { reason ->
         try {
             com.skka.ai_chat.phone.android.LabsOverlayIsland.cancelActivePrompts(reason)
@@ -1108,17 +1109,21 @@ class PhoneCore(
                 return HostOpOutcome(ok = false, errorCode = postVerdict.code, errorMessage = postVerdict.message)
             }
 
-            val postCap = if (env.a11yState() == A11yState.CONNECTED) {
-                captureScreenCheckedInternal(allowOcr = null, includeDetails = false, caller = caller, token = token)
-            } else {
-                null
-            }
+            val postCap = waitForPostLaunchCapture(
+                expectedPackage = launchedPkg,
+                caller = caller,
+                token = token,
+            )
             if (postCap != null && !postCap.ok) {
                 return postCap
             }
             return HostOpOutcome(
                 ok = true,
-                detail = "Opened $launchedPkg",
+                detail = if (postCap?.frame != null) {
+                    "Opened $launchedPkg"
+                } else {
+                    "Launched $launchedPkg (still loading; call phone_screen shortly to inspect)"
+                },
                 frame = postCap?.frame,
             )
         } else {
@@ -1162,19 +1167,80 @@ class PhoneCore(
                     },
                 )
             }
-            val postCap = if (env.a11yState() == A11yState.CONNECTED) {
-                captureScreenCheckedInternal(allowOcr = null, includeDetails = false, caller = caller, token = token)
-            } else {
-                null
-            }
+            val postCap = waitForPostLaunchCapture(
+                expectedPackage = null,
+                caller = caller,
+                token = token,
+            )
             if (postCap != null && !postCap.ok) {
                 return postCap
             }
             return HostOpOutcome(
                 ok = true,
-                detail = "Opened $targetUrl",
+                detail = if (postCap?.frame != null) {
+                    "Opened $targetUrl"
+                } else {
+                    "Launched $targetUrl (still loading; call phone_screen shortly to inspect)"
+                },
                 frame = postCap?.frame,
             )
+        }
+    }
+
+    /**
+     * Waits briefly after an asynchronous Android activity launch so cold-starting apps
+     * leave [PhoneEnv.ownPackageName] and render initial UI before safety-checked capture.
+     */
+    private fun waitForPostLaunchCapture(
+        expectedPackage: String?,
+        caller: PhoneCaller,
+        token: Long,
+    ): HostOpOutcome? {
+        if (env.a11yState() != A11yState.CONNECTED) {
+            return null
+        }
+        val driver = env.driver() ?: return null
+        val deadline = env.nowMs() + launchWaitTimeoutMs.coerceAtLeast(0L)
+        while (true) {
+            checkPreconditions(caller, token, requireUnlocked = true, requireA11y = true)?.let {
+                return HostOpOutcome(ok = false, errorCode = it.errorCode, errorMessage = it.text)
+            }
+            val probe = driver.captureScreen(allowOcr = false, includeDetails = false)
+            val leftOwnApp = probe != null &&
+                probe.packageName.isNotEmpty() &&
+                probe.packageName != env.ownPackageName
+            val matchesTarget = expectedPackage.isNullOrBlank() ||
+                probe?.packageName == expectedPackage
+            val hasContent = probe != null && (probe.elements.isNotEmpty() || probe.secureWindow)
+            if (leftOwnApp && matchesTarget && hasContent) {
+                // Give newly-launched activities a brief settle beat so fragments/bottom bars finish layout.
+                if (launchWaitTimeoutMs > 0L && !probe.secureWindow && env.nowMs() + LAUNCH_SETTLE_DELAY_MS <= deadline) {
+                    env.sleepMs(LAUNCH_SETTLE_DELAY_MS)
+                    checkPreconditions(caller, token, requireUnlocked = true, requireA11y = true)?.let {
+                        return HostOpOutcome(ok = false, errorCode = it.errorCode, errorMessage = it.text)
+                    }
+                }
+                return captureScreenCheckedInternal(
+                    allowOcr = null,
+                    includeDetails = false,
+                    caller = caller,
+                    token = token,
+                )
+            }
+            if (env.nowMs() >= deadline) {
+                // If we at least left ownApp (e.g., redirected to a browser/chooser or empty canvas),
+                // capture and return that frame (OCR fallback will handle sparse/empty views).
+                if (leftOwnApp) {
+                    return captureScreenCheckedInternal(
+                        allowOcr = null,
+                        includeDetails = false,
+                        caller = caller,
+                        token = token,
+                    )
+                }
+                return null
+            }
+            env.sleepMs(LAUNCH_POLL_INTERVAL_MS)
         }
     }
 
@@ -1805,6 +1871,9 @@ class PhoneCore(
 
     companion object {
         const val DEFAULT_CONFIRMATION_TIMEOUT_MS = 30_000L
+        const val DEFAULT_LAUNCH_WAIT_TIMEOUT_MS = 6_000L
+        const val LAUNCH_POLL_INTERVAL_MS = 250L
+        const val LAUNCH_SETTLE_DELAY_MS = 400L
         const val AUTO_OCR_SPARSE_THRESHOLD = 4
         private const val MAX_CANCELLED_HISTORY = 64
 
