@@ -34,6 +34,7 @@ class ChatPreferencesPanel extends ConsumerWidget {
         const _FollowUpRow(),
         const _AnswerUiDensityRow(),
         if (!kIsWeb) const _SubagentParallelismRow(),
+        const _SubagentModelModeRow(),
         AppSettingsRow(
           title: '对话过程',
           value: ref.watch(turnPresentationModeProvider).label,
@@ -127,6 +128,94 @@ class _SubagentParallelismRowState
               : count == null
                   ? null
                   : () => _choose(count),
+    );
+  }
+}
+
+final _subagentModelModeProvider =
+    FutureProvider.autoDispose<ReadOnlySubagentModelMode>((ref) async {
+  final settings = ref.watch(appSettingsRepositoryProvider);
+  final values = await settings.getAdditionalConfig();
+  return resolveReadOnlySubagentModelMode(
+      values[readOnlySubagentModelModeKey]);
+});
+
+class _SubagentModelModeRow extends ConsumerStatefulWidget {
+  const _SubagentModelModeRow();
+
+  @override
+  ConsumerState<_SubagentModelModeRow> createState() =>
+      _SubagentModelModeRowState();
+}
+
+class _SubagentModelModeRowState extends ConsumerState<_SubagentModelModeRow> {
+  static const _options = {
+    ReadOnlySubagentModelMode.parent: ('跟随主模型', '与当前会话保持同一模型'),
+    ReadOnlySubagentModelMode.preferSide: ('优先辅助模型', '已配置辅助模型时用于并行查证'),
+  };
+
+  bool _saving = false;
+
+  Future<void> _choose(ReadOnlySubagentModelMode current) async {
+    if (_saving) return;
+    final choice = await showAppMenu<ReadOnlySubagentModelMode>(
+      context: context,
+      semanticLabel: '子任务模型',
+      selectedValue: current,
+      items: [
+        for (final entry in _options.entries)
+          AppMenuItem(
+            key: ValueKey('subagent-model-mode-option-${entry.key.wireName}'),
+            value: entry.key,
+            label: entry.value.$1,
+            description: entry.value.$2,
+          ),
+      ],
+    );
+    if (choice == null || choice == current || !mounted) return;
+    setState(() => _saving = true);
+    try {
+      await ref.read(appSettingsRepositoryProvider).saveAdditionalConfigValue(
+            key: readOnlySubagentModelModeKey,
+            value: choice.wireName,
+          );
+      if (mounted) ref.invalidate(_subagentModelModeProvider);
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('未能保存子任务模型设置，请重试。')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final value = ref.watch(_subagentModelModeProvider);
+    final mode = value.valueOrNull;
+    final color = context.appThemeSpec.secondaryText;
+    final currentLabel = mode == null ? '' : _options[mode]!.$1;
+    final pending = _saving || value.isLoading;
+    return AppSettingsRow(
+      title: '子任务模型',
+      trailing: pending
+          ? Semantics(
+              label: _saving ? '正在保存' : '正在读取',
+              child: const ActionMark(
+                  glyph: ActionGlyph.process, running: true, size: 16),
+            )
+          : Text(value.hasError ? '重试' : currentLabel,
+              style: context.uiText(AppTextRole.body, color: color)),
+      disclosureIcon: LucideIcons.chevronDown,
+      onTap: pending
+          ? null
+          : value.hasError
+              ? () => ref.invalidate(_subagentModelModeProvider)
+              : mode == null
+                  ? null
+                  : () => _choose(mode),
     );
   }
 }

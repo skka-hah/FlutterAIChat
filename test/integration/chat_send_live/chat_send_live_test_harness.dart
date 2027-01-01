@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:ai_chat/database/database_helper.dart';
 import 'package:ai_chat/models/agent/chat_turn_step.dart';
+import 'package:ai_chat/models/agent/read_only_subagent.dart';
 import 'package:ai_chat/models/chat_event.dart';
 import 'package:ai_chat/models/chat_group.dart';
 import 'package:ai_chat/models/chat/assistant_turn_block.dart';
@@ -29,6 +30,7 @@ import 'package:ai_chat/services/file_tools/file_tool_root_service.dart';
 import 'package:ai_chat/services/file_tools/file_tool_session_guard.dart';
 import 'package:ai_chat/services/file_tools/file_tool_write_service.dart';
 import 'package:ai_chat/services/agent_planner_service.dart';
+import 'package:ai_chat/services/agent_run_manager.dart';
 import 'package:ai_chat/services/artifact/artifact_file_storage_service.dart';
 import 'package:ai_chat/services/chat_service.dart';
 import 'package:ai_chat/services/chat_trace_recorder.dart';
@@ -36,6 +38,7 @@ import 'package:ai_chat/services/default_tool_adapters.dart';
 import 'package:ai_chat/services/debug/llm_cache_stats_service.dart';
 import 'package:ai_chat/services/model_budget_registry.dart';
 import 'package:ai_chat/services/prompt/runtime_user_context_service.dart';
+import 'package:ai_chat/services/read_only_subagent_runner.dart';
 import 'package:ai_chat/services/session_context_projector.dart';
 import 'package:ai_chat/services/session_context_service.dart';
 import 'package:ai_chat/services/session_summary_service.dart';
@@ -55,6 +58,7 @@ import 'package:ai_chat/tools/adapters/tool_host_adapters.dart';
 import 'package:ai_chat/tools/handlers/artifact_source_publisher.dart';
 import 'package:ai_chat/tools/handlers/create_artifact_guideline_tool_handler.dart';
 import 'package:ai_chat/tools/handlers/create_artifact_tool_handler.dart';
+import 'package:ai_chat/tools/handlers/delegate_readonly_tool_handler.dart';
 import 'package:ai_chat/tools/default_tool_runtime_registry.dart';
 import 'package:ai_chat/utils/logger.dart';
 import 'package:flutter/widgets.dart';
@@ -104,6 +108,12 @@ class ChatSendLiveTestHarness {
     required ChatTurnProviderStyle providerStyle,
     bool enableArtifacts = false,
     bool enablePreviewProjection = false,
+    bool enableSubagents = false,
+    int subagentMaxParallel = 2,
+    ReadOnlySubagentModelMode subagentModelMode =
+        ReadOnlySubagentModelMode.parent,
+    WebSearcher? webSearcherOverride,
+    WebpageFetcher? webpageFetcherOverride,
     Map<String, String> skillFixtures = const {},
   }) async {
     if (!isHeadlessLiveEnabled(providerStyle)) {
@@ -146,17 +156,24 @@ class ChatSendLiveTestHarness {
 
     final traceRecorder = ChatTraceRecorder();
     final llmTraceEntries = <Map<String, dynamic>>[];
+    void emitLlmTrace(
+      String tag,
+      String message, {
+      LogLevel level = LogLevel.info,
+      Map<String, dynamic>? data,
+    }) {
+      llmTraceEntries.add({
+        'tag': tag,
+        'message': message,
+        'level': level.name,
+        'data': data == null ? null : Map<String, dynamic>.from(data),
+      });
+      Logger.trace(tag, message, level: level, data: data);
+    }
+
     final llm = ConfigurableHttpLLM(
       settingsRepository: settingsRepository,
-      traceEmitter: (tag, message, {level = LogLevel.info, data}) {
-        llmTraceEntries.add({
-          'tag': tag,
-          'message': message,
-          'level': level.name,
-          'data': data == null ? null : Map<String, dynamic>.from(data),
-        });
-        Logger.trace(tag, message, level: level, data: data);
-      },
+      traceEmitter: emitLlmTrace,
     );
     final fixtureBuilder = ChatSendLiveFixtureBuilder();
     final workspaceRoot = await fixtureBuilder.createWorkspaceRoot(
@@ -181,21 +198,26 @@ class ChatSendLiveTestHarness {
     final webSearchRouter = WebSearchRouter(
       loadAdditionalConfig: settingsRepository.getAdditionalConfig,
     );
+    final effectiveWebSearcher = webSearcherOverride ??
+        ({
+          required query,
+          maxResults,
+          includeImages = false,
+          options,
+        }) =>
+            webSearchRouter.search(
+              query: query,
+              maxResults: maxResults,
+              includeImages: includeImages,
+              options: options,
+            );
+    final effectiveWebpageFetcher =
+        webpageFetcherOverride ?? buildDefaultWebpageFetcher(sideModelLlm: llm);
+    final runManager = AgentRunManager();
     final toolExecutor = ToolExecutor(
       chatStorage: databaseHelper,
-      webSearcher: ({
-        required query,
-        maxResults,
-        includeImages = false,
-        options,
-      }) =>
-          webSearchRouter.search(
-            query: query,
-            maxResults: maxResults,
-            includeImages: includeImages,
-            options: options,
-          ),
-      webpageFetcher: buildDefaultWebpageFetcher(sideModelLlm: llm),
+      webSearcher: effectiveWebSearcher,
+      webpageFetcher: effectiveWebpageFetcher,
       reminderCreator: buildDefaultReminderCreator(),
       calendarEventCreator: buildDefaultCalendarEventCreator(),
       resultSharer: buildDefaultResultSharer(),
@@ -210,6 +232,33 @@ class ChatSendLiveTestHarness {
             fileStorageService: artifactFiles,
             compileReact: compileApplicationReactWithNode,
           );
+    final delegateReadonlyHandler = !enableSubagents
+        ? null
+        : DelegateReadonlyToolHandler(
+            manager: runManager,
+            supportsWebResearch: true,
+            supportsWorkspaceExplore: true,
+            maxParallel: () async => subagentMaxParallel,
+            runChild: (parent, child, task) {
+              final execution = parent.localAgentExecution!;
+              return runReadOnlySubagent(
+                task: task,
+                child: child,
+                manager: runManager,
+                model: execution.model,
+                sideModel: parent.sideRuntimeConfigOverride,
+                sideModelUnavailable: parent.sideModelUnavailable,
+                modelMode: subagentModelMode,
+                promptLocale: execution.locale,
+                settingsRepository: settingsRepository,
+                fileTools: fileToolAdapters,
+                workspace: parent.workspace,
+                webSearcher: effectiveWebSearcher,
+                webpageFetcher: effectiveWebpageFetcher,
+                traceEmitter: emitLlmTrace,
+              );
+            },
+          );
     final runtimeRegistry = buildDefaultToolRuntimeRegistry(
       toolExecutor: toolExecutor,
       skillRuntimeService: skillRuntime,
@@ -219,6 +268,7 @@ class ChatSendLiveTestHarness {
       // desktop test host. No application is launched during generation.
       applicationPlatformSupported: enableArtifacts,
       applicationPublisher: publisher,
+      delegateReadonlyHandler: delegateReadonlyHandler,
       createArtifactGuidelineHandler: enableArtifacts
           ? CreateArtifactGuidelineToolHandler(
               activeThemeSpecProvider: AppThemeSpec.claude,
@@ -314,6 +364,7 @@ class ChatSendLiveTestHarness {
     final container = ProviderContainer(
       overrides: [
         appSettingsRepositoryProvider.overrideWithValue(settingsRepository),
+        agentRunManagerProvider.overrideWithValue(runManager),
         databaseProvider.overrideWith((ref) => databaseHelper),
         if (skillRuntime != null)
           skillRuntimeServiceProvider.overrideWithValue(skillRuntime),
@@ -603,6 +654,49 @@ class ChatSendLiveTestHarness {
         })
         .map(Map<String, dynamic>.from)
         .toList(growable: false);
+  }
+
+  /// Aggregates provider-reported (or fallback estimated) token usage across
+  /// all `llm.request.done` events captured in this harness instance.
+  ({
+    int requestCount,
+    int inputTokens,
+    int outputTokens,
+    int cachedInputTokens,
+    int totalMs,
+    String usageSource,
+  }) summarizeLlmUsage() {
+    final events = llmRequestDoneEvents();
+    var inputTokens = 0;
+    var outputTokens = 0;
+    var cachedInputTokens = 0;
+    var totalMs = 0;
+    var anyProviderUsage = false;
+
+    for (final entry in events) {
+      final data = entry['data'] as Map<String, dynamic>? ?? const {};
+      final rawIn = data['inputTokens'];
+      final rawOut = data['outputTokens'];
+      if (rawIn is int || rawOut is int) {
+        anyProviderUsage = true;
+        inputTokens += rawIn is int ? rawIn : 0;
+        outputTokens += rawOut is int ? rawOut : 0;
+      } else if (data['estimatedInputTokens'] is int) {
+        inputTokens += data['estimatedInputTokens'] as int;
+      }
+      final cached = data['cachedInputTokens'] ?? data['cacheReadInputTokens'];
+      if (cached is int) cachedInputTokens += cached;
+      if (data['totalMs'] is int) totalMs += data['totalMs'] as int;
+    }
+
+    return (
+      requestCount: events.length,
+      inputTokens: inputTokens,
+      outputTokens: outputTokens,
+      cachedInputTokens: cachedInputTokens,
+      totalMs: totalMs,
+      usageSource: anyProviderUsage ? 'provider' : 'estimated',
+    );
   }
 
   Future<void> clearLogFile() async {

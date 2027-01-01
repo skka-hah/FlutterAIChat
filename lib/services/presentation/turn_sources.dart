@@ -109,6 +109,36 @@ AnswerReferences referencesForTurn({
       }
       continue;
     }
+    if (payload?['toolName'] == 'delegate_readonly') {
+      final subagents = data['subagents'];
+      if (subagents is! List) continue;
+      for (final entry in subagents.whereType<Map>()) {
+        final webSources = entry['webSources'];
+        if (webSources is! List) continue;
+        for (final rawPage in webSources.whereType<Map>()) {
+          final requested = _webUri(rawPage['url']);
+          final page = _present(rawPage['finalUrl'])
+              ? _webUri(rawPage['finalUrl'])
+              : requested;
+          if (page == null) continue;
+          final key = _key(page);
+          if (requested != null) redirects[_key(requested)] = key;
+          pages.putIfAbsent(key, () => page);
+          final icon = sameOriginWebpageIcon(page, rawPage['iconUrl']);
+          if (icon != null) {
+            pageIcons[key] = icon;
+            if (key.path == '/' && !key.hasQuery) {
+              siteIcons[key.origin] = icon;
+            } else {
+              siteIcons.putIfAbsent(key.origin, () => icon);
+            }
+          }
+          final title = readableWebpageTitle(rawPage['title']);
+          if (title != null) titles[key] = title;
+        }
+      }
+      continue;
+    }
     if (payload?['toolName'] != 'fetch_webpage') continue;
     final chunks = data['chunks'];
     if (!_present(data['processedContent']) &&

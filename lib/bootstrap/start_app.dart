@@ -509,12 +509,12 @@ Future<AppRuntime> _initializeRuntime(
                     consumedSkillApprovals.add(callId);
               },
             ),
-      delegateReadonlyHandler: owner == null ||
-              fileTools == null ||
-              groupId <= 0
+      delegateReadonlyHandler: owner == null || groupId <= 0
           ? null
           : DelegateReadonlyToolHandler(
               manager: runManager,
+              supportsWebResearch: true,
+              supportsWorkspaceExplore: fileTools != null,
               maxParallel: () async {
                 final options = await settingsRepository.getAdditionalConfig();
                 return resolveReadOnlySubagentParallelism(
@@ -526,15 +526,41 @@ Future<AppRuntime> _initializeRuntime(
                   throw StateError('Local subagent owner is unavailable');
                 }
                 final execution = parent.localAgentExecution!;
+                final options = await settingsRepository.getAdditionalConfig();
+                final childWebSearchRouter = WebSearchRouter(
+                  loadAdditionalConfig: settingsRepository.getAdditionalConfig,
+                  canStartRequest: () =>
+                      !child.isCancellationRequested &&
+                      identical(runManager.mainTurnForGroup(groupId), owner),
+                  cache: webSearchCache,
+                );
                 return runReadOnlySubagent(
-                    task: task,
-                    child: child,
-                    manager: runManager,
-                    model: execution.model,
-                    promptLocale: execution.locale,
-                    settingsRepository: settingsRepository,
-                    fileTools: fileTools,
-                    workspace: parent.workspace!);
+                  task: task,
+                  child: child,
+                  manager: runManager,
+                  model: execution.model,
+                  sideModel: parent.sideRuntimeConfigOverride,
+                  sideModelUnavailable: parent.sideModelUnavailable,
+                  modelMode: resolveReadOnlySubagentModelMode(
+                      options[readOnlySubagentModelModeKey]),
+                  promptLocale: execution.locale,
+                  settingsRepository: settingsRepository,
+                  fileTools: fileTools,
+                  workspace: parent.workspace,
+                  webSearcher: ({
+                    required query,
+                    maxResults,
+                    includeImages = false,
+                    options,
+                  }) =>
+                      childWebSearchRouter.search(
+                    query: query,
+                    maxResults: maxResults,
+                    includeImages: includeImages,
+                    options: options,
+                  ),
+                  webpageFetcher: toolExecutor.executeFetchWebpage,
+                );
               },
             ),
     );

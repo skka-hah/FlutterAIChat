@@ -167,14 +167,32 @@ class ToolResultContextProjector {
     final tasks = result.data['subagents'];
     if (tasks is! List) return null;
     final lines = <String>['Read-only subagent findings from this batch.'];
-    for (final (index, task) in tasks.take(2).indexed) {
+    for (final (index, task) in tasks.take(3).indexed) {
       if (task is! Map || task['status'] is! String) continue;
-      lines.add('Task ${index + 1}: ${_boundedText(task['status'], 40)}');
+      final profile = _boundedText(task['profile'], 32);
+      final goal = _boundedText(task['goal'], 180);
+      final header = [
+        'Task ${index + 1}',
+        if (profile != null) '[$profile]',
+        ': ${_boundedText(task['status'], 40)}',
+        if (goal != null) ' — $goal',
+      ].join('');
+      lines.add(header);
       final answer = _boundedText(task['answer'], 1600);
       if (answer != null) lines.add(answer);
       if (task['sources'] case final List sources) {
-        for (final source in sources.whereType<String>().take(4)) {
+        for (final source in sources.whereType<String>().take(6)) {
           lines.add('Read source: ${_boundedText(source, 320)}');
+        }
+      }
+      if (task['webSources'] case final List webSources) {
+        for (final page in webSources.whereType<Map>().take(6)) {
+          final url = _boundedText(page['finalUrl'] ?? page['url'], 320);
+          if (url == null) continue;
+          final title = _boundedText(page['title'], 140);
+          lines.add(title != null
+              ? 'Web source: $title ($url)'
+              : 'Web source: $url');
         }
       }
     }

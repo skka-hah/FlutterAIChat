@@ -66,6 +66,7 @@ import 'package:ai_chat/widgets/tool_renderers/create_artifact_guideline_tool_re
 import 'package:ai_chat/widgets/tool_renderers/create_artifact_tool_renderer.dart';
 import 'package:ai_chat/widgets/tool_renderers/assistant_task_tool_renderer.dart';
 import 'package:ai_chat/widgets/tool_renderers/create_personal_task_tool_renderer.dart';
+import 'package:ai_chat/widgets/tool_renderers/delegate_readonly_tool_renderer.dart';
 import 'package:ai_chat/widgets/tool_renderers/edit_tool_renderer.dart';
 import 'package:ai_chat/widgets/tool_renderers/fetch_webpage_tool_workflow_card.dart';
 import 'package:ai_chat/widgets/tool_renderers/generate_image_tool_renderer.dart';
@@ -318,6 +319,7 @@ final toolUiRendererRegistryProvider = Provider<ToolUiRendererRegistry>((ref) {
       SkillReadToolUiRenderer(),
       CreatePersonalTaskToolUiRenderer(),
       AssistantTaskToolUiRenderer(),
+      DelegateReadonlyToolUiRenderer(),
     ],
   );
 });

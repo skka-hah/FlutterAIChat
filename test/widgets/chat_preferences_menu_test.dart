@@ -98,6 +98,37 @@ void main() {
       await _dismissWithBack(tester);
       expect(tester.takeException(), isNull);
     });
+
+    testWidgets('subagent model mode writes only after selection at ${scale}x',
+        (tester) async {
+      final (_, repository, _) = await _pumpPreferences(tester, scale);
+      final trigger = find.byKey(const ValueKey('settings-row-shell-子任务模型'));
+      final parent = find.byKey(
+          const ValueKey('subagent-model-mode-option-parent'));
+      final side = find.byKey(
+          const ValueKey('subagent-model-mode-option-prefer_side'));
+
+      await _openMenu(tester, trigger, parent, side);
+      _expectSelected(tester, selected: parent, label: '跟随主模型', other: side);
+      await _dismissOutside(tester);
+      expect(
+        (await repository.getAdditionalConfig())[readOnlySubagentModelModeKey],
+        isNull,
+      );
+
+      await _openMenu(tester, trigger, parent, side);
+      await tester.tap(side);
+      await tester.pumpAndSettle();
+      expect(
+        (await repository.getAdditionalConfig())[readOnlySubagentModelModeKey],
+        'prefer_side',
+      );
+      expect(
+        find.descendant(of: trigger, matching: find.text('优先辅助模型')),
+        findsOneWidget,
+      );
+      expect(tester.takeException(), isNull);
+    });
   }
 }
 
@@ -141,7 +172,11 @@ Future<void> _openMenu(
   final anchor = tester.getRect(trigger);
   await tester.tap(trigger);
   await tester.pumpAndSettle();
-  expect(tester.getRect(first).top, greaterThanOrEqualTo(anchor.bottom));
+  final firstRect = tester.getRect(first);
+  final lastRect = tester.getRect(last);
+  final opensBelow = firstRect.top >= anchor.bottom;
+  final opensAbove = lastRect.bottom <= anchor.top;
+  expect(opensBelow || opensAbove, isTrue);
   for (final item in [first, last]) {
     final row = tester.getRect(item);
     expect(row.left, greaterThanOrEqualTo(0));
