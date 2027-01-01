@@ -67,19 +67,21 @@ void main() {
         toolPolicyService: policy,
       );
 
-      Future<ToolPreparationResult> invoke(Map<String, dynamic> args) {
-        return orchestrator.executeToolInvocation(
-          groupId: 1,
-          invocation: ToolInvocation(
-            toolName: CallToolHandler.toolName,
-            arguments: args,
-            status: ToolInvocationStatus.running,
-            summary: 'call_tool',
-            requiresConfirmation: false,
-            providerCallId: 'call_test',
-          ),
-        );
-      }
+      Future<ToolPreparationResult> invoke(
+        Map<String, dynamic> args, {
+        ToolOrchestratorService? target,
+      }) =>
+          (target ?? orchestrator).executeToolInvocation(
+            groupId: 1,
+            invocation: ToolInvocation(
+              toolName: CallToolHandler.toolName,
+              arguments: args,
+              status: ToolInvocationStatus.running,
+              summary: 'call_tool',
+              requiresConfirmation: false,
+              providerCallId: 'call_test',
+            ),
+          );
 
       // Recursive call_tool rejected.
       final recursive = await invoke({'name': 'call_tool', 'arguments': {}});
@@ -115,10 +117,19 @@ void main() {
       expect(uiTool.toolResult?.errorMessage, 'deferred_tool_not_callable');
 
       // Invalid target arguments fail validation before prompting for confirmation.
-      final invalidTargetArgs = await invoke({
-        'name': 'create_calendar_event',
-        'arguments': {'title': ''},
-      });
+      final androidOrchestrator = ToolOrchestratorService(
+        runtimeRegistry: buildDefaultToolRuntimeRegistry(
+          toolExecutor: ToolExecutor(chatStorage: FakeChatStorage()),
+          enableDeferredToolDiscovery: true,
+          toolPolicyService: policy,
+          runtimePlatformProvider: () => 'android',
+        ),
+        toolPolicyService: policy,
+      );
+      final invalidTargetArgs = await invoke(
+        {'name': 'create_calendar_event', 'arguments': {'title': ''}},
+        target: androidOrchestrator,
+      );
       expect(invalidTargetArgs.toolInvocation?.requiresConfirmation, isFalse);
       expect(invalidTargetArgs.toolResult?.status, ToolExecutionStatus.failure);
       expect(invalidTargetArgs.toolResult?.toolName, 'create_calendar_event');

@@ -77,6 +77,8 @@ String resolveToolDisplayName(String toolName) {
       return '调用扩展工具';
     case 'inspect_document':
       return '深度查阅文档';
+    case 'export_document':
+      return '导出文档';
     case 'inspect_video':
       return '查看视频';
     default:

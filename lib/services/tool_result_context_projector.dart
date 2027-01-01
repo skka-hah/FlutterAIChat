@@ -6,6 +6,7 @@ import '../models/skill/invoked_skill_context.dart';
 import '../models/skill/skill_read_cursor.dart';
 import 'attachments/image_payload_normalizer.dart';
 import 'chat_history_sources.dart';
+import 'documents/document_export_result_formatter.dart';
 import 'documents/document_inspection_result_formatter.dart';
 import 'media/video_inspection_result_formatter.dart';
 import 'skills/invoked_skill_reminder_builder.dart';
@@ -107,6 +108,7 @@ class ToolResultContextProjector {
       'tool_search' => ToolSearchResultFormatter.projectResult(result),
       'inspect_document' =>
         DocumentInspectionResultFormatter.projectResult(result),
+      'export_document' => DocumentExportResultFormatter.projectResult(result),
       'inspect_video' => VideoInspectionResultFormatter.projectResult(result),
       'list_calendar_events' => _projectCalendarEvents(result),
       _ when name.startsWith('mcp__') => _projectRemoteMcpResult(result),

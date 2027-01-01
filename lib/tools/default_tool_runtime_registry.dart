@@ -24,6 +24,7 @@ import 'handlers/deep_wiki_structure_tool_handler.dart';
 import 'handlers/delete_tool_handler.dart';
 import 'handlers/delegate_readonly_tool_handler.dart';
 import 'handlers/edit_tool_handler.dart';
+import 'handlers/export_document_tool_handler.dart';
 import 'handlers/fetch_webpage_tool_handler.dart';
 import 'handlers/generate_image_tool_handler.dart';
 import 'handlers/glob_tool_handler.dart';
@@ -71,6 +72,7 @@ ToolRuntimeRegistry buildDefaultToolRuntimeRegistry({
   List<ToolHandler> extraHandlers = const <ToolHandler>[],
   InspectDocumentToolHandler? inspectDocumentHandler,
   InspectVideoToolHandler? inspectVideoHandler,
+  ExportDocumentToolHandler? exportDocumentHandler,
   bool enableDeferredToolDiscovery = false,
   ToolPolicyService? toolPolicyService,
   String Function()? runtimePlatformProvider,
@@ -177,6 +179,8 @@ ToolRuntimeRegistry buildDefaultToolRuntimeRegistry({
         provider,
         apiKey,
         baseUrl,
+        List<ReferenceImageInput> referenceImages =
+            const <ReferenceImageInput>[],
       }) async {
         final providers =
             await appSettingsRepository?.getProviders() ?? const [];
@@ -205,6 +209,7 @@ ToolRuntimeRegistry buildDefaultToolRuntimeRegistry({
           provider: _resolveOptionalString(provider) ?? imageConfig.providerId,
           apiKey: apiKey ?? imageConfig.apiKey,
           baseUrl: baseUrl ?? imageConfig.baseUrl,
+          referenceImages: referenceImages,
         );
       },
       resolveRuntimeConfig: () async {
@@ -224,6 +229,7 @@ ToolRuntimeRegistry buildDefaultToolRuntimeRegistry({
     ReadToolHandler(),
     inspectDocumentHandler ?? InspectDocumentToolHandler(),
     inspectVideoHandler ?? InspectVideoToolHandler(),
+    exportDocumentHandler ?? ExportDocumentToolHandler(),
     DeleteToolHandler(),
     WriteToolHandler(
         applicationPublisher: supportsApps ? applicationPublisher : null),

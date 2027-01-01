@@ -17,6 +17,8 @@ void main() {
       ChatTurnProviderStyle.openaiResponses: 'HEADLESS_LIVE_PROVIDER_RESPONSES',
       ChatTurnProviderStyle.anthropicMessages:
           'HEADLESS_LIVE_PROVIDER_ANTHROPIC',
+      ChatTurnProviderStyle.geminiGenerateContent:
+          'HEADLESS_LIVE_PROVIDER_GEMINI',
     };
     for (final style in ChatTurnProviderStyle.values) {
       expect(isHeadlessLiveEnabled(style, environment: const {}), isFalse);

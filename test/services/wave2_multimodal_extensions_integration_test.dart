@@ -265,7 +265,7 @@ void main() {
       expect(eagerNames, isNot(contains(InspectVideoToolHandler.toolName)));
 
       final summary = await const DeferredToolSummaryBuilder().buildSummary(definitions: definitions, toolPolicyService: policy);
-      expect(summary, allOf(isNotNull, contains('documents: 1 tool (Inspect Document)'), contains('media: 1 tool (Inspect Video)')));
+      expect(summary, allOf(isNotNull, contains('documents: 2 tools (Inspect Document, Export Document)'), contains('media: 1 tool (Inspect Video)')));
 
       final docSearch = await stack.orchestrator.executeToolInvocation(
         groupId: 1,

@@ -23,6 +23,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:path/path.dart' as p;
 
+import '../../testing/testing.dart';
+
 void main() {
   group('GenerateImageToolHandler reference-image editing', () {
     test('exposes reference_images and mode in localized planner schemas', () {
@@ -354,7 +356,9 @@ void main() {
   group('buildOpenAIImageGenerator edits multipart endpoint', () {
     test('sends multipart POST to /images/edits with image field for 1 ref',
         () async {
-      final client = _MultipartCaptureClient(
+      final multipartRequests = <http.MultipartRequest>[];
+      final client = _buildMultipartCaptureClient(
+        multipartRequests: multipartRequests,
         response: http.Response(
           jsonEncode({
             'data': [
@@ -407,7 +411,7 @@ void main() {
         ['/workspaces/.default/robot.png'],
       );
 
-      final req = client.multipartRequests.single;
+      final req = multipartRequests.single;
       expect(req.url.toString(), 'https://api.openai.com/v1/images/edits');
       expect(req.headers['Authorization'], 'Bearer secret-key');
       expect(req.fields, {
@@ -433,7 +437,9 @@ void main() {
 
     test('uses image[] multipart field when multiple reference images given',
         () async {
-      final client = _MultipartCaptureClient(
+      final multipartRequests = <http.MultipartRequest>[];
+      final client = _buildMultipartCaptureClient(
+        multipartRequests: multipartRequests,
         response: http.Response(
           jsonEncode({
             'data': [
@@ -473,7 +479,7 @@ void main() {
       );
 
       expect(result.status, ToolExecutionStatus.success);
-      final req = client.multipartRequests.single;
+      final req = multipartRequests.single;
       expect(
         req.url.toString(),
         'https://proxy.example.test/openai/v1/images/edits',
@@ -537,27 +543,20 @@ Uint8List _validWebpBytes() => Uint8List.fromList(const [
       0x01, 0x2A, 0x01, 0x00, 0x01, 0x00, 0x00, 0x00,
     ]);
 
-class _MultipartCaptureClient extends http.BaseClient {
-  _MultipartCaptureClient({required this.response});
-
-  final http.Response response;
-  final List<http.MultipartRequest> multipartRequests =
-      <http.MultipartRequest>[];
-
-  @override
-  Future<http.StreamedResponse> send(http.BaseRequest request) async {
-    if (request is http.MultipartRequest) {
-      multipartRequests.add(request);
-      // Drain the finalized multipart body so encoding errors surface in tests.
-      await request.finalize().drain<void>();
-    }
-    return http.StreamedResponse(
-      Stream.value(response.bodyBytes),
-      response.statusCode,
-      headers: response.headers,
-      request: request,
-    );
-  }
+FakeHttpClient _buildMultipartCaptureClient({
+  required List<http.MultipartRequest> multipartRequests,
+  required http.Response response,
+}) {
+  return FakeHttpClient(
+    handler: (request) async {
+      if (request is http.MultipartRequest) {
+        multipartRequests.add(request);
+        // Drain the finalized multipart body so encoding errors surface in tests.
+        await request.finalize().drain<void>();
+      }
+      return response;
+    },
+  );
 }
 
 Future<ToolResult> _unusedImageGenerator({
