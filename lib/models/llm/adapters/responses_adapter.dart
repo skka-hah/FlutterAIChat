@@ -443,10 +443,29 @@ class ResponsesAdapter extends ApiStyleAdapter {
   }) {
     String? instructions;
     final input = <Map<String, dynamic>>[];
+    final allowToolImages = requestOptions.supportsImageInput == true;
+    var pendingToolImages = <ChatAttachment>[];
+
+    void flushPendingToolImages() {
+      if (pendingToolImages.isEmpty) return;
+      final parts = _buildUserContentParts(
+        content: '[Visual observation from tool result]',
+        attachments: pendingToolImages,
+      );
+      if (parts.any((part) => part['type'] == 'input_image')) {
+        input.add({
+          'type': 'message',
+          'role': 'user',
+          'content': parts,
+        });
+      }
+      pendingToolImages = <ChatAttachment>[];
+    }
 
     for (final carrier in carriers) {
       switch (carrier) {
         case SyntheticCarrier(role: SyntheticRole.system, :final content):
+          flushPendingToolImages();
           instructions =
               instructions == null ? content : '$instructions\n\n$content';
 
@@ -455,6 +474,7 @@ class ResponsesAdapter extends ApiStyleAdapter {
               :final content,
               :final attachments,
             ):
+          flushPendingToolImages();
           input.add({
             'type': 'message',
             'role': 'user',
@@ -468,14 +488,19 @@ class ResponsesAdapter extends ApiStyleAdapter {
               role: SyntheticRole.toolResult,
               :final toolCallId,
               :final content,
+              :final attachments,
             ):
           input.add({
             'type': 'function_call_output',
             'call_id': toolCallId,
             'output': content,
           });
+          if (allowToolImages && attachments.isNotEmpty) {
+            pendingToolImages.addAll(attachments);
+          }
 
         case RawAssistantCarrier(:final rawJson):
+          flushPendingToolImages();
           final outputs = rawJson['output'];
           if (outputs is List) {
             for (final item in outputs) {
@@ -486,6 +511,8 @@ class ResponsesAdapter extends ApiStyleAdapter {
           }
       }
     }
+
+    flushPendingToolImages();
 
     final tools = availableTools
         .map((t) => <String, dynamic>{

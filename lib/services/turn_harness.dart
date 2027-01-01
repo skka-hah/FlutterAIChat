@@ -25,6 +25,7 @@ import '../models/llm/base_llm.dart';
 import '../models/skill/invoked_skill_context.dart';
 import '../models/skill/skill_catalog_entry.dart';
 import '../models/skill/skill_read_receipt.dart';
+import '../models/tool/ephemeral_visual_observation.dart';
 import '../models/tool/tool_access_snapshot.dart';
 import '../models/tool/tool_invocation.dart';
 import '../models/tool/tool_result.dart';
@@ -64,8 +65,39 @@ class TurnHarness {
   final ChatStorage _chatStorage;
   final FollowUpDispatchQueue? _followUpDispatchQueue;
   final ExplicitSkillInvocationParser? _explicitSkillParser;
+  final EphemeralToolVisualBuffer _ephemeralVisualBuffer;
 
-  TurnHarness({
+  TurnHarness._({
+    required AgentPlannerService plannerService,
+    required ChatTurnRepository turnRepository,
+    required ChatTurnStepRepository? stepRepository,
+    required ChatEventRepository eventRepository,
+    required TranscriptBuilderService transcriptBuilderService,
+    required TurnVerifier turnVerifier,
+    required ToolCallService toolCallService,
+    required ChatStorage chatStorage,
+    required DecisionToolCallExecutor decisionToolCallExecutor,
+    required SessionContextService? sessionContextService,
+    required FollowUpDispatchQueue? followUpDispatchQueue,
+    required ExplicitSkillInvocationParser? explicitSkillParser,
+    required AgentLoopLimits limits,
+    required EphemeralToolVisualBuffer ephemeralVisualBuffer,
+  })  : _plannerService = plannerService,
+        _turnRepository = turnRepository,
+        _stepRepository = stepRepository,
+        _eventRepository = eventRepository,
+        _transcriptBuilderService = transcriptBuilderService,
+        _turnVerifier = turnVerifier,
+        _toolCallService = toolCallService,
+        _chatStorage = chatStorage,
+        _decisionToolCallExecutor = decisionToolCallExecutor,
+        _sessionContextService = sessionContextService,
+        _followUpDispatchQueue = followUpDispatchQueue,
+        _explicitSkillParser = explicitSkillParser,
+        _limits = limits,
+        _ephemeralVisualBuffer = ephemeralVisualBuffer;
+
+  factory TurnHarness({
     required AgentPlannerService plannerService,
     required ChatTurnRepository turnRepository,
     ChatTurnStepRepository? turnStepRepository,
@@ -78,28 +110,36 @@ class TurnHarness {
     FollowUpDispatchQueue? followUpDispatchQueue,
     ExplicitSkillInvocationParser? explicitSkillParser,
     DecisionToolCallExecutor? decisionToolCallExecutor,
+    EphemeralToolVisualBuffer? ephemeralVisualBuffer,
     AgentLoopLimits limits = const AgentLoopLimits(),
-  })  : _plannerService = plannerService,
-        _turnRepository = turnRepository,
-        _stepRepository = turnStepRepository,
-        _eventRepository = eventRepository,
-        _transcriptBuilderService = transcriptBuilderService,
-        _turnVerifier = turnVerifier,
-        _toolCallService = toolCallService,
-        _chatStorage = chatStorage,
-        _decisionToolCallExecutor = decisionToolCallExecutor ??
-            DefaultDecisionToolCallExecutor(
-              turnRepository: turnRepository,
-              stepRepository: turnStepRepository,
-              eventRepository: eventRepository,
-              toolCallService: toolCallService,
-              hasWaitingSteer: followUpDispatchQueue?.hasWaitingSteer,
-              limits: limits,
-            ),
-        _sessionContextService = sessionContextService,
-        _followUpDispatchQueue = followUpDispatchQueue,
-        _explicitSkillParser = explicitSkillParser,
-        _limits = limits;
+  }) {
+    final visualBuffer = ephemeralVisualBuffer ?? EphemeralToolVisualBuffer();
+    return TurnHarness._(
+      plannerService: plannerService,
+      turnRepository: turnRepository,
+      stepRepository: turnStepRepository,
+      eventRepository: eventRepository,
+      transcriptBuilderService: transcriptBuilderService,
+      turnVerifier: turnVerifier,
+      toolCallService: toolCallService,
+      chatStorage: chatStorage,
+      decisionToolCallExecutor: decisionToolCallExecutor ??
+          DefaultDecisionToolCallExecutor(
+            turnRepository: turnRepository,
+            stepRepository: turnStepRepository,
+            eventRepository: eventRepository,
+            toolCallService: toolCallService,
+            hasWaitingSteer: followUpDispatchQueue?.hasWaitingSteer,
+            limits: limits,
+            onEphemeralVisualObservation: visualBuffer.record,
+          ),
+      sessionContextService: sessionContextService,
+      followUpDispatchQueue: followUpDispatchQueue,
+      explicitSkillParser: explicitSkillParser,
+      limits: limits,
+      ephemeralVisualBuffer: visualBuffer,
+    );
+  }
 
   Stream<ChatEvent> runTurn({
     required ChatTurn turn,
@@ -696,6 +736,8 @@ class TurnHarness {
         }
       }
 
+      final plannerCarriers =
+          _ephemeralVisualBuffer.attachToCarriers(carriers);
       final ModelTurnDecision? result;
       var deadlineReached = false;
       _followUpDispatchQueue?.addListener(onInput);
@@ -706,7 +748,7 @@ class TurnHarness {
           steps: steps,
           config: config,
           limits: _limits,
-          carriers: carriers,
+          carriers: plannerCarriers,
           historyReminder: prepared?.historyReminder,
           activeApiStyle: currentTurn.providerStyle ??
               ChatTurnProviderStyle.openaiChatCompletions,
@@ -1557,7 +1599,20 @@ class TurnHarness {
       }
     }
 
-    if (toolResult.status == ToolExecutionStatus.failure) {
+    final ephemeralVisual = toolResult.status == ToolExecutionStatus.success
+        ? EphemeralVisualObservation.tryExtractFromData(
+            toolResult.data,
+            toolName: toolResult.toolName,
+            toolCallId: invocation.providerCallId,
+          )
+        : null;
+    if (ephemeralVisual != null) {
+      _ephemeralVisualBuffer.record(ephemeralVisual);
+    }
+    final persistedToolResult =
+        EphemeralVisualObservation.stripFromToolResult(toolResult);
+
+    if (persistedToolResult.status == ToolExecutionStatus.failure) {
       Logger.trace(
         _tag,
         'tool.failed',
@@ -1566,20 +1621,20 @@ class TurnHarness {
           'turnId': turnId,
           'stepId': stepId,
           'toolName': invocation.toolName,
-          'error': toolResult.errorMessage ?? 'tool_execution_failed',
+          'error': persistedToolResult.errorMessage ?? 'tool_execution_failed',
         },
       );
       Logger.w(
         _tag,
-        'tool execution failed for ${invocation.toolName}: ${toolResult.errorMessage ?? 'tool_execution_failed'}',
+        'tool execution failed for ${invocation.toolName}: ${persistedToolResult.errorMessage ?? 'tool_execution_failed'}',
       );
       yield await _eventRepository.appendToolError(
         turnId: turnId,
         groupId: groupId,
-        content: toolResult.summary,
-        errorCode: toolResult.errorMessage,
+        content: persistedToolResult.summary,
+        errorCode: persistedToolResult.errorMessage,
         payloadJson: {
-          ...toolResult.toJson(),
+          ...persistedToolResult.toJson(),
           if (stepId != null) 'stepId': stepId,
           if ((invocation.providerCallId ?? '').trim().isNotEmpty)
             'providerCallId': invocation.providerCallId!.trim(),
@@ -1589,9 +1644,10 @@ class TurnHarness {
       if (stepId != null) {
         await _stepRepository?.markFailed(
           stepId,
-          errorCode: toolResult.errorMessage ?? 'tool_execution_failed',
-          resultSummary: toolResult.summary,
-          resultJson: toolResult.data,
+          errorCode:
+              persistedToolResult.errorMessage ?? 'tool_execution_failed',
+          resultSummary: persistedToolResult.summary,
+          resultJson: persistedToolResult.data,
         );
       }
 
@@ -1599,7 +1655,8 @@ class TurnHarness {
       if (maxConsecutiveFailures != null && maxConsecutiveFailures <= 1) {
         await _turnRepository.markFailed(
           turnId,
-          errorMessage: toolResult.errorMessage ?? 'tool_execution_failed',
+          errorMessage:
+              persistedToolResult.errorMessage ?? 'tool_execution_failed',
         );
         return;
       }
@@ -1608,13 +1665,13 @@ class TurnHarness {
 
     Logger.d(
       _tag,
-      'tool execution succeeded for ${invocation.toolName}: ${toolResult.summary}',
+      'tool execution succeeded for ${invocation.toolName}: ${persistedToolResult.summary}',
     );
     await _applyToolRuntimeContextUpdates(
       turnId: turnId,
       workspaceChangeReminder:
-          toolResult.data['workspaceChangeReminder'] as String?,
-      workspaceId: toolResult.data['workspaceId'] as String?,
+          persistedToolResult.data['workspaceChangeReminder'] as String?,
+      workspaceId: persistedToolResult.data['workspaceId'] as String?,
     );
     Logger.trace(
       _tag,
@@ -1628,9 +1685,9 @@ class TurnHarness {
     yield await _eventRepository.appendToolResult(
       turnId: turnId,
       groupId: groupId,
-      content: toolResult.summary,
+      content: persistedToolResult.summary,
       payloadJson: {
-        ...toolResult.toJson(),
+        ...persistedToolResult.toJson(),
         if (stepId != null) 'stepId': stepId,
         if ((invocation.providerCallId ?? '').trim().isNotEmpty)
           'providerCallId': invocation.providerCallId!.trim(),
@@ -1640,8 +1697,8 @@ class TurnHarness {
     if (stepId != null) {
       await _stepRepository?.markCompleted(
         stepId,
-        resultSummary: toolResult.summary,
-        resultJson: toolResult.data,
+        resultSummary: persistedToolResult.summary,
+        resultJson: persistedToolResult.data,
       );
     }
   }

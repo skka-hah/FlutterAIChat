@@ -10,6 +10,7 @@ import '../../widgets/confirm_dialog.dart';
 import '../../widgets/shared/app_alert.dart';
 import '../../widgets/shared/app_async_button.dart';
 import '../../widgets/shared/app_bottom_sheet.dart';
+import '../../widgets/shared/app_choice_tile.dart';
 import '../../widgets/shared/app_compact_switch.dart';
 import '../../widgets/shared/app_fields.dart';
 import '../../widgets/shared/app_icon.dart';
@@ -73,6 +74,76 @@ class _LabsPhoneSettingsPageState extends ConsumerState<LabsPhoneSettingsPage>
     if (!ok) {
       _showSnackBar(enabled ? '未能开启手机操控' : '未能关闭手机操控');
     }
+  }
+
+  Future<void> _setMode(LabsPhoneMode mode) async {
+    final ok = await ref.read(labsPhoneStatusProvider.notifier).setMode(mode);
+    if (!mounted) return;
+    if (!ok) {
+      _showSnackBar('协作模式切换失败');
+    }
+  }
+
+  Future<void> _setGuidePreferences({
+    LabsGuideStyle? guideStyle,
+    bool? ttsEnabled,
+  }) async {
+    final ok = await ref
+        .read(labsPhoneStatusProvider.notifier)
+        .setGuidePreferences(
+          guideStyle: guideStyle,
+          ttsEnabled: ttsEnabled,
+        );
+    if (!mounted) return;
+    if (!ok) {
+      _showSnackBar('指引偏好保存失败');
+    }
+  }
+
+  Future<void> _openModePicker(LabsPhoneStatus status) async {
+    final selected = await showAppBottomSheet<LabsPhoneMode>(
+      context: context,
+      mode: AppBottomSheetMode.adaptive,
+      title: '协作模式',
+      subtitle: '决定手机操控默认自动执行还是以画布领航指引为主。',
+      body: _EnumOptionPickerSheet<LabsPhoneMode>(
+        options: [
+          for (final mode in LabsPhoneMode.values)
+            (
+              value: mode,
+              key: ValueKey('labs-phone-mode-option-${mode.toWire()}'),
+              title: mode.label,
+              detail: mode.description,
+            ),
+        ],
+        selectedValue: status.mode,
+      ),
+    );
+    if (!mounted || selected == null || selected == status.mode) return;
+    await _setMode(selected);
+  }
+
+  Future<void> _openGuideStylePicker(LabsPhoneStatus status) async {
+    final selected = await showAppBottomSheet<LabsGuideStyle>(
+      context: context,
+      mode: AppBottomSheetMode.adaptive,
+      title: '指引画布样式',
+      subtitle: '选择屏幕上标注目标控件时的视觉强调方式。',
+      body: _EnumOptionPickerSheet<LabsGuideStyle>(
+        options: [
+          for (final style in LabsGuideStyle.values)
+            (
+              value: style,
+              key: ValueKey('labs-phone-guide-style-option-${style.toWire()}'),
+              title: style.label,
+              detail: style.description,
+            ),
+        ],
+        selectedValue: status.guideStyle,
+      ),
+    );
+    if (!mounted || selected == null || selected == status.guideStyle) return;
+    await _setGuidePreferences(guideStyle: selected);
   }
 
   Future<void> _openSystemSettings(LabsPhoneSettingsTarget target) async {
@@ -273,7 +344,48 @@ class _LabsPhoneSettingsPageState extends ConsumerState<LabsPhoneSettingsPage>
             ),
             SizedBox(height: gap.xl),
 
-            // 2. 权限准备清单区
+            // 2. 协作与指引模式区
+            AppSectionGroup(
+              title: '协作与指引模式',
+              summary: '按需切换自动代办、蒙层领航或纯只读教学模式；只读模式下端侧将硬禁用点击与输入注入。',
+              showDividers: true,
+              children: [
+                AppSettingsRow(
+                  key: const ValueKey('labs-phone-mode-row'),
+                  title: '协作模式',
+                  description: status.mode.description,
+                  value: status.mode.label,
+                  disclosureIcon: LucideIcons.chevronsUpDown,
+                  onTap: status.supported && !state.isBusy
+                      ? () => _openModePicker(status)
+                      : null,
+                ),
+                AppSettingsRow(
+                  key: const ValueKey('labs-phone-guide-style-row'),
+                  title: '指引画布样式',
+                  description: status.guideStyle.description,
+                  value: status.guideStyle.label,
+                  disclosureIcon: LucideIcons.chevronsUpDown,
+                  onTap: status.supported && !state.isBusy
+                      ? () => _openGuideStylePicker(status)
+                      : null,
+                ),
+                AppSettingsRow.toggle(
+                  key: const ValueKey('labs-phone-tts-toggle'),
+                  title: '语音播报指引 (TTS)',
+                  description: '离线播报每步口语指引，不上传语音内容。',
+                  trailing: AppCompactSwitch(
+                    value: status.ttsEnabled,
+                    onChanged: status.supported && !state.isBusy
+                        ? (value) => _setGuidePreferences(ttsEnabled: value)
+                        : null,
+                  ),
+                ),
+              ],
+            ),
+            SizedBox(height: gap.xl),
+
+            // 3. 权限准备清单区
             AppSectionGroup(
               title: '权限准备清单',
               summary: '无障碍服务与悬浮窗为必需权限；前台通知与电池优化用于跨应用保活。',
@@ -708,6 +820,46 @@ class _SelfCheckItemRow extends StatelessWidget {
           ),
         ),
       ],
+    );
+  }
+}
+
+class _EnumOptionPickerSheet<T> extends StatelessWidget {
+  const _EnumOptionPickerSheet({
+    required this.options,
+    required this.selectedValue,
+  });
+
+  final List<({T value, Key key, String title, String detail})> options;
+  final T selectedValue;
+
+  @override
+  Widget build(BuildContext context) {
+    final spec = context.appThemeSpec;
+    final gap = spec.core.spacing;
+
+    return SingleChildScrollView(
+      padding: EdgeInsets.fromLTRB(gap.xl, gap.xs, gap.xl, gap.lg),
+      child: AppSurface(
+        role: AppSurfaceRole.group,
+        padding: EdgeInsets.symmetric(vertical: gap.xxs),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            for (var i = 0; i < options.length; i++) ...[
+              if (i > 0) Divider(height: 1, thickness: 1, color: spec.divider),
+              AppChoiceTile(
+                key: options[i].key,
+                title: options[i].title,
+                detail: options[i].detail,
+                selected: options[i].value == selectedValue,
+                compact: true,
+                onSelect: () => Navigator.of(context).pop(options[i].value),
+              ),
+            ],
+          ],
+        ),
+      ),
     );
   }
 }

@@ -16,6 +16,10 @@ import android.provider.Settings
 import com.skka.ai_chat.phone.A11yState
 import com.skka.ai_chat.phone.ConfirmationDecision
 import com.skka.ai_chat.phone.ConfirmationRequest
+import com.skka.ai_chat.phone.GuideStepSpec
+import com.skka.ai_chat.phone.GuideStyle
+import com.skka.ai_chat.phone.GuideWaitResult
+import com.skka.ai_chat.phone.GuideWaitStatus
 import com.skka.ai_chat.phone.HandoffResult
 import com.skka.ai_chat.phone.InstalledApp
 import com.skka.ai_chat.phone.PhoneCaller
@@ -23,10 +27,12 @@ import com.skka.ai_chat.phone.PhoneCore
 import com.skka.ai_chat.phone.PhoneDriver
 import com.skka.ai_chat.phone.PhoneEnv
 import com.skka.ai_chat.phone.PhoneErrorCodes
+import com.skka.ai_chat.phone.PhoneOperationMode
 import com.skka.ai_chat.phone.PhonePolicies
 import com.skka.ai_chat.phone.PhoneUnlocks
 import com.skka.ai_chat.phone.ScreenElement
 import com.skka.ai_chat.phone.ScreenFrame
+import com.skka.ai_chat.phone.ScreenshotImage
 import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodCall
@@ -56,6 +62,9 @@ internal object LabsPhoneHost : PhoneEnv, PhoneDriver {
     private const val PREFS_NAME = "labs_phone_control_prefs"
     private const val KEY_ENABLED = "enabled"
     private const val KEY_POLICIES_JSON = "policies_json"
+    private const val KEY_OPERATION_MODE = "operation_mode"
+    private const val KEY_GUIDE_STYLE = "guide_style"
+    private const val KEY_TTS_ENABLED = "tts_enabled"
     private const val DEFAULT_OPEN_SETTLE_MS = 380L
 
     private val mainHandler: Handler by lazy { Handler(Looper.getMainLooper()) }
@@ -82,6 +91,11 @@ internal object LabsPhoneHost : PhoneEnv, PhoneDriver {
     @Volatile private var pendingOpenWaitMs: Long? = null
     @Volatile private var cachedEnabled: Boolean? = null
     @Volatile private var cachedPolicies: PhonePolicies? = null
+    @Volatile private var cachedMode: PhoneOperationMode? = null
+    @Volatile private var cachedGuideStyle: GuideStyle? = null
+    @Volatile private var cachedTtsEnabled: Boolean? = null
+    @Volatile private var lastGuideSpeakText: String? = null
+    @Volatile private var activeGuideWaitHandle: LabsPhoneA11yService.GuideWaitHandle? = null
 
     private val core: PhoneCore = PhoneCore(env = this)
 
@@ -129,6 +143,10 @@ internal object LabsPhoneHost : PhoneEnv, PhoneDriver {
     // -------------------------------------------------------------------------
 
     fun onScreenOff() {
+        signalActiveGuideWait(GuideWaitResult(GuideWaitStatus.SCREEN_OFF, detail = "screen_off"))
+        LabsGuideCanvasOverlay.clear()
+        LabsGuideTts.stop()
+        LabsOverlayIsland.clearGuideStepState(appContext)
         LabsOverlayIsland.cancelActivePrompts("screen_off")
         if (core.isBusy()) {
             stopActiveTask(reason = "屏幕已关闭，任务自动停止", interrupted = true)
@@ -156,6 +174,10 @@ internal object LabsPhoneHost : PhoneEnv, PhoneDriver {
         interrupted: Boolean = true,
     ) {
         lastTaskInterrupted = interrupted
+        signalActiveGuideWait(GuideWaitResult(GuideWaitStatus.CANCELLED, detail = reason))
+        LabsGuideCanvasOverlay.clear()
+        LabsGuideTts.stop()
+        lastGuideSpeakText = null
         LabsOverlayIsland.cancelActivePrompts(reason)
         core.stopActiveTask(reason = reason, interrupted = interrupted)
         LabsOverlayIsland.dismiss()
@@ -192,6 +214,35 @@ internal object LabsPhoneHost : PhoneEnv, PhoneDriver {
                     notifyStatusChanged()
                 }
                 result.success(buildStatusMap(ctx))
+            }
+
+            "setMode" -> {
+                val rawMode = args?.get("mode") as? String
+                val nextMode = PhoneOperationMode.fromWire(rawMode)
+                applyOperationMode(ctx, nextMode, fromOverlay = false)
+                result.success(buildStatusMap(ctx))
+            }
+
+            "setGuidePreferences" -> {
+                val rawStyle = args?.get("guideStyle") as? String
+                if (!rawStyle.isNullOrBlank()) {
+                    persistGuideStyle(ctx, GuideStyle.fromWire(rawStyle))
+                }
+                val rawTts = args?.get("ttsEnabled") as? Boolean
+                if (rawTts != null) {
+                    persistTtsEnabled(ctx, rawTts)
+                    if (!rawTts) {
+                        LabsGuideTts.stop()
+                    }
+                }
+                notifyStatusChanged()
+                result.success(buildStatusMap(ctx))
+            }
+
+            "clearGuide" -> {
+                clearGuideOverlay()
+                notifyStatusChanged()
+                result.success(true)
             }
 
             "setPolicies" -> {
@@ -298,6 +349,10 @@ internal object LabsPhoneHost : PhoneEnv, PhoneDriver {
             "endRun" -> {
                 val sessionId = (args?.get("sessionId") as? String)?.trim().orEmpty()
                 val runId = (args?.get("runId") as? String)?.trim().orEmpty()
+                signalActiveGuideWait(GuideWaitResult(GuideWaitStatus.CANCELLED, detail = "run_ended"))
+                LabsGuideCanvasOverlay.clear()
+                LabsGuideTts.stop()
+                lastGuideSpeakText = null
                 core.endRun(sessionId, runId)
                 lastCapturedScreenId = null
                 lastTaskInterrupted = false
@@ -421,6 +476,114 @@ internal object LabsPhoneHost : PhoneEnv, PhoneDriver {
         }
     }
 
+    override fun operationMode(): PhoneOperationMode {
+        val ctx = appContext ?: return cachedMode ?: PhoneOperationMode.AUTO
+        return loadMode(ctx)
+    }
+
+    override fun guideStyle(): GuideStyle {
+        val ctx = appContext ?: return cachedGuideStyle ?: GuideStyle.HIGHLIGHT
+        return loadGuideStyle(ctx)
+    }
+
+    override fun ttsEnabled(): Boolean {
+        val ctx = appContext ?: return cachedTtsEnabled ?: false
+        return loadTtsEnabled(ctx)
+    }
+
+    override fun showGuideStep(spec: GuideStepSpec, frame: ScreenFrame?): GuideWaitResult {
+        val ctx = appContext ?: return GuideWaitResult(GuideWaitStatus.CANCELLED, detail = "host_unavailable")
+        if (!LabsOverlayIsland.canDraw(ctx)) {
+            return GuideWaitResult(
+                status = GuideWaitStatus.CANCELLED,
+                detail = "overlay_permission_missing",
+            )
+        }
+
+        val currentOpMode = loadMode(ctx)
+        val screenW = frame?.screenWidth?.takeIf { it > 0 }
+            ?: ctx.resources.displayMetrics.widthPixels.coerceAtLeast(1)
+        val screenH = frame?.screenHeight?.takeIf { it > 0 }
+            ?: ctx.resources.displayMetrics.heightPixels.coerceAtLeast(1)
+
+        val speakText = spec.speakText?.trim()?.takeIf { it.isNotEmpty() }
+        lastGuideSpeakText = speakText
+
+        LabsOverlayIsland.setOperationMode(ctx, currentOpMode)
+        LabsOverlayIsland.setGuideStepState(
+            context = ctx,
+            allowDelegateStep = spec.allowDelegateStep,
+            hasSpeechText = speakText != null,
+            stepLabel = spec.stepLabel,
+            instruction = spec.instruction,
+        )
+        LabsGuideCanvasOverlay.show(
+            context = ctx,
+            spec = spec,
+            screenWidth = screenW,
+            screenHeight = screenH,
+            sourceFrame = frame,
+        )
+
+        if (speakText != null) {
+            LabsGuideTts.speak(ctx, speakText)
+        }
+
+        if (!spec.waitForUser) {
+            return GuideWaitResult(GuideWaitStatus.NON_BLOCKING)
+        }
+
+        val waitHandle = LabsPhoneA11yService.GuideWaitHandle()
+        synchronized(stateLock) {
+            activeGuideWaitHandle?.signal(GuideWaitResult(GuideWaitStatus.CANCELLED, detail = "superseded"))
+            activeGuideWaitHandle = waitHandle
+        }
+
+        return try {
+            val service = LabsPhoneA11yService.instance
+            val result = if (service != null) {
+                service.waitForUserGuideAction(
+                    spec = spec,
+                    initialFrame = frame,
+                    shouldCancel = { !core.isBusy() || isScreenLocked() },
+                    waitHandle = waitHandle,
+                )
+            } else {
+                waitHandle.sleepInterruptible(spec.timeoutMs.coerceAtLeast(1_000L))
+                    ?: GuideWaitResult(GuideWaitStatus.TIMEOUT, detail = "timeout_${spec.timeoutMs}ms")
+            }
+
+            when (result.status) {
+                GuideWaitStatus.DELEGATE_STEP,
+                GuideWaitStatus.CANCELLED,
+                GuideWaitStatus.SCREEN_OFF,
+                GuideWaitStatus.SWITCH_TO_AUTO,
+                GuideWaitStatus.SWITCH_TO_GUIDE,
+                -> {
+                    LabsGuideCanvasOverlay.clear()
+                    LabsGuideTts.stop()
+                }
+                else -> Unit
+            }
+            result
+        } finally {
+            synchronized(stateLock) {
+                if (activeGuideWaitHandle === waitHandle) {
+                    activeGuideWaitHandle = null
+                }
+            }
+            LabsOverlayIsland.clearGuideStepState(ctx)
+        }
+    }
+
+    override fun clearGuideOverlay() {
+        signalActiveGuideWait(GuideWaitResult(GuideWaitStatus.CANCELLED, detail = "cleared"))
+        LabsGuideCanvasOverlay.clear()
+        LabsGuideTts.stop()
+        lastGuideSpeakText = null
+        LabsOverlayIsland.clearGuideStepState(appContext)
+    }
+
     // -------------------------------------------------------------------------
     // PhoneDriver Implementation
     // -------------------------------------------------------------------------
@@ -429,6 +592,15 @@ internal object LabsPhoneHost : PhoneEnv, PhoneDriver {
         LabsOverlayIsland.waitIfPaused()
         val service = LabsPhoneA11yService.instance ?: return null
         return service.captureScreen(allowOcr = allowOcr, includeDetails = includeDetails)
+    }
+
+    override fun captureVisualScreenshot(
+        elements: List<ScreenElement>,
+        drawSomLabels: Boolean,
+    ): ScreenshotImage? {
+        LabsOverlayIsland.waitIfPaused()
+        val service = LabsPhoneA11yService.instance ?: return null
+        return service.captureVisualScreenshot(elements = elements, drawSomLabels = drawSomLabels)
     }
 
     override fun listInstalledApps(query: String?): List<InstalledApp> {
@@ -522,6 +694,9 @@ internal object LabsPhoneHost : PhoneEnv, PhoneDriver {
         return mapOf(
             "supported" to true,
             "enabled" to loadEnabled(ctx),
+            "mode" to loadMode(ctx).wire,
+            "guideStyle" to loadGuideStyle(ctx).wire,
+            "ttsEnabled" to loadTtsEnabled(ctx),
             "a11yState" to a11yWire,
             "overlayGranted" to overlayGranted,
             "notificationGranted" to notificationGranted,
@@ -724,6 +899,48 @@ internal object LabsPhoneHost : PhoneEnv, PhoneDriver {
                 if (!map.containsKey("ocr") && map["includeOcr"] is Boolean) {
                     map["ocr"] = map["includeOcr"]
                 }
+                if (!map.containsKey("image") && map["includeImage"] is Boolean) {
+                    map["image"] = map["includeImage"]
+                }
+                if (!map.containsKey("som")) {
+                    val somAlias = (map["drawSom"] as? Boolean)
+                        ?: (map["drawSomLabels"] as? Boolean)
+                        ?: (map["somLabels"] as? Boolean)
+                    if (somAlias != null) {
+                        map["som"] = somAlias
+                    }
+                }
+            }
+
+            "phone_guide" -> {
+                if (map["id"] == null && map["elementId"] != null) {
+                    map["id"] = map["elementId"]
+                }
+                normalizeScreenAndId(map)
+                if (!map.containsKey("speak") && map["speakText"] is String) {
+                    map["speak"] = map["speakText"]
+                }
+                if (!map.containsKey("step_label") && map["stepLabel"] is String) {
+                    map["step_label"] = map["stepLabel"]
+                }
+                if (!map.containsKey("scroll_hint") && map["scrollHint"] is String) {
+                    map["scroll_hint"] = map["scrollHint"]
+                }
+                if (!map.containsKey("scroll_target_keywords") && map["scrollTargetKeywords"] != null) {
+                    map["scroll_target_keywords"] = map["scrollTargetKeywords"]
+                }
+                if (!map.containsKey("wait_for_user") && map["waitForUser"] is Boolean) {
+                    map["wait_for_user"] = map["waitForUser"]
+                }
+                if (!map.containsKey("timeout_ms") && map["timeoutMs"] != null) {
+                    map["timeout_ms"] = map["timeoutMs"]
+                }
+                val rawAnnotations = map["annotations"] as? List<*>
+                if (rawAnnotations != null) {
+                    map["annotations"] = rawAnnotations.map { item ->
+                        if (item is Map<*, *>) normalizeGuideAnnotation(item) else item
+                    }
+                }
             }
 
             "phone_tap" -> {
@@ -861,6 +1078,27 @@ internal object LabsPhoneHost : PhoneEnv, PhoneDriver {
         return step
     }
 
+    private fun normalizeGuideAnnotation(raw: Map<*, *>): Map<String, Any?> {
+        val out = LinkedHashMap<String, Any?>()
+        for ((k, v) in raw.entries) {
+            if (k is String) out[k] = v
+        }
+        val rawElId = out["element_id"] ?: out["elementId"]
+        if (rawElId != null) {
+            val parsed = parseElementId(rawElId)
+            if (parsed != null) {
+                out["element_id"] = parsed
+            }
+        }
+        if (!out.containsKey("ttl_ms") && out["ttlMs"] != null) {
+            out["ttl_ms"] = out["ttlMs"]
+        }
+        if (!out.containsKey("scroll_target_keywords") && out["scrollTargetKeywords"] != null) {
+            out["scroll_target_keywords"] = out["scrollTargetKeywords"]
+        }
+        return out
+    }
+
     private fun parseElementId(raw: Any?): Int? = when (raw) {
         is Int -> raw
         is Long -> raw.toInt()
@@ -954,6 +1192,97 @@ internal object LabsPhoneHost : PhoneEnv, PhoneDriver {
             .edit()
             .putBoolean(KEY_ENABLED, enabled)
             .apply()
+    }
+
+    private fun loadMode(ctx: Context): PhoneOperationMode {
+        cachedMode?.let { return it }
+        val raw = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getString(KEY_OPERATION_MODE, null)
+        val parsed = PhoneOperationMode.fromWire(raw)
+        cachedMode = parsed
+        return parsed
+    }
+
+    private fun persistMode(ctx: Context, mode: PhoneOperationMode) {
+        cachedMode = mode
+        ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_OPERATION_MODE, mode.wire)
+            .apply()
+    }
+
+    private fun loadGuideStyle(ctx: Context): GuideStyle {
+        cachedGuideStyle?.let { return it }
+        val raw = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getString(KEY_GUIDE_STYLE, null)
+        val parsed = GuideStyle.fromWire(raw)
+        cachedGuideStyle = parsed
+        return parsed
+    }
+
+    private fun persistGuideStyle(ctx: Context, style: GuideStyle) {
+        cachedGuideStyle = style
+        ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_GUIDE_STYLE, style.wire)
+            .apply()
+    }
+
+    private fun loadTtsEnabled(ctx: Context): Boolean {
+        cachedTtsEnabled?.let { return it }
+        val value = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getBoolean(KEY_TTS_ENABLED, false)
+        cachedTtsEnabled = value
+        return value
+    }
+
+    private fun persistTtsEnabled(ctx: Context, enabled: Boolean) {
+        cachedTtsEnabled = enabled
+        ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_TTS_ENABLED, enabled)
+            .apply()
+    }
+
+    private fun applyOperationMode(
+        ctx: Context,
+        nextMode: PhoneOperationMode,
+        fromOverlay: Boolean,
+    ) {
+        val prevMode = loadMode(ctx)
+        persistMode(ctx, nextMode)
+        LabsOverlayIsland.setOperationMode(ctx, nextMode)
+
+        val waiting = synchronized(stateLock) { activeGuideWaitHandle }
+        if (waiting != null && nextMode != prevMode) {
+            when (nextMode) {
+                PhoneOperationMode.AUTO -> waiting.signal(
+                    GuideWaitResult(
+                        status = GuideWaitStatus.SWITCH_TO_AUTO,
+                        detail = if (fromOverlay) "overlay_switched_to_auto" else "flutter_switched_to_auto",
+                    ),
+                )
+                PhoneOperationMode.GUIDE,
+                PhoneOperationMode.GUIDE_READONLY,
+                -> waiting.signal(
+                    GuideWaitResult(
+                        status = GuideWaitStatus.SWITCH_TO_GUIDE,
+                        detail = if (fromOverlay) "overlay_switched_to_${nextMode.wire}" else "flutter_switched_to_${nextMode.wire}",
+                    ),
+                )
+            }
+        } else if (fromOverlay && core.isBusy() && prevMode == PhoneOperationMode.AUTO && nextMode == PhoneOperationMode.GUIDE) {
+            enqueueInterjection(
+                ctx,
+                "用户已在悬浮控制岛切换为领航模式（改由我点），后续步骤请优先使用 phone_guide 视觉引导用户手动操作。",
+            )
+        }
+        notifyStatusChanged()
+    }
+
+    private fun signalActiveGuideWait(result: GuideWaitResult) {
+        val handle = synchronized(stateLock) { activeGuideWaitHandle }
+        handle?.signal(result)
     }
 
     private fun loadPolicies(ctx: Context): PhonePolicies {
@@ -1060,6 +1389,7 @@ internal object LabsPhoneHost : PhoneEnv, PhoneDriver {
 
     private fun wireOverlayCallbacks(ctx: Context) {
         if (!callbacksWired.compareAndSet(false, true)) return
+        LabsOverlayIsland.setOperationMode(ctx, loadMode(ctx))
         LabsOverlayIsland.onStopRequested = {
             stopActiveTask(reason = "用户在悬浮控制岛停止了任务", interrupted = true)
         }
@@ -1069,6 +1399,33 @@ internal object LabsPhoneHost : PhoneEnv, PhoneDriver {
         LabsOverlayIsland.onPauseChanged = {
             notifyStatusChanged()
         }
+        LabsOverlayIsland.guideCallbacks = LabsOverlayIsland.GuideIslandCallbacks(
+            onDelegateStep = {
+                signalActiveGuideWait(
+                    GuideWaitResult(
+                        status = GuideWaitStatus.DELEGATE_STEP,
+                        detail = "user_clicked_delegate_step",
+                    ),
+                )
+            },
+            onNeedClarification = {
+                signalActiveGuideWait(
+                    GuideWaitResult(
+                        status = GuideWaitStatus.NEED_CLARIFICATION,
+                        detail = "user_clicked_need_clarification",
+                    ),
+                )
+            },
+            onReplaySpeech = {
+                val text = lastGuideSpeakText
+                if (!text.isNullOrBlank()) {
+                    LabsGuideTts.speak(ctx, text)
+                }
+            },
+            onSwitchMode = { nextMode ->
+                applyOperationMode(ctx, nextMode, fromOverlay = true)
+            },
+        )
     }
 
     private fun enqueueInterjection(ctx: Context, text: String) {

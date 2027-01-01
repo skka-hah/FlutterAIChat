@@ -482,13 +482,21 @@ class SdkAnthropicMessagesAdapter extends ApiStyleAdapter {
             role: SyntheticRole.toolResult,
             :final toolCallId,
             :final content,
+            :final attachments,
           ):
+          final resultContent =
+              requestOptions.supportsImageInput == true && attachments.isNotEmpty
+                  ? _buildUserContentParts(
+                      content: content,
+                      attachments: attachments,
+                    )
+                  : [
+                      {'type': 'text', 'text': content},
+                    ];
           (pendingToolResults ??= <Map<String, dynamic>>[]).add({
             'type': 'tool_result',
             'tool_use_id': toolCallId,
-            'content': [
-              {'type': 'text', 'text': content},
-            ],
+            'content': resultContent,
           });
 
         case RawAssistantCarrier(:final rawJson):

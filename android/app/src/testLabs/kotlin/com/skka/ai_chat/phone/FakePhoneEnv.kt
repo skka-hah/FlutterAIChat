@@ -18,6 +18,7 @@ internal class FakePhoneDriver : PhoneDriver {
     var onTypeText: ((ScreenElement?, String, Boolean) -> Result<String>)? = null
     var onScroll: ((ScreenElement?, String) -> Result<Boolean>)? = null
     var onPressKey: ((String) -> Result<Unit>)? = null
+    var visualScreenshotProvider: ((List<ScreenElement>, Boolean) -> ScreenshotImage?)? = null
 
     val recordedCalls = mutableListOf<String>()
     val captureOcrFlags = mutableListOf<Boolean>()
@@ -31,6 +32,14 @@ internal class FakePhoneDriver : PhoneDriver {
             return ocrFrameProvider!!.invoke(base)
         }
         return base
+    }
+
+    override fun captureVisualScreenshot(
+        elements: List<ScreenElement>,
+        drawSomLabels: Boolean,
+    ): ScreenshotImage? {
+        recordedCalls.add("captureVisualScreenshot(count=${elements.size},som=$drawSomLabels)")
+        return visualScreenshotProvider?.invoke(elements, drawSomLabels)
     }
 
     override fun listInstalledApps(query: String?): List<InstalledApp> {
@@ -158,6 +167,9 @@ internal class FakePhoneEnv(
     var currentA11yState: A11yState = A11yState.CONNECTED
     var driverAvailable: Boolean = true
     var clockMs: Long = 10_000L
+    var currentOperationMode: PhoneOperationMode = PhoneOperationMode.AUTO
+    var currentGuideStyle: GuideStyle = GuideStyle.HIGHLIGHT
+    var currentTtsEnabled: Boolean = false
 
     var confirmationHandler: (ConfirmationRequest, Long) -> ConfirmationDecision = { _, _ ->
         ConfirmationDecision.ALLOWED
@@ -165,9 +177,14 @@ internal class FakePhoneEnv(
     var handoffHandler: (String, String?) -> HandoffResult = { reason, _ ->
         HandoffResult(resumed = true, reason = "completed: $reason")
     }
+    var guideHandler: (GuideStepSpec, ScreenFrame?) -> GuideWaitResult = { _, _ ->
+        GuideWaitResult(GuideWaitStatus.NON_BLOCKING)
+    }
 
     val confirmationRequests = mutableListOf<ConfirmationRequest>()
     val handoffRequests = mutableListOf<Pair<String, String?>>()
+    val guideRequests = mutableListOf<Pair<GuideStepSpec, ScreenFrame?>>()
+    var clearGuideOverlayCount: Int = 0
     val islandUpdates = mutableListOf<String>()
     val pendingInterjections = ArrayDeque<String>()
 
@@ -176,6 +193,18 @@ internal class FakePhoneEnv(
     override fun isScreenLocked(): Boolean = screenLocked
     override fun a11yState(): A11yState = currentA11yState
     override fun driver(): PhoneDriver? = if (driverAvailable) fakeDriver else null
+    override fun operationMode(): PhoneOperationMode = currentOperationMode
+    override fun guideStyle(): GuideStyle = currentGuideStyle
+    override fun ttsEnabled(): Boolean = currentTtsEnabled
+
+    override fun showGuideStep(spec: GuideStepSpec, frame: ScreenFrame?): GuideWaitResult {
+        guideRequests.add(spec to frame)
+        return guideHandler(spec, frame)
+    }
+
+    override fun clearGuideOverlay() {
+        clearGuideOverlayCount += 1
+    }
 
     override fun requestConfirmation(request: ConfirmationRequest, timeoutMs: Long): ConfirmationDecision {
         confirmationRequests.add(request)

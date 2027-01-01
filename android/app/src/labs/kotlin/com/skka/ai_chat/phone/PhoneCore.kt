@@ -28,6 +28,7 @@ class PhoneCore(
     private val approvedAppsInRun = LinkedHashSet<String>()
     private var previousFrame: ScreenFrame? = null
     private var stopReason: String? = null
+    private val guideTraces = ArrayDeque<GuideStepTrace>()
 
     fun dispatch(
         toolName: String,
@@ -63,6 +64,8 @@ class PhoneCore(
                 "phone_collect" -> handleCollect(args, caller, token)
                 "phone_run" -> handleRun(args, caller, token, collectedInterjections)
                 "phone_handoff" -> handleHandoff(args, caller, token)
+                "phone_guide" -> handleGuide(args, caller, token)
+                "phone_guide_clear" -> handleGuideClear(caller, token)
                 else -> PhoneToolOutput(
                     ok = false,
                     text = "Unknown phone tool '$toolName'.",
@@ -100,6 +103,7 @@ class PhoneCore(
         }
         if (shouldCancelPrompts) {
             onCancelPrompts("run_ended")
+            env.clearGuideOverlay()
         }
     }
 
@@ -120,12 +124,17 @@ class PhoneCore(
             }
         }
         onCancelPrompts(reason)
+        env.clearGuideOverlay()
         env.updateIslandStatus(
             appPackage = null,
             headline = "Phone agent stopped",
             detail = reason,
             stepSummary = null,
         )
+    }
+
+    fun recentGuideTraces(): List<GuideStepTrace> = synchronized(stateLock) {
+        guideTraces.toList()
     }
 
     fun isBusy(): Boolean = synchronized(stateLock) {
@@ -288,6 +297,7 @@ class PhoneCore(
         token: Long,
     ): PhoneToolOutput {
         checkPreconditions(caller, token, requireUnlocked = true, requireA11y = false)?.let { return it }
+        checkReadOnlyBlocked("phone_intent")?.let { return it }
         val kind = (args["kind"] as? String)?.trim()?.lowercase(Locale.ROOT).orEmpty()
         if (kind.isEmpty()) {
             return PhoneToolOutput(
@@ -307,7 +317,10 @@ class PhoneCore(
         if (kind == "settings" && !policies.unlocks.systemPages) {
             return PhoneToolOutput(
                 ok = false,
-                text = "System settings intent is blocked unless systemPages unlock is enabled.",
+                text = withGuideHint(
+                    "System settings intent is blocked unless systemPages unlock is enabled.",
+                    PhoneErrorCodes.SYSTEM_PAGE_BLOCKED,
+                ),
                 errorCode = PhoneErrorCodes.SYSTEM_PAGE_BLOCKED,
                 foregroundPackage = "com.android.settings",
             )
@@ -386,11 +399,20 @@ class PhoneCore(
         val allowOcr = args["ocr"] as? Boolean
         val detail = args["detail"] as? Boolean ?: false
         val diff = args["diff"] as? Boolean ?: false
+        val includeImage = args["image"] as? Boolean ?: false
+        val drawSom = args["som"] as? Boolean ?: true
 
         val prev = synchronized(stateLock) { previousFrame }
         val cap = captureScreenCheckedInternal(allowOcr = allowOcr, includeDetails = detail, caller = caller, token = token)
         if (!cap.ok) {
-            return outcomeToToolOutput(cap, successPrefix = "")
+            val baseOut = outcomeToToolOutput(cap, successPrefix = "")
+            if (includeImage && cap.frame?.secureWindow == true) {
+                return baseOut.copy(
+                    text = "${baseOut.text}\n[secure_window_no_image: visual screenshot suppressed on FLAG_SECURE window]",
+                    data = baseOut.data + ("imageSkippedReason" to "secure_window_no_image"),
+                )
+            }
+            return baseOut
         }
         val frame = cap.frame!!
         val formatted = if (diff) {
@@ -405,15 +427,41 @@ class PhoneCore(
             detail = "${frame.screenId} (${frame.elements.size} elements)",
             stepSummary = null,
         )
+
+        val data = mutableMapOf<String, Any?>(
+            "screenId" to frame.screenId,
+            "packageName" to frame.packageName,
+            "elementCount" to frame.elements.size,
+            "ocrApplied" to frame.ocrApplied,
+        )
+        var finalText = formatted
+        if (includeImage) {
+            if (frame.secureWindow) {
+                data["imageSkippedReason"] = "secure_window_no_image"
+                finalText += "\n[secure_window_no_image: visual screenshot suppressed on FLAG_SECURE window]"
+            } else {
+                val screenshot = env.driver()!!.captureVisualScreenshot(
+                    elements = frame.elements,
+                    drawSomLabels = drawSom,
+                )
+                if (screenshot != null) {
+                    data["imageBase64"] = screenshot.base64Jpeg
+                    data["imageMime"] = screenshot.mimeType
+                    data["imageWidth"] = screenshot.width
+                    data["imageHeight"] = screenshot.height
+                    data["somAnnotated"] = screenshot.somAnnotated
+                    finalText += "\n[visual_screenshot attached: ${screenshot.width}x${screenshot.height}, som=${screenshot.somAnnotated}]"
+                } else {
+                    data["imageUnavailable"] = true
+                    finalText += "\n[visual_screenshot unavailable]"
+                }
+            }
+        }
+
         return PhoneToolOutput(
             ok = true,
-            text = formatted,
-            data = mapOf(
-                "screenId" to frame.screenId,
-                "packageName" to frame.packageName,
-                "elementCount" to frame.elements.size,
-                "ocrApplied" to frame.ocrApplied,
-            ),
+            text = finalText,
+            data = data,
             screenId = frame.screenId,
             foregroundPackage = frame.packageName,
         )
@@ -425,6 +473,7 @@ class PhoneCore(
         token: Long,
     ): PhoneToolOutput {
         checkPreconditions(caller, token, requireUnlocked = true, requireA11y = true)?.let { return it }
+        checkReadOnlyBlocked("phone_tap")?.let { return it }
         val longPress = (args["long"] as? Boolean)
             ?: (args["long_press"] as? Boolean)
             ?: (args["longPress"] as? Boolean)
@@ -562,6 +611,7 @@ class PhoneCore(
         token: Long,
     ): PhoneToolOutput {
         checkPreconditions(caller, token, requireUnlocked = true, requireA11y = true)?.let { return it }
+        checkReadOnlyBlocked("phone_type")?.let { return it }
         val text = args["text"] as? String
             ?: return PhoneToolOutput(
                 ok = false,
@@ -666,6 +716,7 @@ class PhoneCore(
         token: Long,
     ): PhoneToolOutput {
         checkPreconditions(caller, token, requireUnlocked = true, requireA11y = true)?.let { return it }
+        checkReadOnlyBlocked("phone_scroll")?.let { return it }
         val direction = ((args["direction"] ?: args["dir"]) as? String)
             ?.trim()
             ?.lowercase(Locale.ROOT)
@@ -774,6 +825,7 @@ class PhoneCore(
         token: Long,
     ): PhoneToolOutput {
         checkPreconditions(caller, token, requireUnlocked = true, requireA11y = true)?.let { return it }
+        checkReadOnlyBlocked("phone_key")?.let { return it }
         val key = (args["key"] as? String)?.trim()?.lowercase(Locale.ROOT).orEmpty()
         if (key !in PhonePlanParser.VALID_KEYS) {
             return PhoneToolOutput(
@@ -792,6 +844,7 @@ class PhoneCore(
         token: Long,
     ): PhoneToolOutput {
         checkPreconditions(caller, token, requireUnlocked = true, requireA11y = true)?.let { return it }
+        checkReadOnlyBlocked("phone_collect")?.let { return it }
         val on = if (args.containsKey("on") && args["on"] != null) {
             PhonePlanParser.parseSelector(args["on"]).getOrElse { err ->
                 return PhoneToolOutput(
@@ -873,6 +926,19 @@ class PhoneCore(
             )
         }
 
+        if (env.operationMode() == PhoneOperationMode.GUIDE_READONLY) {
+            val mutatingStep = plan.steps.firstOrNull { step ->
+                step is PhonePlanStep.Tap ||
+                    step is PhonePlanStep.Type ||
+                    step is PhonePlanStep.Scroll ||
+                    step is PhonePlanStep.Key ||
+                    step is PhonePlanStep.Collect
+            }
+            if (mutatingStep != null) {
+                return checkReadOnlyBlocked("phone_run:${mutatingStep.actionName}")!!
+            }
+        }
+
         val host = object : PlanExecutionHost {
             override fun env(): PhoneEnv = this@PhoneCore.env
             override fun safetyGate(): PhoneSafetyGate = this@PhoneCore.safetyGate
@@ -930,6 +996,7 @@ class PhoneCore(
             ): HostOpOutcome = performCollect(on, maxPages, direction, until, caller, token)
 
             override fun tapBenignDismiss(element: ScreenElement): Boolean {
+                if (env.operationMode() == PhoneOperationMode.GUIDE_READONLY) return false
                 if (!isTokenActive(caller, token) || env.isScreenLocked()) return false
                 return env.driver()?.tapNode(element, longPress = false)?.isSuccess == true
             }
@@ -983,9 +1050,15 @@ class PhoneCore(
             textBuilder.append("\n\n").append(ScreenFormatter.format(result.lastFrame, detail = false))
         }
 
+        val finalText = if (!result.ok) {
+            withGuideHint(textBuilder.toString(), result.errorCode)
+        } else {
+            textBuilder.toString()
+        }
+
         return PhoneToolOutput(
             ok = result.ok,
-            text = textBuilder.toString(),
+            text = finalText,
             data = mapOf(
                 "steps" to result.steps.map { it.toMap() },
                 "collectedItems" to result.collectedItems,
@@ -1048,6 +1121,830 @@ class PhoneCore(
             screenId = frame?.screenId,
             foregroundPackage = frame?.packageName ?: pkg,
         )
+    }
+
+    private fun handleGuide(
+        args: Map<String, Any?>,
+        caller: PhoneCaller,
+        token: Long,
+    ): PhoneToolOutput {
+        checkPreconditions(caller, token, requireUnlocked = true, requireA11y = false)?.let { return it }
+
+        val instruction = (args["instruction"] as? String)?.trim().orEmpty()
+        if (instruction.isEmpty()) {
+            return PhoneToolOutput(
+                ok = false,
+                text = "phone_guide requires a non-empty 'instruction'.",
+                errorCode = PhoneErrorCodes.INVALID_ARGUMENT,
+            )
+        }
+
+        val style = if (args.containsKey("style") && args["style"] != null) {
+            val rawStyle = (args["style"] as? String)?.trim().orEmpty()
+            if (rawStyle.isEmpty()) {
+                return PhoneToolOutput(
+                    ok = false,
+                    text = "phone_guide 'style' must be 'highlight' or 'spotlight'.",
+                    errorCode = PhoneErrorCodes.INVALID_ARGUMENT,
+                )
+            }
+            GuideStyle.fromWire(rawStyle)
+        } else {
+            env.guideStyle()
+        }
+
+        val speakText = if (args.containsKey("speak")) {
+            (args["speak"] as? String)?.trim()?.takeIf { it.isNotEmpty() }
+        } else if (env.ttsEnabled()) {
+            instruction
+        } else {
+            null
+        }
+
+        val stepLabel = ((args["step_label"] ?: args["stepLabel"]) as? String)?.trim()?.takeIf { it.isNotEmpty() }
+
+        val scrollHint = ((args["scroll_hint"] ?: args["scrollHint"]) as? String)
+            ?.trim()
+            ?.lowercase(Locale.ROOT)
+            ?.takeIf { it.isNotEmpty() }
+        if (scrollHint != null && scrollHint !in PhonePlanParser.VALID_DIRECTIONS) {
+            return PhoneToolOutput(
+                ok = false,
+                text = "phone_guide 'scroll_hint' must be in ${PhonePlanParser.VALID_DIRECTIONS}.",
+                errorCode = PhoneErrorCodes.INVALID_ARGUMENT,
+            )
+        }
+
+        val scrollTargetKeywords = parseStringList(
+            args["scroll_target_keywords"] ?: args["scrollTargetKeywords"],
+        ).getOrElse { err ->
+            return PhoneToolOutput(
+                ok = false,
+                text = "Invalid 'scroll_target_keywords': ${err.message}",
+                errorCode = PhoneErrorCodes.INVALID_ARGUMENT,
+            )
+        }
+
+        val waitForUser = (args["wait_for_user"] as? Boolean)
+            ?: (args["waitForUser"] as? Boolean)
+            ?: true
+
+        val rawTimeout = args["timeout_ms"] ?: args["timeoutMs"]
+        val timeoutMs = if (rawTimeout != null) {
+            val parsed = PhonePlanParser.asLong(rawTimeout)
+            if (parsed == null || parsed <= 0L) {
+                return PhoneToolOutput(
+                    ok = false,
+                    text = "phone_guide 'timeout_ms' must be a positive integer.",
+                    errorCode = PhoneErrorCodes.INVALID_ARGUMENT,
+                )
+            }
+            parsed.coerceAtMost(MAX_GUIDE_TIMEOUT_MS)
+        } else {
+            DEFAULT_GUIDE_TIMEOUT_MS
+        }
+
+        val screenArg = (args["screen"] as? String)?.trim()?.takeIf { it.isNotEmpty() }
+        val idArg = PhonePlanParser.asInt(args["id"])
+        val onArg = args["on"]
+
+        var sourceFrame: ScreenFrame? = null
+        var targetElement: ScreenElement? = null
+        var consumeScreenId: String? = null
+        var secureWindowDetected = false
+
+        if (onArg != null) {
+            val selector = PhonePlanParser.parseSelector(onArg).getOrElse { err ->
+                return PhoneToolOutput(
+                    ok = false,
+                    text = "Invalid 'on' selector: ${err.message}",
+                    errorCode = PhoneErrorCodes.INVALID_ARGUMENT,
+                )
+            }
+            val cap = captureScreenCheckedInternal(allowOcr = null, includeDetails = false, caller = caller, token = token)
+            if (!cap.ok) return outcomeToToolOutput(cap, "")
+            when (val resolved = SelectorMatcher.resolve(cap.frame!!, selector) { ticketCache.validate(it, env.nowMs()) }) {
+                is SelectorResolution.NotFound -> return PhoneToolOutput(
+                    ok = false,
+                    text = resolved.reason,
+                    errorCode = PhoneErrorCodes.ELEMENT_NOT_FOUND,
+                    screenId = cap.frame.screenId,
+                    foregroundPackage = cap.frame.packageName,
+                )
+                is SelectorResolution.Ambiguous -> return PhoneToolOutput(
+                    ok = false,
+                    text = "Guide target matched ${resolved.count} elements; disambiguate target.",
+                    errorCode = PhoneErrorCodes.AMBIGUOUS_TARGET,
+                    screenId = cap.frame.screenId,
+                    foregroundPackage = cap.frame.packageName,
+                )
+                is SelectorResolution.StaleScreen -> return PhoneToolOutput(
+                    ok = false,
+                    text = resolved.reason,
+                    errorCode = resolved.code,
+                )
+                is SelectorResolution.Matched -> {
+                    sourceFrame = resolved.sourceFrame
+                    targetElement = resolved.element
+                    consumeScreenId = (selector as? PhoneSelector.ByScreenId)?.screen
+                }
+            }
+        } else if (screenArg != null || idArg != null) {
+            if (screenArg == null) {
+                return PhoneToolOutput(
+                    ok = false,
+                    text = "phone_guide requires 'screen' when specifying 'id'.",
+                    errorCode = PhoneErrorCodes.INVALID_ARGUMENT,
+                )
+            }
+            val validated = ticketCache.validate(screenArg, env.nowMs())
+            if (validated is ScreenTicketResult.Invalid) {
+                val code = if (validated.status == TicketConsumeStatus.EXPIRED) {
+                    PhoneErrorCodes.TICKET_EXPIRED
+                } else {
+                    PhoneErrorCodes.STALE_SCREEN
+                }
+                return PhoneToolOutput(ok = false, text = validated.message, errorCode = code)
+            }
+            val frame = (validated as ScreenTicketResult.Valid).frame
+            sourceFrame = frame
+            if (idArg != null) {
+                val element = frame.elements.firstOrNull { it.id == idArg }
+                    ?: return PhoneToolOutput(
+                        ok = false,
+                        text = "Element id=$idArg not found on screen '$screenArg'.",
+                        errorCode = PhoneErrorCodes.ELEMENT_NOT_FOUND,
+                        screenId = frame.screenId,
+                        foregroundPackage = frame.packageName,
+                    )
+                targetElement = element
+                consumeScreenId = screenArg
+            }
+        } else if (env.a11yState() == A11yState.CONNECTED) {
+            val cap = captureScreenCheckedInternal(allowOcr = null, includeDetails = false, caller = caller, token = token)
+            if (cap.ok) {
+                sourceFrame = cap.frame
+            } else if (cap.errorCode == PhoneErrorCodes.DENIED_PACKAGE || cap.errorCode == PhoneErrorCodes.RUN_CANCELLED) {
+                return outcomeToToolOutput(cap, "")
+            } else if (cap.errorCode == PhoneErrorCodes.SECURE_WINDOW_HANDOFF) {
+                secureWindowDetected = true
+            }
+        }
+
+        val annotations = parseGuideAnnotations(args["annotations"], sourceFrame).getOrElse { err ->
+            return PhoneToolOutput(
+                ok = false,
+                text = "Invalid 'annotations': ${err.message}",
+                errorCode = PhoneErrorCodes.INVALID_ARGUMENT,
+            )
+        }
+
+        val mode = env.operationMode()
+        val allowDelegateStep = mode != PhoneOperationMode.GUIDE_READONLY &&
+            !secureWindowDetected &&
+            (sourceFrame == null || !safetyGate.isHighRiskForDelegation(
+                frame = sourceFrame,
+                targetElement = targetElement,
+                policies = env.policies(),
+                ownPackage = env.ownPackageName,
+            ))
+
+        val spec = GuideStepSpec(
+            instruction = instruction,
+            speakText = speakText,
+            stepLabel = stepLabel,
+            style = style,
+            targetElement = targetElement,
+            annotations = annotations,
+            scrollHint = scrollHint,
+            scrollTargetKeywords = scrollTargetKeywords,
+            waitForUser = waitForUser,
+            timeoutMs = timeoutMs,
+            allowDelegateStep = allowDelegateStep,
+        )
+
+        val startedAtMs = env.nowMs()
+        env.updateIslandStatus(
+            appPackage = sourceFrame?.packageName,
+            headline = if (stepLabel != null) "Guide $stepLabel" else "Guided step",
+            detail = instruction,
+            stepSummary = stepLabel ?: "Guide",
+        )
+
+        val waitResult = env.showGuideStep(spec, sourceFrame)
+
+        if (!isTokenActive(caller, token)) {
+            recordGuideTrace(
+                startedAtMs = startedAtMs,
+                frame = sourceFrame,
+                targetElement = targetElement,
+                mode = mode,
+                instruction = instruction,
+                outcome = "CANCELLED",
+            )
+            val reason = synchronized(stateLock) { stopReason } ?: "cancelled"
+            return PhoneToolOutput(
+                ok = false,
+                text = "Phone run was interrupted ($reason).",
+                data = mapOf("guideStatus" to GuideWaitStatus.CANCELLED.name),
+                errorCode = PhoneErrorCodes.RUN_CANCELLED,
+            )
+        }
+
+        return when (waitResult.status) {
+            GuideWaitStatus.USER_ACTED,
+            GuideWaitStatus.TARGET_REVEALED,
+            -> {
+                val freshCap = if (env.a11yState() == A11yState.CONNECTED) {
+                    captureScreenCheckedInternal(allowOcr = null, includeDetails = false, caller = caller, token = token)
+                } else {
+                    null
+                }
+                val freshFrame = freshCap?.takeIf { it.ok }?.frame
+                val prev = synchronized(stateLock) { previousFrame }
+                val screenPart = if (freshFrame != null) {
+                    synchronized(stateLock) { previousFrame = freshFrame }
+                    "\n\n" + ScreenFormatter.formatDiff(prev, freshFrame, detail = false)
+                } else {
+                    ""
+                }
+                recordGuideTrace(
+                    startedAtMs = startedAtMs,
+                    frame = freshFrame ?: sourceFrame,
+                    targetElement = waitResult.matchedElement ?: targetElement,
+                    mode = mode,
+                    instruction = instruction,
+                    outcome = waitResult.status.name,
+                )
+                val summary = if (waitResult.status == GuideWaitStatus.TARGET_REVEALED) {
+                    val matchedDesc = waitResult.matchedElement?.let {
+                        " [${it.id}] ${ScreenFormatter.safeDisplayText(it)}"
+                    }.orEmpty()
+                    val detailPart = waitResult.detail.takeIf { it.isNotBlank() }?.let { " ($it)" }.orEmpty()
+                    "Scroll target revealed$matchedDesc$detailPart."
+                } else {
+                    val detailPart = waitResult.detail.takeIf { it.isNotBlank() }?.let { " ($it)" }.orEmpty()
+                    "User completed guided step$detailPart."
+                }
+                PhoneToolOutput(
+                    ok = true,
+                    text = summary + screenPart,
+                    data = buildMap {
+                        put("guideStatus", waitResult.status.name)
+                        if (waitResult.detail.isNotBlank()) put("detail", waitResult.detail)
+                        if (waitResult.matchedElement != null) {
+                            put("matchedElementId", waitResult.matchedElement.id)
+                            put("matchedElementText", ScreenFormatter.safeDisplayText(waitResult.matchedElement))
+                        }
+                        if (freshFrame != null) {
+                            put("screenId", freshFrame.screenId)
+                            put("packageName", freshFrame.packageName)
+                        }
+                    },
+                    screenId = freshFrame?.screenId ?: sourceFrame?.screenId,
+                    foregroundPackage = freshFrame?.packageName ?: sourceFrame?.packageName,
+                )
+            }
+
+            GuideWaitStatus.DELEGATE_STEP -> {
+                if (env.operationMode() == PhoneOperationMode.GUIDE_READONLY) {
+                    recordGuideTrace(
+                        startedAtMs = startedAtMs,
+                        frame = sourceFrame,
+                        targetElement = targetElement,
+                        mode = env.operationMode(),
+                        instruction = instruction,
+                        outcome = "DELEGATE_BLOCKED_READONLY",
+                    )
+                    return PhoneToolOutput(
+                        ok = false,
+                        text = "Delegated tap is blocked in read-only guide mode (${PhoneOperationMode.GUIDE_READONLY.wire}). " +
+                            "The user must perform this action manually.",
+                        data = mapOf("guideStatus" to GuideWaitStatus.DELEGATE_STEP.name),
+                        errorCode = PhoneErrorCodes.READONLY_MODE_BLOCKED,
+                        screenId = sourceFrame?.screenId,
+                        foregroundPackage = sourceFrame?.packageName,
+                    )
+                }
+                if (!allowDelegateStep) {
+                    recordGuideTrace(
+                        startedAtMs = startedAtMs,
+                        frame = sourceFrame,
+                        targetElement = targetElement,
+                        mode = env.operationMode(),
+                        instruction = instruction,
+                        outcome = "DELEGATE_BLOCKED_SAFETY",
+                    )
+                    return PhoneToolOutput(
+                        ok = false,
+                        text = "Delegated step is not allowed on a high-risk, secret, or system page. Please complete this step manually.",
+                        data = mapOf("guideStatus" to GuideWaitStatus.DELEGATE_STEP.name),
+                        errorCode = PhoneErrorCodes.ACTION_FAILED,
+                        screenId = sourceFrame?.screenId,
+                        foregroundPackage = sourceFrame?.packageName,
+                    )
+                }
+                if (targetElement != null && sourceFrame != null) {
+                    val tapOutcome = performTapElement(
+                        sourceFrame = sourceFrame,
+                        element = targetElement,
+                        longPress = false,
+                        consumeScreenId = consumeScreenId,
+                        caller = caller,
+                        token = token,
+                    )
+                    recordGuideTrace(
+                        startedAtMs = startedAtMs,
+                        frame = tapOutcome.frame ?: sourceFrame,
+                        targetElement = targetElement,
+                        mode = env.operationMode(),
+                        instruction = instruction,
+                        outcome = if (tapOutcome.ok) "DELEGATE_TAPPED" else "DELEGATE_FAILED_${tapOutcome.errorCode ?: "ERR"}",
+                    )
+                    val out = outcomeToToolOutput(
+                        tapOutcome,
+                        successPrefix = "User delegated step; ${tapOutcome.detail ?: "tapped target"}",
+                    )
+                    return out.copy(
+                        data = out.data + mapOf(
+                            "guideStatus" to GuideWaitStatus.DELEGATE_STEP.name,
+                            "delegated" to tapOutcome.ok,
+                        ),
+                    )
+                }
+                val freshCap = if (env.a11yState() == A11yState.CONNECTED) {
+                    captureScreenCheckedInternal(allowOcr = null, includeDetails = false, caller = caller, token = token)
+                } else {
+                    null
+                }
+                val freshFrame = freshCap?.takeIf { it.ok }?.frame
+                val screenPart = freshFrame?.let { "\n\n" + ScreenFormatter.format(it, detail = false) }.orEmpty()
+                recordGuideTrace(
+                    startedAtMs = startedAtMs,
+                    frame = freshFrame ?: sourceFrame,
+                    targetElement = null,
+                    mode = env.operationMode(),
+                    instruction = instruction,
+                    outcome = "DELEGATE_REQUESTED",
+                )
+                PhoneToolOutput(
+                    ok = true,
+                    text = "User requested agent to perform this step (delegate_requested).$screenPart",
+                    data = buildMap {
+                        put("guideStatus", GuideWaitStatus.DELEGATE_STEP.name)
+                        put("delegateRequested", true)
+                        if (waitResult.detail.isNotBlank()) put("detail", waitResult.detail)
+                        if (freshFrame != null) put("screenId", freshFrame.screenId)
+                    },
+                    screenId = freshFrame?.screenId ?: sourceFrame?.screenId,
+                    foregroundPackage = freshFrame?.packageName ?: sourceFrame?.packageName,
+                )
+            }
+
+            GuideWaitStatus.NON_BLOCKING -> {
+                recordGuideTrace(
+                    startedAtMs = startedAtMs,
+                    frame = sourceFrame,
+                    targetElement = targetElement,
+                    mode = mode,
+                    instruction = instruction,
+                    outcome = GuideWaitStatus.NON_BLOCKING.name,
+                )
+                PhoneToolOutput(
+                    ok = true,
+                    text = "Guide overlay displayed (non-blocking): $instruction",
+                    data = buildMap {
+                        put("guideStatus", GuideWaitStatus.NON_BLOCKING.name)
+                        if (waitResult.detail.isNotBlank()) put("detail", waitResult.detail)
+                    },
+                    screenId = sourceFrame?.screenId,
+                    foregroundPackage = sourceFrame?.packageName,
+                )
+            }
+
+            GuideWaitStatus.NEED_CLARIFICATION,
+            GuideWaitStatus.SWITCH_TO_AUTO,
+            GuideWaitStatus.SWITCH_TO_GUIDE,
+            GuideWaitStatus.TIMEOUT,
+            -> {
+                val freshFrame = if (waitResult.status == GuideWaitStatus.TIMEOUT && env.a11yState() == A11yState.CONNECTED) {
+                    captureScreenCheckedInternal(allowOcr = null, includeDetails = false, caller = caller, token = token)
+                        .takeIf { it.ok }
+                        ?.frame
+                } else {
+                    null
+                }
+                val screenPart = freshFrame?.let { "\n\n" + ScreenFormatter.format(it, detail = false) }.orEmpty()
+                recordGuideTrace(
+                    startedAtMs = startedAtMs,
+                    frame = freshFrame ?: sourceFrame,
+                    targetElement = targetElement,
+                    mode = mode,
+                    instruction = instruction,
+                    outcome = waitResult.status.name,
+                )
+                val statusMessage = when (waitResult.status) {
+                    GuideWaitStatus.NEED_CLARIFICATION ->
+                        "User requested clarification on this guided step"
+                    GuideWaitStatus.SWITCH_TO_AUTO ->
+                        "User requested switching to automatic mode (auto)"
+                    GuideWaitStatus.SWITCH_TO_GUIDE ->
+                        "User requested switching to guided mode (guide)"
+                    GuideWaitStatus.TIMEOUT ->
+                        "Timed out waiting for user action on guided step"
+                    else -> waitResult.status.name
+                }
+                val detailSuffix = waitResult.detail.takeIf { it.isNotBlank() }?.let { ": $it" }.orEmpty()
+                PhoneToolOutput(
+                    ok = true,
+                    text = "$statusMessage$detailSuffix.$screenPart",
+                    data = buildMap {
+                        put("guideStatus", waitResult.status.name)
+                        if (waitResult.detail.isNotBlank()) put("detail", waitResult.detail)
+                        if (freshFrame != null) put("screenId", freshFrame.screenId)
+                    },
+                    screenId = freshFrame?.screenId ?: sourceFrame?.screenId,
+                    foregroundPackage = freshFrame?.packageName ?: sourceFrame?.packageName,
+                )
+            }
+
+            GuideWaitStatus.CANCELLED -> {
+                recordGuideTrace(
+                    startedAtMs = startedAtMs,
+                    frame = sourceFrame,
+                    targetElement = targetElement,
+                    mode = mode,
+                    instruction = instruction,
+                    outcome = GuideWaitStatus.CANCELLED.name,
+                )
+                PhoneToolOutput(
+                    ok = false,
+                    text = "Guided step was cancelled${waitResult.detail.takeIf { it.isNotBlank() }?.let { ": $it" }.orEmpty()}.",
+                    data = buildMap {
+                        put("guideStatus", GuideWaitStatus.CANCELLED.name)
+                        if (waitResult.detail.isNotBlank()) put("detail", waitResult.detail)
+                    },
+                    errorCode = PhoneErrorCodes.RUN_CANCELLED,
+                    screenId = sourceFrame?.screenId,
+                    foregroundPackage = sourceFrame?.packageName,
+                )
+            }
+
+            GuideWaitStatus.SCREEN_OFF -> {
+                recordGuideTrace(
+                    startedAtMs = startedAtMs,
+                    frame = sourceFrame,
+                    targetElement = targetElement,
+                    mode = mode,
+                    instruction = instruction,
+                    outcome = GuideWaitStatus.SCREEN_OFF.name,
+                )
+                PhoneToolOutput(
+                    ok = false,
+                    text = "Device screen turned off during guided step${waitResult.detail.takeIf { it.isNotBlank() }?.let { ": $it" }.orEmpty()}.",
+                    data = buildMap {
+                        put("guideStatus", GuideWaitStatus.SCREEN_OFF.name)
+                        if (waitResult.detail.isNotBlank()) put("detail", waitResult.detail)
+                    },
+                    errorCode = PhoneErrorCodes.SCREEN_LOCKED,
+                    screenId = sourceFrame?.screenId,
+                    foregroundPackage = sourceFrame?.packageName,
+                )
+            }
+        }
+    }
+
+    private fun handleGuideClear(
+        caller: PhoneCaller,
+        token: Long,
+    ): PhoneToolOutput {
+        checkPreconditions(caller, token, requireUnlocked = false, requireA11y = false)?.let { return it }
+        env.clearGuideOverlay()
+        return PhoneToolOutput(
+            ok = true,
+            text = "Cleared guide overlay.",
+            data = mapOf("cleared" to true),
+        )
+    }
+
+    private fun parseGuideAnnotations(
+        raw: Any?,
+        sourceFrame: ScreenFrame?,
+    ): Result<List<GuideAnnotation>> {
+        if (raw == null) return Result.success(emptyList())
+        val list = raw as? List<*>
+            ?: return Result.failure(IllegalArgumentException("'annotations' must be a list of objects."))
+        if (list.size > MAX_GUIDE_ANNOTATIONS) {
+            return Result.failure(
+                IllegalArgumentException("Too many annotations (max $MAX_GUIDE_ANNOTATIONS, got ${list.size})."),
+            )
+        }
+        val parsed = ArrayList<GuideAnnotation>(list.size)
+        for ((index, item) in list.withIndex()) {
+            val map = item as? Map<*, *>
+                ?: return Result.failure(IllegalArgumentException("Annotation #$index must be an object."))
+            val kind = (map["kind"] as? String)?.trim()?.lowercase(Locale.ROOT).orEmpty()
+            if (kind.isEmpty()) {
+                return Result.failure(IllegalArgumentException("Annotation #$index requires 'kind'."))
+            }
+            val brush = GuideBrush.fromWire(map["brush"] as? String)
+            val color = GuideColor.fromWire(map["color"] as? String)
+            val badge = (map["badge"] as? String)?.trim()?.takeIf { it.isNotEmpty() }
+            val label = (map["label"] as? String)?.trim()?.takeIf { it.isNotEmpty() }
+            val spotlight = map["spotlight"] as? Boolean ?: false
+            val ttlMs = (map["ttl_ms"] ?: map["ttlMs"])?.let { rawTtl ->
+                val v = PhonePlanParser.asLong(rawTtl)
+                    ?: return Result.failure(IllegalArgumentException("Annotation #$index 'ttl_ms' must be an integer."))
+                if (v <= 0L) {
+                    return Result.failure(IllegalArgumentException("Annotation #$index 'ttl_ms' must be > 0."))
+                }
+                v
+            }
+            val elementId = (map["element_id"] ?: map["elementId"])?.let { rawId ->
+                PhonePlanParser.asInt(rawId)
+                    ?: return Result.failure(IllegalArgumentException("Annotation #$index 'element_id' must be an integer."))
+            }
+            val resolvedBounds = elementId?.let { id ->
+                sourceFrame?.elements?.firstOrNull { it.id == id }?.bounds
+            }
+
+            when (kind) {
+                "rect" -> {
+                    val normBounds = map["bounds"]?.let { rawBounds ->
+                        parseFloatList(rawBounds, expectedSize = 4, fieldName = "Annotation #$index 'bounds'")
+                            .getOrElse { return Result.failure(it) }
+                    }
+                    if (resolvedBounds == null && normBounds == null && elementId == null) {
+                        return Result.failure(
+                            IllegalArgumentException("Annotation #$index 'rect' requires 'element_id' or 'bounds' [l,t,r,b]."),
+                        )
+                    }
+                    parsed.add(
+                        GuideAnnotation.Rect(
+                            bounds = resolvedBounds,
+                            normBounds = normBounds,
+                            elementId = elementId,
+                            brush = brush,
+                            color = color,
+                            badge = badge,
+                            label = label,
+                            spotlight = spotlight,
+                            ttlMs = ttlMs,
+                        ),
+                    )
+                }
+
+                "circle" -> {
+                    val center = map["center"]?.let { rawCenter ->
+                        parseNormPoint(rawCenter, "Annotation #$index 'center'")
+                            .getOrElse { return Result.failure(it) }
+                    }
+                    val radius = map["radius"]?.let { rawRadius ->
+                        asFiniteFloat(rawRadius)?.takeIf { it > 0f }
+                            ?: return Result.failure(IllegalArgumentException("Annotation #$index 'radius' must be a positive number."))
+                    }
+                    if (resolvedBounds == null && elementId == null && (center == null || radius == null)) {
+                        return Result.failure(
+                            IllegalArgumentException("Annotation #$index 'circle' requires 'element_id' or both 'center' and 'radius'."),
+                        )
+                    }
+                    parsed.add(
+                        GuideAnnotation.Circle(
+                            bounds = resolvedBounds,
+                            normCenter = center,
+                            normRadius = radius,
+                            elementId = elementId,
+                            brush = brush,
+                            color = color,
+                            badge = badge,
+                            label = label,
+                            spotlight = spotlight,
+                            ttlMs = ttlMs,
+                        ),
+                    )
+                }
+
+                "arrow" -> {
+                    val from = parseNormPoint(map["from"], "Annotation #$index 'from'")
+                        .getOrElse { return Result.failure(it) }
+                    val to = parseNormPoint(map["to"], "Annotation #$index 'to'")
+                        .getOrElse { return Result.failure(it) }
+                    parsed.add(
+                        GuideAnnotation.Arrow(
+                            from = from,
+                            to = to,
+                            brush = brush,
+                            color = color,
+                            label = label,
+                            ttlMs = ttlMs,
+                        ),
+                    )
+                }
+
+                "polyline" -> {
+                    val rawPoints = map["points"] as? List<*>
+                        ?: return Result.failure(IllegalArgumentException("Annotation #$index 'polyline' requires 'points' list."))
+                    if (rawPoints.size < 2) {
+                        return Result.failure(IllegalArgumentException("Annotation #$index 'polyline' requires at least 2 points."))
+                    }
+                    val points = ArrayList<NormPoint>(rawPoints.size)
+                    for ((pIdx, rawPt) in rawPoints.withIndex()) {
+                        points.add(
+                            parseNormPoint(rawPt, "Annotation #$index 'points[$pIdx]'")
+                                .getOrElse { return Result.failure(it) },
+                        )
+                    }
+                    val closed = map["closed"] as? Boolean ?: false
+                    parsed.add(
+                        GuideAnnotation.Polyline(
+                            points = points,
+                            brush = brush,
+                            color = color,
+                            closed = closed,
+                            label = label,
+                            ttlMs = ttlMs,
+                        ),
+                    )
+                }
+
+                "label" -> {
+                    val text = ((map["text"] ?: map["label"]) as? String)?.trim().orEmpty()
+                    if (text.isEmpty()) {
+                        return Result.failure(IllegalArgumentException("Annotation #$index 'label' requires non-empty 'text'."))
+                    }
+                    val rawAnchor = map["anchor"] ?: map["at"] ?: map["point"]
+                    val anchor = rawAnchor?.let {
+                        parseNormPoint(it, "Annotation #$index 'anchor'")
+                            .getOrElse { err -> return Result.failure(err) }
+                    }
+                    val typography = GuideTypography.fromWire(map["typography"] as? String)
+                    parsed.add(
+                        GuideAnnotation.Label(
+                            text = text,
+                            anchor = anchor,
+                            elementId = elementId,
+                            typography = typography,
+                            color = color,
+                            ttlMs = ttlMs,
+                        ),
+                    )
+                }
+
+                "swipe" -> {
+                    val dir = ((map["direction"] ?: map["dir"]) as? String)
+                        ?.trim()
+                        ?.lowercase(Locale.ROOT)
+                        .orEmpty()
+                    if (dir !in PhonePlanParser.VALID_DIRECTIONS) {
+                        return Result.failure(
+                            IllegalArgumentException("Annotation #$index 'swipe' requires direction in ${PhonePlanParser.VALID_DIRECTIONS}."),
+                        )
+                    }
+                    val from = map["from"]?.let {
+                        parseNormPoint(it, "Annotation #$index 'from'").getOrElse { err -> return Result.failure(err) }
+                    }
+                    val to = map["to"]?.let {
+                        parseNormPoint(it, "Annotation #$index 'to'").getOrElse { err -> return Result.failure(err) }
+                    }
+                    val keywords = parseStringList(
+                        map["scroll_target_keywords"] ?: map["scrollTargetKeywords"],
+                    ).getOrElse { return Result.failure(it) }
+                    parsed.add(
+                        GuideAnnotation.SwipeHint(
+                            direction = dir,
+                            from = from,
+                            to = to,
+                            label = label,
+                            scrollTargetKeywords = keywords,
+                            color = color,
+                        ),
+                    )
+                }
+
+                else -> return Result.failure(
+                    IllegalArgumentException(
+                        "Annotation #$index has unknown kind '$kind'. Supported: rect, circle, arrow, polyline, label, swipe.",
+                    ),
+                )
+            }
+        }
+        return Result.success(parsed)
+    }
+
+    private fun parseNormPoint(raw: Any?, fieldName: String): Result<NormPoint> {
+        val coords = parseFloatList(raw, expectedSize = 2, fieldName = fieldName)
+            .getOrElse { return Result.failure(it) }
+        return Result.success(
+            NormPoint(
+                x = coords[0].coerceIn(0f, NormPoint.NORMALIZED_MAX),
+                y = coords[1].coerceIn(0f, NormPoint.NORMALIZED_MAX),
+            ),
+        )
+    }
+
+    private fun parseFloatList(raw: Any?, expectedSize: Int, fieldName: String): Result<List<Float>> {
+        val list = raw as? List<*>
+            ?: return Result.failure(IllegalArgumentException("$fieldName must be a list of $expectedSize numbers."))
+        if (list.size != expectedSize) {
+            return Result.failure(IllegalArgumentException("$fieldName must have exactly $expectedSize numbers."))
+        }
+        val out = ArrayList<Float>(expectedSize)
+        for (item in list) {
+            val value = asFiniteFloat(item)
+                ?: return Result.failure(IllegalArgumentException("$fieldName must contain only finite numbers."))
+            out.add(value.coerceIn(0f, NormPoint.NORMALIZED_MAX))
+        }
+        return Result.success(out)
+    }
+
+    private fun parseStringList(raw: Any?): Result<List<String>> {
+        if (raw == null) return Result.success(emptyList())
+        val list = raw as? List<*>
+            ?: return Result.failure(IllegalArgumentException("Expected a list of strings."))
+        val out = ArrayList<String>(list.size)
+        for (item in list) {
+            val str = (item as? String)?.trim()
+                ?: return Result.failure(IllegalArgumentException("Expected only strings in list."))
+            if (str.isNotEmpty()) out.add(str)
+        }
+        return Result.success(out)
+    }
+
+    private fun asFiniteFloat(raw: Any?): Float? {
+        val num = raw as? Number ?: return null
+        val f = num.toFloat()
+        return if (f.isFinite()) f else null
+    }
+
+    private fun recordGuideTrace(
+        startedAtMs: Long,
+        frame: ScreenFrame?,
+        targetElement: ScreenElement?,
+        mode: PhoneOperationMode,
+        instruction: String,
+        outcome: String,
+    ) {
+        val labelHint = targetElement?.let { el ->
+            if (safetyGate.isSecretElement(el)) {
+                ScreenFormatter.PROTECTED_INPUT_PLACEHOLDER
+            } else {
+                ScreenFormatter.safeDisplayText(el).take(MAX_TRACE_LABEL_LENGTH).ifEmpty { null }
+            }
+        }
+        val redactedInstruction = redactTraceText(
+            raw = instruction,
+            isSecretTarget = targetElement != null && safetyGate.isSecretElement(targetElement),
+        )
+        val trace = GuideStepTrace(
+            timestampMs = startedAtMs,
+            packageName = frame?.packageName.orEmpty(),
+            mode = mode,
+            role = targetElement?.role?.trim()?.takeIf { it.isNotEmpty() },
+            viewId = targetElement?.viewId?.trim()?.takeIf { it.isNotEmpty() },
+            labelHint = labelHint,
+            instruction = redactedInstruction,
+            outcome = outcome,
+            elapsedMs = (env.nowMs() - startedAtMs).coerceAtLeast(0L),
+        )
+        synchronized(stateLock) {
+            guideTraces.addLast(trace)
+            while (guideTraces.size > MAX_GUIDE_TRACES) {
+                guideTraces.removeFirst()
+            }
+        }
+    }
+
+    private fun redactTraceText(raw: String, isSecretTarget: Boolean): String {
+        val trimmed = raw.trim().take(MAX_TRACE_INSTRUCTION_LENGTH)
+        if (isSecretTarget || PhoneSafetyGate.matchesSecretPattern(trimmed)) {
+            return SECRET_DIGITS_REGEX.replace(trimmed, "****")
+        }
+        return trimmed
+    }
+
+    private fun checkReadOnlyBlocked(actionLabel: String): PhoneToolOutput? {
+        if (env.operationMode() != PhoneOperationMode.GUIDE_READONLY) return null
+        return PhoneToolOutput(
+            ok = false,
+            text = "Action '$actionLabel' is blocked in read-only guide mode (${PhoneOperationMode.GUIDE_READONLY.wire}). " +
+                "Use phone_guide to visually highlight and instruct the user instead.",
+            errorCode = PhoneErrorCodes.READONLY_MODE_BLOCKED,
+        )
+    }
+
+    private fun checkReadOnlyOutcome(actionLabel: String): HostOpOutcome? {
+        val blocked = checkReadOnlyBlocked(actionLabel) ?: return null
+        return HostOpOutcome(
+            ok = false,
+            errorCode = blocked.errorCode,
+            errorMessage = blocked.text,
+        )
+    }
+
+    private fun withGuideHint(message: String, errorCode: String?): String {
+        if (errorCode == null || errorCode !in GUIDE_FALLBACK_HINT_CODES) return message
+        if (message.contains("phone_guide")) return message
+        return "$message\n$GUIDE_FALLBACK_HINT"
     }
 
     private fun performOpen(
@@ -1252,6 +2149,7 @@ class PhoneCore(
         caller: PhoneCaller,
         token: Long,
     ): HostOpOutcome {
+        checkReadOnlyOutcome("tap")?.let { return it }
         val writeGuard = enforceWriteSafety(
             frame = sourceFrame,
             targetElement = element,
@@ -1306,6 +2204,7 @@ class PhoneCore(
         caller: PhoneCaller,
         token: Long,
     ): HostOpOutcome {
+        checkReadOnlyOutcome("tap_coord")?.let { return it }
         val overlappingElement = safetyGate.findElementAtCoordinate(sourceFrame, x, y)
         val writeGuard = enforceWriteSafety(
             frame = sourceFrame,
@@ -1359,6 +2258,7 @@ class PhoneCore(
         caller: PhoneCaller,
         token: Long,
     ): HostOpOutcome {
+        checkReadOnlyOutcome("type")?.let { return it }
         val writeGuard = enforceWriteSafety(
             frame = sourceFrame,
             targetElement = targetElement,
@@ -1423,6 +2323,7 @@ class PhoneCore(
         caller: PhoneCaller,
         token: Long,
     ): HostOpOutcome {
+        checkReadOnlyOutcome("scroll")?.let { return it }
         val readVerdict = safetyGate.checkRead(sourceFrame, env.policies(), env.ownPackageName)
         verdictToFailureOutcome(readVerdict)?.let { return it }
 
@@ -1465,6 +2366,7 @@ class PhoneCore(
         caller: PhoneCaller,
         token: Long,
     ): HostOpOutcome {
+        checkReadOnlyOutcome("key")?.let { return it }
         checkPreconditions(caller, token, requireUnlocked = true, requireA11y = true)?.let {
             return HostOpOutcome(ok = false, errorCode = it.errorCode, errorMessage = it.text)
         }
@@ -1524,6 +2426,7 @@ class PhoneCore(
         caller: PhoneCaller,
         token: Long,
     ): HostOpOutcome {
+        checkReadOnlyOutcome("collect")?.let { return it }
         val seen = LinkedHashSet<String>()
         var lastFrame: ScreenFrame? = null
         var previousDigest: String? = null
@@ -1680,17 +2583,26 @@ class PhoneCore(
         ConfirmationDecision.ALLOWED -> null
         ConfirmationDecision.DENIED -> PhoneToolOutput(
             ok = false,
-            text = "User denied confirmation for $actionDescription.",
+            text = withGuideHint(
+                "User denied confirmation for $actionDescription.",
+                PhoneErrorCodes.CONFIRMATION_DENIED,
+            ),
             errorCode = PhoneErrorCodes.CONFIRMATION_DENIED,
         )
         ConfirmationDecision.CANCELLED -> PhoneToolOutput(
             ok = false,
-            text = "Confirmation cancelled for $actionDescription.",
+            text = withGuideHint(
+                "Confirmation cancelled for $actionDescription.",
+                PhoneErrorCodes.CONFIRMATION_CANCELLED,
+            ),
             errorCode = PhoneErrorCodes.CONFIRMATION_CANCELLED,
         )
         ConfirmationDecision.TIMEOUT -> PhoneToolOutput(
             ok = false,
-            text = "Confirmation timed out for $actionDescription.",
+            text = withGuideHint(
+                "Confirmation timed out for $actionDescription.",
+                PhoneErrorCodes.CONFIRMATION_TIMEOUT,
+            ),
             errorCode = PhoneErrorCodes.CONFIRMATION_TIMEOUT,
         )
     }
@@ -1794,9 +2706,10 @@ class PhoneCore(
         successPrefix: String,
     ): PhoneToolOutput {
         if (!outcome.ok) {
+            val baseMessage = outcome.errorMessage ?: "Phone operation failed (${outcome.errorCode})."
             return PhoneToolOutput(
                 ok = false,
-                text = outcome.errorMessage ?: "Phone operation failed (${outcome.errorCode}).",
+                text = withGuideHint(baseMessage, outcome.errorCode),
                 errorCode = outcome.errorCode,
                 handoff = outcome.handoff,
                 screenId = outcome.frame?.screenId,
@@ -1871,11 +2784,31 @@ class PhoneCore(
 
     companion object {
         const val DEFAULT_CONFIRMATION_TIMEOUT_MS = 30_000L
+        const val DEFAULT_GUIDE_TIMEOUT_MS = 30_000L
+        const val MAX_GUIDE_TIMEOUT_MS = 90_000L
+        const val MAX_GUIDE_TRACES = 64
+        const val MAX_GUIDE_ANNOTATIONS = 24
         const val DEFAULT_LAUNCH_WAIT_TIMEOUT_MS = 6_000L
         const val LAUNCH_POLL_INTERVAL_MS = 250L
         const val LAUNCH_SETTLE_DELAY_MS = 400L
         const val AUTO_OCR_SPARSE_THRESHOLD = 4
         private const val MAX_CANCELLED_HISTORY = 64
+        private const val MAX_TRACE_LABEL_LENGTH = 64
+        private const val MAX_TRACE_INSTRUCTION_LENGTH = 160
+        private val SECRET_DIGITS_REGEX = Regex("\\d{4,}")
+
+        private const val GUIDE_FALLBACK_HINT =
+            "Hint: You can use phone_guide to visually highlight the target on screen and guide the user safely."
+
+        private val GUIDE_FALLBACK_HINT_CODES: Set<String> = setOf(
+            PhoneErrorCodes.SECRET_FIELD_BLOCKED,
+            PhoneErrorCodes.SYSTEM_PAGE_BLOCKED,
+            PhoneErrorCodes.OWN_APP_BLOCKED,
+            PhoneErrorCodes.SECURE_WINDOW_HANDOFF,
+            PhoneErrorCodes.CONFIRMATION_DENIED,
+            PhoneErrorCodes.CONFIRMATION_CANCELLED,
+            PhoneErrorCodes.CONFIRMATION_TIMEOUT,
+        )
 
         val TOOL_NAMES: Set<String> = setOf(
             "phone_apps",
@@ -1889,6 +2822,8 @@ class PhoneCore(
             "phone_collect",
             "phone_run",
             "phone_handoff",
+            "phone_guide",
+            "phone_guide_clear",
         )
 
         private val CONFIRM_INTENT_KINDS: Set<String> = setOf(

@@ -51,10 +51,12 @@ class SyntheticCarrier extends PlannerContextCarrier {
   const SyntheticCarrier.toolResult({
     required String toolCallId,
     required String content,
+    List<ChatAttachment> attachments = const <ChatAttachment>[],
   }) : this._(
           role: SyntheticRole.toolResult,
           content: content,
           toolCallId: toolCallId,
+          attachments: attachments,
         );
 
   @override

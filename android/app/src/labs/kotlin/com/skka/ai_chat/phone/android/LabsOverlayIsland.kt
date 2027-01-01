@@ -32,6 +32,7 @@ import android.widget.TextView
 import com.skka.ai_chat.phone.ConfirmationDecision
 import com.skka.ai_chat.phone.ConfirmationRequest
 import com.skka.ai_chat.phone.HandoffResult
+import com.skka.ai_chat.phone.PhoneOperationMode
 import java.util.ArrayDeque
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -65,6 +66,20 @@ object LabsOverlayIsland {
         MINIMIZED_BALL,
     }
 
+    data class GuideIslandCallbacks(
+        val onDelegateStep: () -> Unit,
+        val onNeedClarification: () -> Unit,
+        val onReplaySpeech: () -> Unit,
+        val onSwitchMode: (PhoneOperationMode) -> Unit,
+    )
+
+    private data class ActiveGuideUiState(
+        val allowDelegateStep: Boolean,
+        val hasSpeechText: Boolean,
+        val stepLabel: String?,
+        val instruction: String,
+    )
+
     private val mainHandler: Handler by lazy { Handler(Looper.getMainLooper()) }
     private val stateLock = Any()
 
@@ -72,9 +87,12 @@ object LabsOverlayIsland {
     @Volatile var onStopRequested: (() -> Unit)? = null
     @Volatile var onInterjectionSubmitted: ((String) -> Unit)? = null
     @Volatile var onPauseChanged: ((Boolean) -> Unit)? = null
+    @Volatile var guideCallbacks: GuideIslandCallbacks? = null
 
     // Runtime state.
     private var mode: IslandMode = IslandMode.CAPSULE
+    private var operationMode: PhoneOperationMode = PhoneOperationMode.AUTO
+    private var activeGuideState: ActiveGuideUiState? = null
     private var currentAppPackage: String? = null
     private var currentHeadline: String = "手机操控运行中"
     private var currentDetail: String = "准备就绪"
@@ -165,15 +183,74 @@ object LabsOverlayIsland {
         }
     }
 
+    fun setOperationMode(context: Context?, nextMode: PhoneOperationMode) {
+        val app = context?.applicationContext ?: synchronized(stateLock) { appContextRef }
+        val changed = synchronized(stateLock) {
+            if (context != null) appContextRef = context.applicationContext
+            val diff = operationMode != nextMode
+            operationMode = nextMode
+            diff
+        }
+        if (changed && app != null) {
+            runOnMain {
+                if (islandRoot != null) {
+                    renderIsland(app, animate = false)
+                }
+            }
+        }
+    }
+
+    fun setGuideStepState(
+        context: Context,
+        allowDelegateStep: Boolean,
+        hasSpeechText: Boolean,
+        stepLabel: String?,
+        instruction: String,
+    ) {
+        val app = context.applicationContext
+        synchronized(stateLock) {
+            appContextRef = app
+            activeGuideState = ActiveGuideUiState(
+                allowDelegateStep = allowDelegateStep,
+                hasSpeechText = hasSpeechText,
+                stepLabel = stepLabel,
+                instruction = instruction,
+            )
+        }
+        if (!canDraw(app)) return
+        runOnMain {
+            ensureIslandAttached(app)
+            renderIsland(app, animate = false)
+        }
+    }
+
+    fun clearGuideStepState(context: Context? = null) {
+        val app = context?.applicationContext ?: synchronized(stateLock) { appContextRef }
+        val hadState = synchronized(stateLock) {
+            val prev = activeGuideState != null
+            activeGuideState = null
+            prev
+        }
+        if (hadState && app != null) {
+            runOnMain {
+                if (islandRoot != null) {
+                    renderIsland(app, animate = false)
+                }
+            }
+        }
+    }
+
     /**
-     * Temporarily hides all attached overlay windows while taking screenshots or dispatching
-     * coordinate gestures, restoring visibility in `finally`.
+     * Temporarily hides all attached overlay windows (island, confirmation card, and Skydive
+     * guide canvas) while taking screenshots or dispatching coordinate gestures, restoring
+     * visibility in `finally`.
      */
     fun <T> withHiddenForCapture(block: () -> T): T {
         if (Looper.myLooper() == Looper.getMainLooper()) {
             return block()
         }
-        val didHide = AtomicBoolean(false)
+        val didHideIsland = AtomicBoolean(false)
+        val didHideGuide = AtomicBoolean(false)
         val hideLatch = CountDownLatch(1)
         mainHandler.post {
             try {
@@ -184,7 +261,10 @@ object LabsOverlayIsland {
                 ) {
                     iView?.visibility = View.INVISIBLE
                     cView?.visibility = View.INVISIBLE
-                    didHide.set(true)
+                    didHideIsland.set(true)
+                }
+                if (LabsGuideCanvasOverlay.setHiddenForCapture(true)) {
+                    didHideGuide.set(true)
                 }
             } finally {
                 hideLatch.countDown()
@@ -192,15 +272,20 @@ object LabsOverlayIsland {
         }
         try {
             hideLatch.await(300L, TimeUnit.MILLISECONDS)
-            if (didHide.get()) {
+            if (didHideIsland.get() || didHideGuide.get()) {
                 Thread.sleep(CAPTURE_HIDE_SETTLE_MS)
             }
             return block()
         } finally {
-            if (didHide.get()) {
+            if (didHideIsland.get() || didHideGuide.get()) {
                 mainHandler.post {
-                    islandRoot?.visibility = View.VISIBLE
-                    confirmRoot?.visibility = View.VISIBLE
+                    if (didHideIsland.get()) {
+                        islandRoot?.visibility = View.VISIBLE
+                        confirmRoot?.visibility = View.VISIBLE
+                    }
+                    if (didHideGuide.get()) {
+                        LabsGuideCanvasOverlay.setHiddenForCapture(false)
+                    }
                 }
             }
         }
@@ -392,6 +477,7 @@ object LabsOverlayIsland {
             currentAppPackage = null
             currentHeadline = "手机操控运行中"
             currentDetail = "准备就绪"
+            activeGuideState = null
             mode = IslandMode.CAPSULE
             inputFocusableActive = false
             appContextRef
@@ -482,6 +568,8 @@ object LabsOverlayIsland {
         val wm = app.getSystemService(Context.WINDOW_SERVICE) as? WindowManager ?: return
 
         val snapshotMode: IslandMode
+        val snapshotOpMode: PhoneOperationMode
+        val snapshotGuide: ActiveGuideUiState?
         val pkg: String?
         val headline: String
         val detail: String
@@ -490,6 +578,8 @@ object LabsOverlayIsland {
         val handoffReason: String?
         synchronized(stateLock) {
             snapshotMode = mode
+            snapshotOpMode = operationMode
+            snapshotGuide = activeGuideState
             pkg = currentAppPackage
             headline = currentHeadline
             detail = currentDetail
@@ -504,13 +594,48 @@ object LabsOverlayIsland {
         }
 
         val child: View = when (snapshotMode) {
-            IslandMode.CAPSULE -> buildCapsuleView(app, pkg, headline, detail, paused, handoffReason != null)
-            IslandMode.EXPANDED -> buildExpandedCardView(app, pkg, headline, detail, steps, paused, handoffReason)
-            IslandMode.MINIMIZED_BALL -> buildMinimizedBallView(app, pkg, paused, handoffReason != null)
+            IslandMode.CAPSULE -> buildCapsuleView(
+                app = app,
+                pkg = pkg,
+                headline = headline,
+                detail = detail,
+                paused = paused,
+                isHandoff = handoffReason != null,
+                opMode = snapshotOpMode,
+                guideState = snapshotGuide,
+            )
+            IslandMode.EXPANDED -> buildExpandedCardView(
+                app = app,
+                pkg = pkg,
+                headline = headline,
+                detail = detail,
+                steps = steps,
+                paused = paused,
+                handoffReason = handoffReason,
+                opMode = snapshotOpMode,
+                guideState = snapshotGuide,
+            )
+            IslandMode.MINIMIZED_BALL -> buildMinimizedBallView(
+                app = app,
+                pkg = pkg,
+                paused = paused,
+                isHandoff = handoffReason != null,
+                opMode = snapshotOpMode,
+            )
         }
 
         root.removeAllViews()
-        root.addView(child)
+        val childLp = when (snapshotMode) {
+            IslandMode.EXPANDED -> FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            )
+            else -> FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            )
+        }
+        root.addView(child, childLp)
 
         val metrics = app.resources.displayMetrics
         when (snapshotMode) {
@@ -560,47 +685,74 @@ object LabsOverlayIsland {
         detail: String,
         paused: Boolean,
         isHandoff: Boolean,
+        opMode: PhoneOperationMode,
+        guideState: ActiveGuideUiState?,
     ): View {
         val accentColor = when {
             isHandoff || paused -> COLOR_AMBER
+            opMode == PhoneOperationMode.GUIDE -> COLOR_CORAL
+            opMode == PhoneOperationMode.GUIDE_READONLY -> COLOR_INFO_BLUE
             else -> COLOR_EMERALD
         }
-        val row = LinearLayout(app).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
+        val wrapper = LinearLayout(app).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
             background = pillDrawable(
                 fillColor = COLOR_GLASS_BG,
-                strokeColor = if (isHandoff) COLOR_AMBER else COLOR_GLASS_BORDER,
-                radiusPx = dp(app, 28).toFloat(),
+                strokeColor = when {
+                    isHandoff -> COLOR_AMBER
+                    guideState != null -> COLOR_CORAL_BORDER
+                    else -> COLOR_GLASS_BORDER
+                },
+                radiusPx = dp(app, if (guideState != null) 22 else 28).toFloat(),
                 strokePx = dp(app, 1),
             )
             elevation = dp(app, 12).toFloat()
             setPadding(dp(app, 10), dp(app, 6), dp(app, 8), dp(app, 6))
         }
 
+        val row = LinearLayout(app).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            )
+        }
+
         // Left: App icon or glowing badge.
         val iconBadge = buildAppIconBadge(app, pkg, sizeDp = 32, ringColor = accentColor)
         row.addView(iconBadge)
 
-        // Center: 2-line crisp status (tap expands into State 2).
+        // Center: Mode pill + 2-line crisp status (tap expands into State 2).
         val textCol = LinearLayout(app).apply {
             orientation = LinearLayout.VERTICAL
             layoutParams = LinearLayout.LayoutParams(
-                dp(app, 152),
+                dp(app, 162),
                 ViewGroup.LayoutParams.WRAP_CONTENT,
             ).apply {
-                marginStart = dp(app, 10)
+                marginStart = dp(app, 9)
                 marginEnd = dp(app, 6)
             }
         }
+        val titleRow = LinearLayout(app).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        titleRow.addView(buildModePill(app, opMode))
         val headlineView = TextView(app).apply {
             text = headline
             setTextColor(COLOR_TEXT_PRIMARY)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
             setTypeface(typeface, Typeface.BOLD)
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginStart = dp(app, 5)
+            }
         }
+        titleRow.addView(headlineView)
+
         val detailView = TextView(app).apply {
             text = detail
             setTextColor(if (isHandoff) COLOR_AMBER else COLOR_TEXT_SECONDARY)
@@ -608,7 +760,7 @@ object LabsOverlayIsland {
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
         }
-        textCol.addView(headlineView)
+        textCol.addView(titleRow)
         textCol.addView(detailView)
         row.addView(textCol)
 
@@ -637,16 +789,25 @@ object LabsOverlayIsland {
         (stopBtn.layoutParams as LinearLayout.LayoutParams).marginStart = dp(app, 4)
         row.addView(stopBtn)
 
+        wrapper.addView(row)
+
+        // Compact Guide quick-action chips row when a Guide step is active.
+        if (guideState != null) {
+            val chipRow = buildGuideActionChipsRow(app, opMode, guideState, compact = true)
+            (chipRow.layoutParams as LinearLayout.LayoutParams).topMargin = dp(app, 6)
+            wrapper.addView(chipRow)
+        }
+
         attachDraggableBehavior(
             app = app,
-            targetView = row,
+            targetView = wrapper,
             isBall = false,
             onTap = {
                 synchronized(stateLock) { mode = IslandMode.EXPANDED }
                 renderIsland(app, animate = true)
             },
         )
-        return row
+        return wrapper
     }
 
     private fun buildExpandedCardView(
@@ -657,15 +818,26 @@ object LabsOverlayIsland {
         steps: List<String>,
         paused: Boolean,
         handoffReason: String?,
+        opMode: PhoneOperationMode,
+        guideState: ActiveGuideUiState?,
     ): View {
         val isHandoff = handoffReason != null
-        val accentColor = if (isHandoff || paused) COLOR_AMBER else COLOR_EMERALD
+        val accentColor = when {
+            isHandoff || paused -> COLOR_AMBER
+            opMode == PhoneOperationMode.GUIDE -> COLOR_CORAL
+            opMode == PhoneOperationMode.GUIDE_READONLY -> COLOR_INFO_BLUE
+            else -> COLOR_EMERALD
+        }
 
         val card = LinearLayout(app).apply {
             orientation = LinearLayout.VERTICAL
             background = pillDrawable(
                 fillColor = COLOR_GLASS_CARD_BG,
-                strokeColor = if (isHandoff) COLOR_AMBER else COLOR_GLASS_BORDER,
+                strokeColor = when {
+                    isHandoff -> COLOR_AMBER
+                    guideState != null -> COLOR_CORAL_BORDER
+                    else -> COLOR_GLASS_BORDER
+                },
                 radiusPx = dp(app, 20).toFloat(),
                 strokePx = dp(app, 1),
             )
@@ -673,7 +845,7 @@ object LabsOverlayIsland {
             setPadding(dp(app, 14), dp(app, 12), dp(app, 14), dp(app, 14))
         }
 
-        // Header row: App icon + title + Collapse + Minimize.
+        // Header row: App icon + Mode pill + title + Collapse + Minimize.
         val header = LinearLayout(app).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -686,14 +858,23 @@ object LabsOverlayIsland {
                 marginStart = dp(app, 10)
             }
         }
-        titleCol.addView(TextView(app).apply {
+        val headerTop = LinearLayout(app).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        headerTop.addView(buildModePill(app, opMode))
+        headerTop.addView(TextView(app).apply {
             text = headline
             setTextColor(COLOR_TEXT_PRIMARY)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
             setTypeface(typeface, Typeface.BOLD)
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginStart = dp(app, 6)
+            }
         })
+        titleCol.addView(headerTop)
         val appDisplay = resolveAppLabel(app, pkg)
         titleCol.addView(TextView(app).apply {
             text = if (appDisplay != null) "$appDisplay · $detail" else detail
@@ -897,6 +1078,37 @@ object LabsOverlayIsland {
         interjectRow.addView(sendBtn)
         card.addView(interjectRow)
 
+        // Guide quick-action chips in expanded card when a Guide step is active.
+        if (guideState != null) {
+            val guideChips = buildGuideActionChipsRow(app, opMode, guideState, compact = false)
+            (guideChips.layoutParams as LinearLayout.LayoutParams).topMargin = dp(app, 10)
+            card.addView(guideChips)
+        } else if (opMode == PhoneOperationMode.AUTO) {
+            // In AUTO mode expanded card: smooth switch to Guided Co-Pilot ("改由我点").
+            val switchToGuideBtn = Button(app).apply {
+                text = "改由我点（切换领航模式）"
+                isAllCaps = false
+                setTextColor(COLOR_CORAL_LIGHT)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+                setTypeface(typeface, Typeface.BOLD)
+                background = pillDrawable(
+                    fillColor = COLOR_CORAL_SOFT,
+                    strokeColor = COLOR_CORAL_BORDER,
+                    radiusPx = dp(app, 12).toFloat(),
+                    strokePx = dp(app, 1),
+                )
+                minHeight = dp(app, 42)
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    dp(app, 42),
+                ).apply { topMargin = dp(app, 10) }
+                setOnClickListener {
+                    guideCallbacks?.onSwitchMode?.invoke(PhoneOperationMode.GUIDE)
+                }
+            }
+            card.addView(switchToGuideBtn)
+        }
+
         // Stop button (full width, 44dp height).
         val stopBtn = Button(app).apply {
             text = if (isHandoff) "结束任务" else "停止任务"
@@ -930,8 +1142,14 @@ object LabsOverlayIsland {
         pkg: String?,
         paused: Boolean,
         isHandoff: Boolean,
+        opMode: PhoneOperationMode,
     ): View {
-        val ringColor = if (isHandoff || paused) COLOR_AMBER else COLOR_EMERALD
+        val ringColor = when {
+            isHandoff || paused -> COLOR_AMBER
+            opMode == PhoneOperationMode.GUIDE -> COLOR_CORAL
+            opMode == PhoneOperationMode.GUIDE_READONLY -> COLOR_INFO_BLUE
+            else -> COLOR_EMERALD
+        }
         val ball = buildAppIconBadge(app, pkg, sizeDp = 48, ringColor = ringColor).apply {
             elevation = dp(app, 12).toFloat()
             contentDescription = "展开手机操控控制岛"
@@ -948,6 +1166,107 @@ object LabsOverlayIsland {
             },
         )
         return ball
+    }
+
+    private fun buildModePill(app: Context, opMode: PhoneOperationMode): TextView {
+        val (label, bgColor, fgColor, borderColor) = when (opMode) {
+            PhoneOperationMode.AUTO -> ModePillStyle("自动", COLOR_EMERALD_SOFT, COLOR_EMERALD, COLOR_EMERALD_BORDER)
+            PhoneOperationMode.GUIDE -> ModePillStyle("领航", COLOR_CORAL_SOFT, COLOR_CORAL_LIGHT, COLOR_CORAL_BORDER)
+            PhoneOperationMode.GUIDE_READONLY -> ModePillStyle("只读", COLOR_INFO_SOFT, COLOR_INFO_LIGHT, COLOR_INFO_BORDER)
+        }
+        return TextView(app).apply {
+            text = label
+            setTextColor(fgColor)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f)
+            setTypeface(typeface, Typeface.BOLD)
+            background = pillDrawable(
+                fillColor = bgColor,
+                strokeColor = borderColor,
+                radiusPx = dp(app, 8).toFloat(),
+                strokePx = dp(app, 1),
+            )
+            setPadding(dp(app, 6), dp(app, 2), dp(app, 6), dp(app, 2))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            )
+        }
+    }
+
+    private data class ModePillStyle(
+        val label: String,
+        val bgColor: Int,
+        val fgColor: Int,
+        val borderColor: Int,
+    )
+
+    private fun buildGuideActionChipsRow(
+        app: Context,
+        opMode: PhoneOperationMode,
+        guideState: ActiveGuideUiState,
+        compact: Boolean,
+    ): LinearLayout {
+        val row = LinearLayout(app).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                if (compact) ViewGroup.LayoutParams.WRAP_CONTENT else ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            )
+        }
+
+        val addChip = { label: String, bgColor: Int, fgColor: Int, borderColor: Int, onClick: () -> Unit ->
+            val chip = TextView(app).apply {
+                text = label
+                gravity = Gravity.CENTER
+                setTextColor(fgColor)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, if (compact) 11.5f else 12.5f)
+                setTypeface(typeface, Typeface.BOLD)
+                background = pillDrawable(
+                    fillColor = bgColor,
+                    strokeColor = borderColor,
+                    radiusPx = dp(app, 14).toFloat(),
+                    strokePx = dp(app, 1),
+                )
+                setPadding(dp(app, 11), dp(app, 6), dp(app, 11), dp(app, 6))
+                minHeight = dp(app, if (compact) 30 else 36)
+                layoutParams = if (compact) {
+                    LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ).apply {
+                        if (row.childCount > 0) marginStart = dp(app, 6)
+                    }
+                } else {
+                    LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                        if (row.childCount > 0) marginStart = dp(app, 6)
+                    }
+                }
+                setOnClickListener { onClick() }
+            }
+            row.addView(chip)
+        }
+
+        // "听不懂" — always available during an active guide step.
+        addChip("听不懂", COLOR_SURFACE_SUBTLE, COLOR_TEXT_PRIMARY, COLOR_GLASS_BORDER) {
+            guideCallbacks?.onNeedClarification?.invoke()
+        }
+
+        // "帮我点" — ONLY visible when allowDelegateStep == true AND mode != GUIDE_READONLY.
+        if (guideState.allowDelegateStep && opMode != PhoneOperationMode.GUIDE_READONLY) {
+            addChip("帮我点", COLOR_CORAL_SOFT, COLOR_CORAL_LIGHT, COLOR_CORAL_BORDER) {
+                guideCallbacks?.onDelegateStep?.invoke()
+            }
+        }
+
+        // "重听" — visible whenever current guide step has TTS speech text.
+        if (guideState.hasSpeechText) {
+            addChip("重听", COLOR_INFO_SOFT, COLOR_INFO_LIGHT, COLOR_INFO_BORDER) {
+                guideCallbacks?.onReplaySpeech?.invoke()
+            }
+        }
+
+        return row
     }
 
     private fun buildAppIconBadge(
@@ -1378,6 +1697,15 @@ object LabsOverlayIsland {
     private val COLOR_TEXT_MUTED = Color.parseColor("#738194")
     private val COLOR_EMERALD = Color.parseColor("#38D39F")
     private val COLOR_EMERALD_SOFT = Color.parseColor("#2E38D39F")
+    private val COLOR_EMERALD_BORDER = Color.parseColor("#6638D39F")
+    private val COLOR_CORAL = Color.parseColor("#D97757")
+    private val COLOR_CORAL_LIGHT = Color.parseColor("#F4B39D")
+    private val COLOR_CORAL_SOFT = Color.parseColor("#33D97757")
+    private val COLOR_CORAL_BORDER = Color.parseColor("#80D97757")
+    private val COLOR_INFO_BLUE = Color.parseColor("#3B82F6")
+    private val COLOR_INFO_LIGHT = Color.parseColor("#93C5FD")
+    private val COLOR_INFO_SOFT = Color.parseColor("#2E3B82F6")
+    private val COLOR_INFO_BORDER = Color.parseColor("#733B82F6")
     private val COLOR_AMBER = Color.parseColor("#F5A623")
     private val COLOR_AMBER_LIGHT = Color.parseColor("#FDE68A")
     private val COLOR_AMBER_SOFT = Color.parseColor("#2EF5A623")

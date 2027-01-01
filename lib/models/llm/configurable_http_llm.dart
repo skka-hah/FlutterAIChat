@@ -970,6 +970,7 @@ class ConfigurableHttpLLM implements BaseLLM, RuntimeConfigurableBaseLlm {
       chatThinkingToggle: features.chatThinkingToggle == true,
       allowParallelTools: features.parallelTools != false,
       supportsTools: features.tools,
+      supportsImageInput: _resolveSupportsImageInput(features, runtimeConfig),
       maxOutputTokens: purpose == LlmRequestPurpose.planner &&
               effort != null &&
               effort != 'none'
@@ -981,6 +982,20 @@ class ConfigurableHttpLLM implements BaseLLM, RuntimeConfigurableBaseLlm {
       allowReasoning: true,
       cache: _defaultCacheOptionsFor(apiStyle),
     );
+  }
+
+  bool? _resolveSupportsImageInput(
+    ModelFeatures features,
+    LLMConfig runtimeConfig,
+  ) {
+    final modalities = features.inputModalities;
+    if (modalities != null && modalities.isNotEmpty) {
+      return modalities.contains('image');
+    }
+    if (runtimeConfig.modelSettings?.supportsImageInput == true) {
+      return true;
+    }
+    return null;
   }
 
   LlmCacheRequestOptions _defaultCacheOptionsFor(ApiStyle apiStyle) {

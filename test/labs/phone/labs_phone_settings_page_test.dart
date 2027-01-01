@@ -18,6 +18,10 @@ class _FakePhoneControlChannel implements LabsPhoneChannel {
   final List<LabsPhoneSettingsTarget> openedTargets =
       <LabsPhoneSettingsTarget>[];
   final List<LabsPhonePolicies> savedPolicies = <LabsPhonePolicies>[];
+  final List<LabsPhoneMode> savedModes = <LabsPhoneMode>[];
+  final List<({LabsGuideStyle? guideStyle, bool? ttsEnabled})> savedGuidePrefs =
+      <({LabsGuideStyle? guideStyle, bool? ttsEnabled})>[];
+  int clearGuideCalls = 0;
   int stopCount = 0;
   int selfCheckCalls = 0;
   Completer<LabsPhoneSelfCheckReport>? pendingSelfCheck;
@@ -54,6 +58,32 @@ class _FakePhoneControlChannel implements LabsPhoneChannel {
   Future<LabsPhoneStatus> setEnabled(bool enabled) async {
     status = status.copyWith(enabled: enabled);
     return status;
+  }
+
+  @override
+  Future<LabsPhoneStatus> setMode(LabsPhoneMode mode) async {
+    savedModes.add(mode);
+    status = status.copyWith(mode: mode);
+    return status;
+  }
+
+  @override
+  Future<LabsPhoneStatus> setGuidePreferences({
+    LabsGuideStyle? guideStyle,
+    bool? ttsEnabled,
+  }) async {
+    savedGuidePrefs.add((guideStyle: guideStyle, ttsEnabled: ttsEnabled));
+    status = status.copyWith(
+      guideStyle: guideStyle ?? status.guideStyle,
+      ttsEnabled: ttsEnabled ?? status.ttsEnabled,
+    );
+    return status;
+  }
+
+  @override
+  Future<bool> clearGuide() async {
+    clearGuideCalls++;
+    return true;
   }
 
   @override
@@ -178,8 +208,8 @@ void main() {
       );
 
       expect(find.text('手机操控 (OS Agent)'), findsOneWidget);
-      expect(find.text('已就绪'), findsOneWidget);
-      expect(find.text('无障碍与悬浮窗已就绪'), findsOneWidget);
+      expect(find.text('全自动 · 已就绪'), findsOneWidget);
+      expect(find.text('全自动代办 · 无障碍与悬浮窗已就绪'), findsOneWidget);
       expect(find.byKey(const ValueKey('labs-phone-inline-stop-button')),
           findsNothing);
 
@@ -187,7 +217,38 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.byType(LabsPhoneSettingsPage), findsOneWidget);
+      expect(find.text('协作与指引模式'), findsOneWidget);
       expect(find.text('权限准备清单'), findsOneWidget);
+    });
+
+    testWidgets('shows current collaboration mode badge on level-1 overview',
+        (tester) async {
+      final channel = _FakePhoneControlChannel(
+        status: const LabsPhoneStatus(
+          supported: true,
+          enabled: true,
+          a11yState: LabsA11yState.connected,
+          overlayGranted: true,
+          notificationGranted: true,
+          batteryOptimizationIgnored: true,
+          mode: LabsPhoneMode.guideReadonly,
+        ),
+      );
+      addTearDown(channel.dispose);
+
+      await _pumpHost(
+        tester,
+        channel: channel,
+        home: const Scaffold(
+          body: Padding(
+            padding: EdgeInsets.all(16),
+            child: LabsPhoneSettings(),
+          ),
+        ),
+      );
+
+      expect(find.text('只读指引 · 已就绪'), findsOneWidget);
+      expect(find.text('只读仅指引 · 无障碍与悬浮窗已就绪'), findsOneWidget);
     });
 
     testWidgets('shows a11y killed warning when enabled_not_connected',
@@ -253,11 +314,80 @@ void main() {
       expect(channel.stopCount, 1);
       expect(find.byKey(const ValueKey('labs-phone-inline-stop-button')),
           findsNothing);
-      expect(find.text('已就绪'), findsOneWidget);
+      expect(find.text('全自动 · 已就绪'), findsOneWidget);
     });
   });
 
   group('LabsPhoneSettingsPage', () {
+    testWidgets(
+        'switches collaboration mode, guide canvas style, and TTS toggle',
+        (tester) async {
+      final channel = _FakePhoneControlChannel(
+        status: const LabsPhoneStatus(
+          supported: true,
+          enabled: true,
+          a11yState: LabsA11yState.connected,
+          overlayGranted: true,
+          mode: LabsPhoneMode.auto,
+          guideStyle: LabsGuideStyle.highlight,
+          ttsEnabled: false,
+        ),
+      );
+      addTearDown(channel.dispose);
+
+      await _pumpHost(
+        tester,
+        channel: channel,
+        home: const LabsPhoneSettingsPage(),
+      );
+
+      expect(find.text('协作与指引模式'), findsOneWidget);
+      expect(find.text('全自动代办'), findsOneWidget);
+      expect(find.text('轻量高亮'), findsOneWidget);
+
+      // Switch collaboration mode: auto -> guide -> guide_readonly
+      final modeRow = find.byKey(const ValueKey('labs-phone-mode-row'));
+      await _scrollAndTap(tester, modeRow);
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(const ValueKey('labs-phone-mode-option-guide')),
+      );
+      await tester.pumpAndSettle();
+      expect(channel.status.mode, LabsPhoneMode.guide);
+      expect(channel.savedModes, [LabsPhoneMode.guide]);
+      expect(find.text('蒙层领航指引'), findsOneWidget);
+
+      await _scrollAndTap(tester, modeRow);
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(const ValueKey('labs-phone-mode-option-guide_readonly')),
+      );
+      await tester.pumpAndSettle();
+      expect(channel.status.mode, LabsPhoneMode.guideReadonly);
+      expect(channel.savedModes, [
+        LabsPhoneMode.guide,
+        LabsPhoneMode.guideReadonly,
+      ]);
+      expect(find.text('只读仅指引'), findsOneWidget);
+
+      // Switch guide canvas style: highlight -> spotlight
+      final styleRow = find.byKey(const ValueKey('labs-phone-guide-style-row'));
+      await _scrollAndTap(tester, styleRow);
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(const ValueKey('labs-phone-guide-style-option-spotlight')),
+      );
+      await tester.pumpAndSettle();
+      expect(channel.status.guideStyle, LabsGuideStyle.spotlight);
+      expect(find.text('聚光灯聚焦'), findsOneWidget);
+
+      // Toggle offline TTS guidance: false -> true
+      final ttsRow = find.byKey(const ValueKey('labs-phone-tts-toggle'));
+      await _scrollAndTap(tester, ttsRow);
+      await tester.pumpAndSettle();
+      expect(channel.status.ttsEnabled, isTrue);
+      expect(channel.savedGuidePrefs.last.ttsEnabled, isTrue);
+    });
     testWidgets(
         'renders permission states, distinguishes a11y killed, and opens system settings',
         (tester) async {

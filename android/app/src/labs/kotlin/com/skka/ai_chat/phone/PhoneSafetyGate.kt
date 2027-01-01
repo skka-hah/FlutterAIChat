@@ -445,6 +445,28 @@ class PhoneSafetyGate {
         return SafetyVerdict.ALLOW
     }
 
+    fun isHighRiskForDelegation(
+        frame: ScreenFrame,
+        targetElement: ScreenElement?,
+        policies: PhonePolicies,
+        ownPackage: String,
+    ): Boolean {
+        val pkg = frame.packageName.trim()
+        if (pkg.isEmpty()) return true
+        if (frame.secureWindow) return true
+        if (pkg in policies.denyPackages) return true
+        if (isSystemPackage(pkg)) return true
+        if (ownPackage.isNotBlank() && pkg == ownPackage && !policies.unlocks.ownApp) return true
+        if (pkg in policies.confirmEveryWritePackages) return true
+        if (targetElement != null && (isSecretElement(targetElement) || isSensitiveActionElement(targetElement))) {
+            return true
+        }
+        if (targetElement == null && frame.elements.any { it.password || (it.editable && isSecretElement(it)) }) {
+            return true
+        }
+        return false
+    }
+
     fun findElementAtCoordinate(frame: ScreenFrame, x: Int, y: Int): ScreenElement? {
         val matching = frame.elements.filter { it.bounds.contains(x, y) }
         if (matching.isEmpty()) return null

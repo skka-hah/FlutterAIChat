@@ -11,14 +11,24 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.Rect
+import android.graphics.RectF
+import android.graphics.Typeface
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.PersistableBundle
+import android.os.SystemClock
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.os.VibratorManager
 import android.provider.Settings
+import android.util.Base64
 import android.util.Log
 import android.view.Display
 import android.view.WindowManager
@@ -27,6 +37,10 @@ import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
 import com.skka.ai_chat.phone.A11yState
 import com.skka.ai_chat.phone.ElementSource
+import com.skka.ai_chat.phone.GuideAnnotation
+import com.skka.ai_chat.phone.GuideStepSpec
+import com.skka.ai_chat.phone.GuideWaitResult
+import com.skka.ai_chat.phone.GuideWaitStatus
 import com.skka.ai_chat.phone.PhoneCore
 import com.skka.ai_chat.phone.PhoneErrorCodes
 import com.skka.ai_chat.phone.PhonePolicies
@@ -36,6 +50,8 @@ import com.skka.ai_chat.phone.RectBounds
 import com.skka.ai_chat.phone.ScreenElement
 import com.skka.ai_chat.phone.ScreenFormatter
 import com.skka.ai_chat.phone.ScreenFrame
+import com.skka.ai_chat.phone.ScreenshotImage
+import java.io.ByteArrayOutputStream
 import java.util.Locale
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
@@ -63,6 +79,89 @@ class LabsPhoneA11yService : AccessibilityService() {
     @Volatile
     private var secureProbeCache: SecureProbeCacheEntry? = null
 
+    @Volatile
+    private var guideEventListener: GuideEventListener? = null
+
+    fun interface GuideEventListener {
+        fun onGuideAccessibilityEvent(eventType: Int, packageName: String)
+    }
+
+    fun setGuideEventListener(listener: GuideEventListener?) {
+        guideEventListener = listener
+    }
+
+    internal class GuideWaitHandle {
+        private val lock = Object()
+        @Volatile private var signalResult: GuideWaitResult? = null
+        private var pendingEventType: Int = 0
+
+        fun signal(result: GuideWaitResult) {
+            synchronized(lock) {
+                if (signalResult == null) {
+                    signalResult = result
+                    lock.notifyAll()
+                }
+            }
+        }
+
+        fun currentSignal(): GuideWaitResult? = signalResult
+
+        internal fun notifyA11yEvent(eventType: Int) {
+            synchronized(lock) {
+                if (pendingEventType == 0 ||
+                    eventType == AccessibilityEvent.TYPE_VIEW_CLICKED ||
+                    eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED ||
+                    (eventType == AccessibilityEvent.TYPE_VIEW_SCROLLED &&
+                        pendingEventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED)
+                ) {
+                    pendingEventType = eventType
+                }
+                lock.notifyAll()
+            }
+        }
+
+        internal fun awaitWakeup(timeoutMs: Long): Pair<GuideWaitResult?, Int> {
+            synchronized(lock) {
+                signalResult?.let { return it to 0 }
+                if (pendingEventType != 0) {
+                    val ev = pendingEventType
+                    pendingEventType = 0
+                    return null to ev
+                }
+                if (timeoutMs > 0L) {
+                    try {
+                        lock.wait(timeoutMs)
+                    } catch (_: InterruptedException) {
+                        Thread.currentThread().interrupt()
+                        return GuideWaitResult(GuideWaitStatus.CANCELLED, detail = "interrupted") to 0
+                    }
+                }
+                signalResult?.let { return it to 0 }
+                val ev = pendingEventType
+                pendingEventType = 0
+                return null to ev
+            }
+        }
+
+        internal fun sleepInterruptible(ms: Long): GuideWaitResult? {
+            if (ms <= 0L) return signalResult
+            val deadline = SystemClock.uptimeMillis() + ms
+            synchronized(lock) {
+                while (signalResult == null) {
+                    val rem = deadline - SystemClock.uptimeMillis()
+                    if (rem <= 0L) break
+                    try {
+                        lock.wait(rem)
+                    } catch (_: InterruptedException) {
+                        Thread.currentThread().interrupt()
+                        return GuideWaitResult(GuideWaitStatus.CANCELLED, detail = "interrupted")
+                    }
+                }
+                return signalResult
+            }
+        }
+    }
+
     private var screenReceiverRegistered = false
     private val screenReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -86,7 +185,8 @@ class LabsPhoneA11yService : AccessibilityService() {
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         val pkg = event?.packageName?.toString()?.trim()?.takeIf { it.isNotEmpty() } ?: return
-        if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+        val eventType = event.eventType
+        if (eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
             if (pkg != applicationContext.packageName) {
                 currentForegroundPackage = pkg
             } else {
@@ -96,6 +196,13 @@ class LabsPhoneA11yService : AccessibilityService() {
                     currentForegroundPackage = pkg
                 }
             }
+        }
+        if (eventType == AccessibilityEvent.TYPE_VIEW_CLICKED ||
+            eventType == AccessibilityEvent.TYPE_VIEW_SCROLLED ||
+            eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED ||
+            eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED
+        ) {
+            guideEventListener?.onGuideAccessibilityEvent(eventType, pkg)
         }
     }
 
@@ -290,6 +397,462 @@ class LabsPhoneA11yService : AccessibilityService() {
         }
     }
 
+    /**
+     * L3 Visual Screenshot capture with privacy secret-field masking and optional Set-of-Mark (SoM) tags.
+     * Hides both the floating island and guide canvas cleanly during capture and returns `null` on
+     * `FLAG_SECURE` windows or capture failure.
+     */
+    fun captureVisualScreenshot(
+        elements: List<ScreenElement>,
+        drawSomLabels: Boolean,
+    ): ScreenshotImage? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return null
+        val shot = captureBitmapForOcr()
+        if (shot !is ScreenshotOutcome.Success) return null
+
+        val rawBitmap = shot.bitmap
+        var workingBitmap: Bitmap? = null
+        try {
+            val srcW = rawBitmap.width.coerceAtLeast(1)
+            val srcH = rawBitmap.height.coerceAtLeast(1)
+            val maxDim = maxOf(srcW, srcH)
+            val scale = if (maxDim > MAX_VISUAL_SCREENSHOT_DIM) {
+                MAX_VISUAL_SCREENSHOT_DIM.toFloat() / maxDim.toFloat()
+            } else {
+                1f
+            }
+            val outW = (srcW * scale).toInt().coerceAtLeast(1)
+            val outH = (srcH * scale).toInt().coerceAtLeast(1)
+
+            workingBitmap = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
+            val canvas = Canvas(workingBitmap)
+            val bitmapPaint = Paint(Paint.FILTER_BITMAP_FLAG)
+            canvas.drawBitmap(
+                rawBitmap,
+                Rect(0, 0, srcW, srcH),
+                Rect(0, 0, outW, outH),
+                bitmapPaint,
+            )
+
+            val (screenW, screenH) = getScreenDimensions()
+            val elemScaleX = outW.toFloat() / screenW.coerceAtLeast(1).toFloat()
+            val elemScaleY = outH.toFloat() / screenH.coerceAtLeast(1).toFloat()
+
+            // 1. Mask all password/secret element regions with solid opaque dark rectangles.
+            val maskPaint = Paint().apply {
+                color = COLOR_SECRET_MASK
+                style = Paint.Style.FILL
+            }
+            for (el in elements) {
+                if (!el.bounds.isValid) continue
+                if (isSecretElementForMasking(el)) {
+                    val pad = 3f
+                    val l = (el.bounds.left * elemScaleX - pad).coerceIn(0f, outW.toFloat())
+                    val t = (el.bounds.top * elemScaleY - pad).coerceIn(0f, outH.toFloat())
+                    val r = (el.bounds.right * elemScaleX + pad).coerceIn(0f, outW.toFloat())
+                    val b = (el.bounds.bottom * elemScaleY + pad).coerceIn(0f, outH.toFloat())
+                    if (r > l && b > t) {
+                        canvas.drawRect(l, t, r, b, maskPaint)
+                    }
+                }
+            }
+
+            // 2. Optionally draw numbered Set-of-Mark corner tags ([1], [2]...) on clearest interactive elements.
+            if (drawSomLabels) {
+                drawSomTagsOnCanvas(
+                    canvas = canvas,
+                    elements = elements,
+                    scaleX = elemScaleX,
+                    scaleY = elemScaleY,
+                    outW = outW,
+                    outH = outH,
+                )
+            }
+
+            val baos = ByteArrayOutputStream()
+            if (!workingBitmap.compress(Bitmap.CompressFormat.JPEG, VISUAL_SCREENSHOT_JPEG_QUALITY, baos)) {
+                return null
+            }
+            val encoded = Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP)
+            return ScreenshotImage(
+                base64Jpeg = encoded,
+                mimeType = "image/jpeg",
+                width = outW,
+                height = outH,
+                somAnnotated = drawSomLabels,
+            )
+        } catch (error: RuntimeException) {
+            Log.w(TAG, "captureVisualScreenshot failed: ${error.javaClass.simpleName}")
+            return null
+        } finally {
+            if (workingBitmap != null && !workingBitmap.isRecycled) {
+                workingBitmap.recycle()
+            }
+            if (!rawBitmap.isRecycled) {
+                rawBitmap.recycle()
+            }
+        }
+    }
+
+    private fun isSecretElementForMasking(el: ScreenElement): Boolean =
+        el.password ||
+            PhoneSafetyGate.matchesSecretPattern(el.text) ||
+            PhoneSafetyGate.matchesSecretPattern(el.contentDesc) ||
+            PhoneSafetyGate.matchesSecretPattern(el.viewId)
+
+    private fun drawSomTagsOnCanvas(
+        canvas: Canvas,
+        elements: List<ScreenElement>,
+        scaleX: Float,
+        scaleY: Float,
+        outW: Int,
+        outH: Int,
+    ) {
+        val candidates = elements
+            .filter { el ->
+                el.bounds.isValid &&
+                    !isSecretElementForMasking(el) &&
+                    el.bounds.width >= 10 &&
+                    el.bounds.height >= 10 &&
+                    (el.clickable || el.editable || el.checkable || el.text.isNotBlank() || el.contentDesc.isNotBlank())
+            }
+            .sortedWith(
+                compareByDescending<ScreenElement> {
+                    var score = 0
+                    if (it.clickable || it.editable || it.checkable) score += 4
+                    if (it.text.isNotBlank() || it.contentDesc.isNotBlank()) score += 2
+                    if (it.bounds.area() < (outW.toLong() * outH.toLong() * 3L)) score += 1
+                    score
+                }.thenBy { it.bounds.top }.thenBy { it.bounds.left },
+            )
+            .take(MAX_SOM_ELEMENTS)
+
+        val outlinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#99D97757")
+            style = Paint.Style.STROKE
+            strokeWidth = 1.6f
+        }
+        val tagBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#E618181F")
+            style = Paint.Style.FILL
+        }
+        val tagBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#FFD97757")
+            style = Paint.Style.STROKE
+            strokeWidth = 1.2f
+        }
+        val tagTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            textSize = (minOf(outW, outH) * 0.024f).coerceIn(13f, 20f)
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            textAlign = Paint.Align.CENTER
+        }
+
+        val placedTags = ArrayList<RectF>(candidates.size)
+        val fm = tagTextPaint.fontMetrics
+        val tagHeight = (fm.descent - fm.ascent) + 6f
+
+        for (el in candidates) {
+            val l = (el.bounds.left * scaleX).coerceIn(0f, outW.toFloat())
+            val t = (el.bounds.top * scaleY).coerceIn(0f, outH.toFloat())
+            val r = (el.bounds.right * scaleX).coerceIn(0f, outW.toFloat())
+            val b = (el.bounds.bottom * scaleY).coerceIn(0f, outH.toFloat())
+            if (r - l < 4f || b - t < 4f) continue
+
+            canvas.drawRoundRect(RectF(l, t, r, b), 5f, 5f, outlinePaint)
+
+            val label = "[${el.id}]"
+            val tagWidth = tagTextPaint.measureText(label) + 10f
+            var tagLeft = l.coerceIn(2f, (outW - tagWidth - 2f).coerceAtLeast(2f))
+            var tagTop = (t - tagHeight * 0.35f).coerceIn(2f, (outH - tagHeight - 2f).coerceAtLeast(2f))
+
+            // Light de-confliction so adjacent SoM corner badges remain readable.
+            var rect = RectF(tagLeft, tagTop, tagLeft + tagWidth, tagTop + tagHeight)
+            for (attempt in 0 until 3) {
+                if (placedTags.none { RectF.intersects(it, rect) }) break
+                tagLeft = (tagLeft + tagWidth * 0.8f).coerceIn(2f, (outW - tagWidth - 2f).coerceAtLeast(2f))
+                rect = RectF(tagLeft, tagTop, tagLeft + tagWidth, tagTop + tagHeight)
+            }
+            placedTags.add(rect)
+
+            canvas.drawRoundRect(rect, 5f, 5f, tagBgPaint)
+            canvas.drawRoundRect(rect, 5f, 5f, tagBorderPaint)
+            val baseline = rect.centerY() - (fm.ascent + fm.descent) / 2f
+            canvas.drawText(label, rect.centerX(), baseline, tagTextPaint)
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // Event-Driven Guide Step Observer + Zero-Token Local Scroll Hunter
+    // -------------------------------------------------------------------------
+
+    internal fun waitForUserGuideAction(
+        spec: GuideStepSpec,
+        initialFrame: ScreenFrame?,
+        shouldCancel: () -> Boolean,
+        waitHandle: GuideWaitHandle,
+    ): GuideWaitResult {
+        val ownPkg = applicationContext.packageName
+        val initialPkg = initialFrame?.packageName?.trim().orEmpty()
+        val initialDigest = initialFrame?.let { ScreenFormatter.digest(it) }
+        val scrollKeywords = buildList {
+            addAll(spec.scrollTargetKeywords)
+            for (ann in spec.annotations) {
+                if (ann is GuideAnnotation.SwipeHint) {
+                    addAll(ann.scrollTargetKeywords)
+                }
+            }
+        }.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+        val isScrollHunterActive = scrollKeywords.isNotEmpty()
+
+        val listener = GuideEventListener { eventType, pkg ->
+            // Ignore clicks/changes coming from our own floating capsule when guiding another app.
+            if (pkg == ownPkg && initialPkg.isNotEmpty() && initialPkg != ownPkg) {
+                return@GuideEventListener
+            }
+            waitHandle.notifyA11yEvent(eventType)
+        }
+
+        setGuideEventListener(listener)
+        val deadlineMs = SystemClock.uptimeMillis() + spec.timeoutMs.coerceAtLeast(1_000L)
+        var lastScrollHuntAtMs = 0L
+        var lastActionPollAtMs = 0L
+        var sawClickOrStateChange = false
+
+        try {
+            while (true) {
+                waitHandle.currentSignal()?.let { return it }
+                if (shouldCancel()) {
+                    return GuideWaitResult(GuideWaitStatus.CANCELLED, detail = "cancelled")
+                }
+
+                val now = SystemClock.uptimeMillis()
+                val remaining = deadlineMs - now
+                if (remaining <= 0L) {
+                    return GuideWaitResult(GuideWaitStatus.TIMEOUT, detail = "timeout_${spec.timeoutMs}ms")
+                }
+
+                val (signal, eventType) = waitHandle.awaitWakeup(minOf(GUIDE_POLL_INTERVAL_MS, remaining))
+                if (signal != null) return signal
+                if (shouldCancel()) {
+                    return GuideWaitResult(GuideWaitStatus.CANCELLED, detail = "cancelled")
+                }
+
+                if (eventType == AccessibilityEvent.TYPE_VIEW_CLICKED ||
+                    eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
+                ) {
+                    sawClickOrStateChange = true
+                }
+
+                val checkNow = SystemClock.uptimeMillis()
+
+                // 1. Zero-token Local Scroll Hunter: watch scroll/content events without OCR or LLM.
+                if (isScrollHunterActive &&
+                    (eventType == AccessibilityEvent.TYPE_VIEW_SCROLLED ||
+                        eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED ||
+                        eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED ||
+                        eventType == 0) &&
+                    (checkNow - lastScrollHuntAtMs >= SCROLL_HUNTER_THROTTLE_MS)
+                ) {
+                    lastScrollHuntAtMs = checkNow
+                    val fresh = captureScreen(allowOcr = false, includeDetails = false)
+                    if (fresh != null) {
+                        if (initialPkg.isNotEmpty() &&
+                            fresh.packageName.isNotEmpty() &&
+                            fresh.packageName != initialPkg &&
+                            fresh.packageName != ownPkg
+                        ) {
+                            LabsGuideCanvasOverlay.clear()
+                            LabsGuideTts.stop()
+                            return GuideWaitResult(
+                                status = GuideWaitStatus.USER_ACTED,
+                                detail = "app_switched:${fresh.packageName}",
+                            )
+                        }
+                        val matched = findScrollHunterMatch(fresh, scrollKeywords)
+                        if (matched != null) {
+                            val (element, keyword) = matched
+                            val label = ScreenFormatter.safeDisplayText(element).ifEmpty { keyword }
+                            LabsGuideCanvasOverlay.flashTargetRevealed(
+                                context = applicationContext,
+                                element = element,
+                                instruction = "找到了，请点击「$label」",
+                            )
+                            triggerGentleHaptic()
+                            if (LabsPhoneHost.ttsEnabled()) {
+                                LabsGuideTts.speak(applicationContext, "找到了，点这里")
+                            }
+                            return GuideWaitResult(
+                                status = GuideWaitStatus.TARGET_REVEALED,
+                                detail = "matched '$keyword'",
+                                matchedElement = element,
+                            )
+                        }
+                    }
+                    // Continue waiting for scroll target unless user clicked something meaningful.
+                    if (!sawClickOrStateChange) continue
+                }
+
+                // 2. Event-driven User Acted detection (debounced 320ms on clicks/state/content changes).
+                val shouldInspectAction = when (eventType) {
+                    AccessibilityEvent.TYPE_VIEW_CLICKED,
+                    AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED,
+                    AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED,
+                    -> {
+                        val interrupted = waitHandle.sleepInterruptible(USER_ACTION_DEBOUNCE_MS)
+                        if (interrupted != null) return interrupted
+                        if (shouldCancel()) {
+                            return GuideWaitResult(GuideWaitStatus.CANCELLED, detail = "cancelled")
+                        }
+                        true
+                    }
+                    0 -> (checkNow - lastActionPollAtMs >= GUIDE_POLL_INTERVAL_MS)
+                    else -> false
+                }
+                if (!shouldInspectAction) continue
+
+                lastActionPollAtMs = SystemClock.uptimeMillis()
+                val fresh = captureScreen(allowOcr = false, includeDetails = false) ?: continue
+                val reason = detectMeaningfulUserAction(
+                    initialFrame = initialFrame,
+                    initialDigest = initialDigest,
+                    freshFrame = fresh,
+                    targetElement = spec.targetElement,
+                    sawClickOrStateChange = sawClickOrStateChange,
+                    ownPkg = ownPkg,
+                )
+                if (reason != null) {
+                    LabsGuideCanvasOverlay.clear()
+                    LabsGuideTts.stop()
+                    return GuideWaitResult(
+                        status = GuideWaitStatus.USER_ACTED,
+                        detail = reason,
+                    )
+                }
+            }
+        } finally {
+            setGuideEventListener(null)
+        }
+    }
+
+    private fun findScrollHunterMatch(
+        frame: ScreenFrame,
+        keywords: List<String>,
+    ): Pair<ScreenElement, String>? {
+        for (el in frame.elements) {
+            if (!el.bounds.isValid) continue
+            if (isSecretElementForMasking(el)) continue
+            val text = el.text.trim()
+            val desc = el.contentDesc.trim()
+            if (text.isEmpty() && desc.isEmpty()) continue
+            for (kw in keywords) {
+                if ((text.isNotEmpty() && text.contains(kw, ignoreCase = true)) ||
+                    (desc.isNotEmpty() && desc.contains(kw, ignoreCase = true))
+                ) {
+                    return el to kw
+                }
+            }
+        }
+        return null
+    }
+
+    private fun detectMeaningfulUserAction(
+        initialFrame: ScreenFrame?,
+        initialDigest: String?,
+        freshFrame: ScreenFrame,
+        targetElement: ScreenElement?,
+        sawClickOrStateChange: Boolean,
+        ownPkg: String,
+    ): String? {
+        val initialPkg = initialFrame?.packageName?.trim().orEmpty()
+        val freshPkg = freshFrame.packageName.trim()
+
+        if (initialPkg.isNotEmpty() &&
+            freshPkg.isNotEmpty() &&
+            freshPkg != initialPkg &&
+            freshPkg != ownPkg
+        ) {
+            return "package_changed:$freshPkg"
+        }
+
+        val freshDigest = ScreenFormatter.digest(freshFrame)
+        val digestChanged = initialDigest != null && freshDigest != initialDigest
+
+        if (targetElement != null) {
+            val matched = findCorrespondingElement(freshFrame, targetElement)
+            if (matched == null) {
+                return "target_vanished"
+            }
+            if (targetElement.checkable && matched.checked != targetElement.checked) {
+                return "target_checked_toggled"
+            }
+            if (sawClickOrStateChange && digestChanged) {
+                return "target_clicked_screen_changed"
+            }
+            return null
+        }
+
+        if (sawClickOrStateChange && digestChanged) {
+            return "user_acted_screen_changed"
+        }
+        if (initialFrame != null && digestChanged) {
+            val prevLabels = initialFrame.elements
+                .map { ScreenFormatter.safeDisplayText(it) }
+                .filter { it.isNotEmpty() }
+                .toSet()
+            val currLabels = freshFrame.elements
+                .map { ScreenFormatter.safeDisplayText(it) }
+                .filter { it.isNotEmpty() }
+                .toSet()
+            val diffCount = (prevLabels - currLabels).size + (currLabels - prevLabels).size
+            if (diffCount >= 3 && (prevLabels.isEmpty() || diffCount * 100 / maxOf(prevLabels.size, 1) >= 35)) {
+                return "screen_content_changed"
+            }
+        }
+        return null
+    }
+
+    private fun findCorrespondingElement(
+        frame: ScreenFrame,
+        target: ScreenElement,
+    ): ScreenElement? {
+        return frame.elements.firstOrNull { candidate ->
+            val sameViewId = target.viewId.isNotEmpty() && candidate.viewId == target.viewId
+            val sameText = target.text.isNotEmpty() && candidate.text == target.text
+            val sameDesc = target.contentDesc.isNotEmpty() && candidate.contentDesc == target.contentDesc
+            val nearBounds = abs(candidate.bounds.centerX - target.bounds.centerX) <= 72 &&
+                abs(candidate.bounds.centerY - target.bounds.centerY) <= 72
+            when {
+                sameViewId && (sameText || sameDesc || nearBounds) -> true
+                (sameText || sameDesc) && nearBounds -> true
+                target.text.isEmpty() && target.contentDesc.isEmpty() && nearBounds && candidate.role == target.role -> true
+                else -> false
+            }
+        }
+    }
+
+    private fun triggerGentleHaptic() {
+        try {
+            val vibrator: Vibrator? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                val vm = getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager
+                vm?.defaultVibrator
+            } else {
+                @Suppress("DEPRECATION")
+                getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
+            }
+            if (vibrator?.hasVibrator() == true) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    vibrator.vibrate(VibrationEffect.createOneShot(35L, VibrationEffect.DEFAULT_AMPLITUDE))
+                } else {
+                    @Suppress("DEPRECATION")
+                    vibrator.vibrate(35L)
+                }
+            }
+        } catch (_: Throwable) {
+            // Optional feedback; safely ignored when VIBRATE permission is absent or device lacks vibrator.
+        }
+    }
+
     /** Self-check probe verifying API 30+ AccessibilityService screenshot capability. */
     fun probeScreenshotCapability(): Pair<Boolean, String> {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
@@ -430,7 +993,10 @@ class LabsPhoneA11yService : AccessibilityService() {
         } else {
             ""
         }
-        if (title == LabsOverlayIsland.WINDOW_TITLE || title == "LabsPhoneConfirmCard") {
+        if (title == LabsOverlayIsland.WINDOW_TITLE ||
+            title == LabsGuideCanvasOverlay.WINDOW_TITLE ||
+            title == "LabsPhoneConfirmCard"
+        ) {
             return true
         }
         if (window.type != AccessibilityWindowInfo.TYPE_APPLICATION) {
@@ -1188,6 +1754,13 @@ class LabsPhoneA11yService : AccessibilityService() {
         private const val SCREENSHOT_TIMEOUT_MS = 3_500L
         private const val GESTURE_TIMEOUT_MS = 3_000L
         private const val SECURE_PROBE_CACHE_TTL_MS = 2_000L
+        private const val MAX_VISUAL_SCREENSHOT_DIM = 1080
+        private const val VISUAL_SCREENSHOT_JPEG_QUALITY = 72
+        private const val MAX_SOM_ELEMENTS = 40
+        private const val GUIDE_POLL_INTERVAL_MS = 300L
+        private const val SCROLL_HUNTER_THROTTLE_MS = 250L
+        private const val USER_ACTION_DEBOUNCE_MS = 320L
+        private const val COLOR_SECRET_MASK = 0xFF1A1A1E.toInt()
 
         private val SENSITIVE_PACKAGE_TOKENS: List<String> = listOf(
             "bank",

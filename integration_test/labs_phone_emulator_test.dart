@@ -152,6 +152,66 @@ void main() {
         // Pause stopwatch so we leave Clock tidy.
         await invoke('phone_tap', {'text': 'Pause'});
 
+        // 3b. Phase 2: L3 On-Demand Visual Screenshot (`phone_screen(image: true, som: true)`)
+        _log('=== SCENARIO 3b: L3 On-Demand Visual Screenshot (SoM) on Clock ===');
+        final visualScreen = await invoke('phone_screen', {'image': true, 'som': true});
+        expect(visualScreen.ok, isTrue, reason: 'L3 visual screenshot failed: ${visualScreen.text}');
+        final b64 = visualScreen.data['imageBase64'] as String?;
+        final imgW = (visualScreen.data['imageWidth'] as num?)?.toInt() ?? 0;
+        final imgH = (visualScreen.data['imageHeight'] as num?)?.toInt() ?? 0;
+        _log('L3_VISUAL base64Len=${b64?.length ?? 0} size=${imgW}x$imgH som=${visualScreen.data['somAnnotated']}');
+        expect(b64, isNotNull);
+        expect(b64!.length, greaterThan(5000));
+        expect(imgW, inInclusiveRange(100, 1080));
+        expect(imgH, inInclusiveRange(100, 1080));
+
+        // 3c. Phase 2: Unified Co-Pilot GUIDE_READONLY hard write block + Skydive Canvas Overlay!
+        _log('=== SCENARIO 3c: GUIDE_READONLY & Skydive Spotlight + Freeform Annotations ===');
+        final roStatus = await channel.setMode(LabsPhoneMode.guideReadonly);
+        expect(roStatus.mode, LabsPhoneMode.guideReadonly);
+        final blockedTap = await invoke('phone_tap', {'text': 'Stopwatch'});
+        expect(blockedTap.ok, isFalse);
+        expect(blockedTap.errorCode, 'READONLY_MODE_BLOCKED');
+
+        await channel.setGuidePreferences(
+          guideStyle: LabsGuideStyle.spotlight,
+          ttsEnabled: false,
+        );
+        final guideRes = await invoke('phone_guide', {
+          'instruction': '点下方「Stopwatch」进入秒表计时',
+          'step_label': '1/2',
+          'style': 'spotlight',
+          'on': {'text': 'Stopwatch'},
+          'wait_for_user': false,
+          'annotations': [
+            {
+              'kind': 'arrow',
+              'from': [500, 620],
+              'to': [700, 910],
+              'brush': 'pen',
+              'color': 'primary',
+              'label': '秒表入口在这里',
+            },
+            {
+              'kind': 'circle',
+              'center': [500, 420],
+              'radius': 120,
+              'brush': 'dashed',
+              'color': 'info',
+              'badge': '1',
+              'label': '这里是计时盘区域',
+            },
+          ],
+        });
+        expect(guideRes.ok, isTrue, reason: 'phone_guide failed: ${guideRes.text}');
+        _log('=== SKYDIVE_CANVAS_DRAWN ===');
+        // Hold visible briefly so test harness can capture a real screenshot of the overlay on Clock.
+        await Future<void>.delayed(const Duration(milliseconds: 2200));
+        final clearRes = await invoke('phone_guide_clear');
+        expect(clearRes.ok, isTrue);
+        final autoStatus = await channel.setMode(LabsPhoneMode.auto);
+        expect(autoStatus.mode, LabsPhoneMode.auto);
+
         // 4. L0 Semantic Intent (`phone_intent` timer)
         _log('=== SCENARIO 4: L0 phone_intent (timer) ===');
         final intentTimer = await invoke('phone_intent', {

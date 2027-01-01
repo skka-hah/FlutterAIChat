@@ -8,6 +8,7 @@ import '../models/agent/model_turn_decision.dart';
 import '../models/chat_event.dart';
 import '../models/chat_turn.dart';
 import '../models/interaction/ask_user_question_request.dart';
+import '../models/tool/ephemeral_visual_observation.dart';
 import '../models/tool/tool_access_snapshot.dart';
 import '../models/tool/tool_definition.dart';
 import '../models/tool/tool_invocation.dart';
@@ -101,6 +102,8 @@ class DefaultDecisionToolCallExecutor implements DecisionToolCallExecutor {
   final bool Function(int groupId)? _hasWaitingSteer;
   final AgentLoopLimits _limits;
   final int _maxConcurrentExecutions;
+  final void Function(EphemeralVisualObservation observation)?
+      _onEphemeralVisualObservation;
 
   DefaultDecisionToolCallExecutor({
     required ChatTurnRepository turnRepository,
@@ -110,13 +113,16 @@ class DefaultDecisionToolCallExecutor implements DecisionToolCallExecutor {
     ChatTurnStepRepository? stepRepository,
     bool Function(int groupId)? hasWaitingSteer,
     int maxConcurrentExecutions = _defaultMaxConcurrentExecutions,
+    void Function(EphemeralVisualObservation observation)?
+        onEphemeralVisualObservation,
   })  : _turnRepository = turnRepository,
         _eventRepository = eventRepository,
         _toolCallService = toolCallService,
         _hasWaitingSteer = hasWaitingSteer,
         _limits = limits,
         _stepRepository = stepRepository,
-        _maxConcurrentExecutions = maxConcurrentExecutions;
+        _maxConcurrentExecutions = maxConcurrentExecutions,
+        _onEphemeralVisualObservation = onEphemeralVisualObservation;
 
   @override
   Stream<DecisionToolExecutionUpdate> executeDecisionToolCalls({
@@ -898,7 +904,20 @@ class DefaultDecisionToolCallExecutor implements DecisionToolCallExecutor {
       }
     }
 
-    if (toolResult.status == ToolExecutionStatus.failure) {
+    final ephemeralVisual = toolResult.status == ToolExecutionStatus.success
+        ? EphemeralVisualObservation.tryExtractFromData(
+            toolResult.data,
+            toolName: toolResult.toolName,
+            toolCallId: providerCallId ?? toolInvocation.providerCallId,
+          )
+        : null;
+    if (ephemeralVisual != null) {
+      _onEphemeralVisualObservation?.call(ephemeralVisual);
+    }
+    final persistedToolResult =
+        EphemeralVisualObservation.stripFromToolResult(toolResult);
+
+    if (persistedToolResult.status == ToolExecutionStatus.failure) {
       Logger.trace(
         _tag,
         'tool.failed',
@@ -907,20 +926,20 @@ class DefaultDecisionToolCallExecutor implements DecisionToolCallExecutor {
           'turnId': turnId,
           'stepId': stepId,
           'toolName': invocation.toolName,
-          'error': toolResult.errorMessage ?? 'tool_execution_failed',
+          'error': persistedToolResult.errorMessage ?? 'tool_execution_failed',
         },
       );
       Logger.w(
         _tag,
-        'tool execution failed for ${invocation.toolName}: ${toolResult.errorMessage ?? 'tool_execution_failed'}',
+        'tool execution failed for ${invocation.toolName}: ${persistedToolResult.errorMessage ?? 'tool_execution_failed'}',
       );
       yield await _eventRepository.appendToolError(
         turnId: turnId,
         groupId: groupId,
-        content: toolResult.summary,
-        errorCode: toolResult.errorMessage,
+        content: persistedToolResult.summary,
+        errorCode: persistedToolResult.errorMessage,
         payloadJson: {
-          ...toolResult.toJson(),
+          ...persistedToolResult.toJson(),
           if (stepId != null) 'stepId': stepId,
           if (providerCallId != null) 'providerCallId': providerCallId,
         },
@@ -929,9 +948,10 @@ class DefaultDecisionToolCallExecutor implements DecisionToolCallExecutor {
       if (stepId != null) {
         await _stepRepository?.markFailed(
           stepId,
-          errorCode: toolResult.errorMessage ?? 'tool_execution_failed',
-          resultSummary: toolResult.summary,
-          resultJson: toolResult.data,
+          errorCode:
+              persistedToolResult.errorMessage ?? 'tool_execution_failed',
+          resultSummary: persistedToolResult.summary,
+          resultJson: persistedToolResult.data,
         );
       }
 
@@ -940,7 +960,7 @@ class DefaultDecisionToolCallExecutor implements DecisionToolCallExecutor {
 
     Logger.d(
       _tag,
-      'tool execution succeeded for ${invocation.toolName}: ${toolResult.summary}',
+      'tool execution succeeded for ${invocation.toolName}: ${persistedToolResult.summary}',
     );
     Logger.trace(
       _tag,
@@ -954,9 +974,9 @@ class DefaultDecisionToolCallExecutor implements DecisionToolCallExecutor {
     yield await _eventRepository.appendToolResult(
       turnId: turnId,
       groupId: groupId,
-      content: toolResult.summary,
+      content: persistedToolResult.summary,
       payloadJson: {
-        ...toolResult.toJson(),
+        ...persistedToolResult.toJson(),
         if (stepId != null) 'stepId': stepId,
         if (providerCallId != null) 'providerCallId': providerCallId,
       },
@@ -965,8 +985,8 @@ class DefaultDecisionToolCallExecutor implements DecisionToolCallExecutor {
     if (stepId != null) {
       await _stepRepository?.markCompleted(
         stepId,
-        resultSummary: toolResult.summary,
-        resultJson: toolResult.data,
+        resultSummary: persistedToolResult.summary,
+        resultJson: persistedToolResult.data,
       );
     }
   }

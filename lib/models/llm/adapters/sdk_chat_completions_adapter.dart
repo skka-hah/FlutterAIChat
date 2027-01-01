@@ -330,13 +330,29 @@ class SdkChatCompletionsAdapter extends ApiStyleAdapter {
     LlmRequestOptions requestOptions = const LlmRequestOptions(),
   }) {
     final messages = <Map<String, dynamic>>[];
+    final allowToolImages = requestOptions.supportsImageInput == true;
+    var pendingToolImages = <ChatAttachment>[];
+
+    void flushPendingToolImages() {
+      if (pendingToolImages.isEmpty) return;
+      final content = _userContent(
+        '[Visual observation from tool result]',
+        pendingToolImages,
+      );
+      if (content is List) {
+        messages.add({'role': 'user', 'content': content});
+      }
+      pendingToolImages = <ChatAttachment>[];
+    }
 
     for (final carrier in carriers) {
       switch (carrier) {
         case SyntheticCarrier(role: SyntheticRole.system, :final content):
+          flushPendingToolImages();
           messages.add({'role': 'system', 'content': content});
 
         case SyntheticCarrier(role: SyntheticRole.user, :final content):
+          flushPendingToolImages();
           messages.add({
             'role': 'user',
             'content': _userContent(content, carrier.attachments),
@@ -346,18 +362,25 @@ class SdkChatCompletionsAdapter extends ApiStyleAdapter {
             role: SyntheticRole.toolResult,
             :final toolCallId,
             :final content,
+            :final attachments,
           ):
           messages.add({
             'role': 'tool',
             'tool_call_id': toolCallId,
             'content': content,
           });
+          if (allowToolImages && attachments.isNotEmpty) {
+            pendingToolImages.addAll(attachments);
+          }
 
         case RawAssistantCarrier(:final rawJson):
+          flushPendingToolImages();
           // Verbatim splice — this is the whole point of the architecture.
           messages.add(Map<String, dynamic>.from(rawJson));
       }
     }
+
+    flushPendingToolImages();
 
     final tools = availableTools
         .map((t) => <String, dynamic>{

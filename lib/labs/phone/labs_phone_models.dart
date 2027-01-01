@@ -25,6 +25,77 @@ enum LabsA11yState {
   bool get isReady => this == LabsA11yState.connected;
 }
 
+/// Collaboration mode for the Android Labs Unified OS Co-Pilot.
+enum LabsPhoneMode {
+  auto,
+  guide,
+  guideReadonly;
+
+  static LabsPhoneMode fromWire(Object? raw) {
+    return switch (raw?.toString().trim().toLowerCase()) {
+      'guide' => LabsPhoneMode.guide,
+      'guide_readonly' => LabsPhoneMode.guideReadonly,
+      _ => LabsPhoneMode.auto,
+    };
+  }
+
+  String toWire() {
+    return switch (this) {
+      LabsPhoneMode.auto => 'auto',
+      LabsPhoneMode.guide => 'guide',
+      LabsPhoneMode.guideReadonly => 'guide_readonly',
+    };
+  }
+
+  String get label => switch (this) {
+        LabsPhoneMode.auto => '全自动代办',
+        LabsPhoneMode.guide => '蒙层领航指引',
+        LabsPhoneMode.guideReadonly => '只读仅指引',
+      };
+
+  String get shortLabel => switch (this) {
+        LabsPhoneMode.auto => '全自动',
+        LabsPhoneMode.guide => '领航指引',
+        LabsPhoneMode.guideReadonly => '只读指引',
+      };
+
+  String get description => switch (this) {
+        LabsPhoneMode.auto => '默认自动执行，高敏页自动切换指引',
+        LabsPhoneMode.guide => '默认画框领航，随时可一键「帮我点这步」',
+        LabsPhoneMode.guideReadonly => '彻底禁用点击与输入注入，纯读屏画框教学',
+      };
+}
+
+/// Visual presentation style for the on-screen guide annotation canvas.
+enum LabsGuideStyle {
+  highlight,
+  spotlight;
+
+  static LabsGuideStyle fromWire(Object? raw) {
+    return switch (raw?.toString().trim().toLowerCase()) {
+      'spotlight' => LabsGuideStyle.spotlight,
+      _ => LabsGuideStyle.highlight,
+    };
+  }
+
+  String toWire() {
+    return switch (this) {
+      LabsGuideStyle.highlight => 'highlight',
+      LabsGuideStyle.spotlight => 'spotlight',
+    };
+  }
+
+  String get label => switch (this) {
+        LabsGuideStyle.highlight => '轻量高亮',
+        LabsGuideStyle.spotlight => '聚光灯聚焦',
+      };
+
+  String get description => switch (this) {
+        LabsGuideStyle.highlight => '动态描边与脉冲波纹，不遮挡阅读',
+        LabsGuideStyle.spotlight => '半透明压暗与镂空亮区，适合长辈教学',
+      };
+}
+
 /// System settings destinations exposed by the Android Labs phone host.
 enum LabsPhoneSettingsTarget {
   accessibility,
@@ -236,6 +307,9 @@ class LabsPhoneStatus {
     this.paused = false,
     this.interrupted = false,
     this.foregroundPackage,
+    this.mode = LabsPhoneMode.auto,
+    this.guideStyle = LabsGuideStyle.highlight,
+    this.ttsEnabled = false,
     this.policies = const LabsPhonePolicies(),
   });
 
@@ -251,6 +325,9 @@ class LabsPhoneStatus {
         paused = false,
         interrupted = false,
         foregroundPackage = null,
+        mode = LabsPhoneMode.auto,
+        guideStyle = LabsGuideStyle.highlight,
+        ttsEnabled = false,
         policies = const LabsPhonePolicies();
 
   final bool supported;
@@ -264,6 +341,9 @@ class LabsPhoneStatus {
   final bool paused;
   final bool interrupted;
   final String? foregroundPackage;
+  final LabsPhoneMode mode;
+  final LabsGuideStyle guideStyle;
+  final bool ttsEnabled;
   final LabsPhonePolicies policies;
 
   /// Core permissions required to observe screens and present safety overlays.
@@ -303,6 +383,9 @@ class LabsPhoneStatus {
       interrupted: _asBool(map['interrupted']),
       foregroundPackage:
           rawForeground == null || rawForeground.isEmpty ? null : rawForeground,
+      mode: LabsPhoneMode.fromWire(map['mode']),
+      guideStyle: LabsGuideStyle.fromWire(map['guideStyle']),
+      ttsEnabled: _asBool(map['ttsEnabled']),
       policies: rawPolicies is Map
           ? LabsPhonePolicies.fromMap(rawPolicies)
           : const LabsPhonePolicies(),
@@ -322,6 +405,9 @@ class LabsPhoneStatus {
     bool? interrupted,
     String? foregroundPackage,
     bool clearForegroundPackage = false,
+    LabsPhoneMode? mode,
+    LabsGuideStyle? guideStyle,
+    bool? ttsEnabled,
     LabsPhonePolicies? policies,
   }) {
     return LabsPhoneStatus(
@@ -339,6 +425,9 @@ class LabsPhoneStatus {
       foregroundPackage: clearForegroundPackage
           ? null
           : (foregroundPackage ?? this.foregroundPackage),
+      mode: mode ?? this.mode,
+      guideStyle: guideStyle ?? this.guideStyle,
+      ttsEnabled: ttsEnabled ?? this.ttsEnabled,
       policies: policies ?? this.policies,
     );
   }
@@ -357,6 +446,9 @@ class LabsPhoneStatus {
         other.paused == paused &&
         other.interrupted == interrupted &&
         other.foregroundPackage == foregroundPackage &&
+        other.mode == mode &&
+        other.guideStyle == guideStyle &&
+        other.ttsEnabled == ttsEnabled &&
         other.policies == policies;
   }
 
@@ -373,6 +465,9 @@ class LabsPhoneStatus {
         paused,
         interrupted,
         foregroundPackage,
+        mode,
+        guideStyle,
+        ttsEnabled,
         policies,
       );
 }

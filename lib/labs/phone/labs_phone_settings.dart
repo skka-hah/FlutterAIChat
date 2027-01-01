@@ -130,7 +130,10 @@ class _LabsPhoneSettingsState extends ConsumerState<LabsPhoneSettings>
     return (label: '已关闭', tone: AppBadgeTone.neutral);
   }
   if (status.isCoreReady) {
-    return (label: '已就绪', tone: AppBadgeTone.success);
+    return (
+      label: '${status.mode.shortLabel} · 已就绪',
+      tone: AppBadgeTone.success,
+    );
   }
   return (label: '需授权', tone: AppBadgeTone.warning);
 }
@@ -150,7 +153,7 @@ String labsPhoneStatusSummary(LabsPhoneStatus status) {
     return '仅支持 Android Labs 客户端';
   }
   if (!status.enabled) {
-    return '关闭中，开启后可协助跨应用操作';
+    return '关闭中，开启后可协助跨应用操作或领航指引';
   }
   if (status.a11yState == LabsA11yState.enabledNotConnected) {
     return '无障碍服务已被系统回收，请重新开启';
@@ -165,7 +168,7 @@ String labsPhoneStatusSummary(LabsPhoneStatus status) {
     return '需授予悬浮窗控制岛权限';
   }
   if (!status.isFullyReady) {
-    return '核心权限已就绪，建议补齐保活项';
+    return '${status.mode.label} · 核心权限已就绪，建议补齐保活项';
   }
-  return '无障碍与悬浮窗已就绪';
+  return '${status.mode.label} · 无障碍与悬浮窗已就绪';
 }

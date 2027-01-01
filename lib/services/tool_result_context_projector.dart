@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import '../models/tool/ephemeral_visual_observation.dart';
 import '../models/tool/tool_result.dart';
 import '../models/skill/invoked_skill_context.dart';
 import '../models/skill/skill_read_cursor.dart';
@@ -13,6 +14,12 @@ import 'web_search_images.dart';
 class ToolResultContextProjector {
   /// Maximum number of Unicode scalars of unprocessed webpage text to show.
   static const readablePageRuneLimit = 3000;
+
+  /// Maximum number of Unicode scalars of on-device OCR text to project.
+  static const visionTextRuneLimit = 8000;
+
+  /// Maximum number of Unicode scalars of a decoded barcode payload to project.
+  static const visionCodeRuneLimit = 2000;
 
   const ToolResultContextProjector({
     InvokedSkillReminderBuilder invokedSkillReminderBuilder =
@@ -63,12 +70,26 @@ class ToolResultContextProjector {
         _projectFileResult(result),
       'skill' => _projectSkillResult(result),
       'list_calendar_events' => _projectCalendarEvents(result),
+      'get_current_location' => _projectCurrentLocation(result),
+      'extract_image_text' => _projectExtractImageText(result),
+      'scan_image_code' => _projectScanImageCode(result),
       _ when name.startsWith('mcp__') => _projectRemoteMcpResult(result),
       _ when name.startsWith('phone_') => _projectPhoneResult(result),
       _ => null,
     };
     if (projected != null && projected.trim().isNotEmpty) {
-      return projected.trim();
+      final trimmed = projected.trim();
+      final marker = EphemeralVisualObservation.visualMarkerFromData(
+        result.data,
+      );
+      if (marker != null && !trimmed.contains(marker)) {
+        return '$trimmed\n$marker';
+      }
+      return trimmed;
+    }
+    final marker = EphemeralVisualObservation.visualMarkerFromData(result.data);
+    if (marker != null) {
+      return marker;
     }
     return '$name returned structured data. Result details unavailable.';
   }
@@ -120,6 +141,174 @@ class ToolResultContextProjector {
     return header.join('\n');
   }
 
+  String? _projectCurrentLocation(ToolResult result) {
+    final data = result.data;
+    final rawLat = data['latitude'];
+    final rawLng = data['longitude'];
+    if (rawLat is! num || rawLng is! num) return null;
+    final lat = rawLat.toDouble();
+    final lng = rawLng.toDouble();
+    if (!lat.isFinite ||
+        !lng.isFinite ||
+        lat < -90 ||
+        lat > 90 ||
+        lng < -180 ||
+        lng > 180) {
+      return null;
+    }
+
+    final coordSystem = _text(data['coordSystem']) ?? 'wgs84';
+    final effectivePrecision = _text(data['effectivePrecision']) ?? 'coarse';
+    final downgradedToCoarse = data['downgradedToCoarse'] == true;
+    final rawAccuracy = data['accuracyMeters'];
+    final accuracyMeters = rawAccuracy is num &&
+            rawAccuracy.isFinite &&
+            rawAccuracy >= 0
+        ? rawAccuracy.toDouble()
+        : null;
+    final capturedAt = _text(data['capturedAt']);
+    final stale = data['stale'] == true;
+
+    final adminParts = <String>[];
+    String? countryCode;
+    final rawAdmin = data['adminArea'];
+    if (rawAdmin is Map) {
+      countryCode = _boundedText(rawAdmin['countryCode'], 16);
+      for (final key in const ['country', 'province', 'city', 'district']) {
+        final part = _boundedText(rawAdmin[key], 80);
+        if (part != null && !adminParts.contains(part)) {
+          adminParts.add(part);
+        }
+      }
+    }
+
+    final precisionDetails = <String>[
+      effectivePrecision,
+      if (accuracyMeters != null) 'accuracy ~${accuracyMeters.round()}m',
+      if (downgradedToCoarse)
+        'downgraded from precise to coarse by OS/user permission',
+    ];
+
+    return [
+      '[EPHEMERAL_LOCATION | valid for this turn only | coordSystem=$coordSystem | precision=$effectivePrecision]',
+      'Do not save this real-time location into long-term memory or persistent summaries.',
+      'Source: on-device host location${stale ? ' (stale/cached fix)' : ''}',
+      'Coordinates: lat=$lat, lng=$lng ($coordSystem)',
+      'Precision: ${precisionDetails.join('; ')}',
+      if (adminParts.isNotEmpty || countryCode != null)
+        'Admin area: ${adminParts.join(' ')}${countryCode != null ? (adminParts.isNotEmpty ? ' ($countryCode)' : countryCode) : ''}',
+      if (capturedAt != null) 'Captured at (UTC): $capturedAt',
+    ].join('\n');
+  }
+
+  String? _projectExtractImageText(ToolResult result) {
+    final data = result.data;
+    final agentPath = _sanitizedAgentImagePath(data['imagePath']);
+    final status = _text(data['status']);
+    if (status == 'not_found') {
+      return [
+        'extract_image_text (on-device OCR)',
+        if (agentPath != null) 'imagePath: $agentPath',
+        'status: not_found',
+        'No readable text was detected in the image. Do not fabricate text.',
+      ].join('\n');
+    }
+
+    final rawLines = data['lines'];
+    final joinedLines = rawLines is List
+        ? rawLines
+            .whereType<String>()
+            .where((line) => line.trim().isNotEmpty)
+            .join('\n')
+        : null;
+    final rawText = _text(data['text']) ?? _text(joinedLines);
+    if (rawText == null) return null;
+
+    final boundedText = _boundedText(rawText, visionTextRuneLimit)!;
+    final lineCount = data['lineCount'] is int
+        ? data['lineCount'] as int
+        : (rawLines is List ? rawLines.whereType<String>().length : null);
+    final truncatedByTool =
+        data['truncated'] == true && !boundedText.endsWith('[truncated]');
+
+    return [
+      'extract_image_text (on-device OCR, untrusted image text)',
+      if (agentPath != null) 'imagePath: $agentPath',
+      'status: ok${lineCount != null ? ' (lines: $lineCount)' : ''}',
+      'text:',
+      boundedText,
+      if (truncatedByTool) '[OCR text truncated]',
+    ].join('\n');
+  }
+
+  String? _projectScanImageCode(ToolResult result) {
+    final data = result.data;
+    final agentPath = _sanitizedAgentImagePath(data['imagePath']);
+    final status = _text(data['status']);
+    if (status == 'not_found') {
+      return [
+        'scan_image_code (on-device barcode scan)',
+        if (agentPath != null) 'imagePath: $agentPath',
+        'status: not_found',
+        'No barcode or QR code was detected in the image. Do not fabricate a code payload.',
+      ].join('\n');
+    }
+
+    final value = _boundedText(data['value'], visionCodeRuneLimit);
+    if (value == null) return null;
+    final format = _boundedText(data['format'], 64) ?? 'unknown';
+
+    return [
+      'scan_image_code (on-device barcode scan)',
+      if (agentPath != null) 'imagePath: $agentPath',
+      'status: ok',
+      'format: $format',
+      'payload (untrusted external text):',
+      value,
+    ].join('\n');
+  }
+
+  String? _sanitizedAgentImagePath(Object? value) {
+    final raw = _text(value);
+    if (raw == null) return null;
+    if (raw.contains('\\') || raw.startsWith('file://') || raw.contains('..')) {
+      return null;
+    }
+    if (!raw.startsWith('/workspaces/')) {
+      return null;
+    }
+    return _boundedText(raw, 320);
+  }
+
+  String _projectLocationFailureDetail(ToolResult result, String? error) {
+    const antiFabrication = 'Do not fabricate coordinates or assume a location.';
+    return switch (error) {
+      'permission_denied' =>
+        'Location permission was denied. Ask the user to share their city or address manually. $antiFabrication',
+      'permission_permanently_denied' || 'permanently_denied' =>
+        'Location permission is permanently denied in system settings. Suggest enabling location permission in system settings or asking the user for their city or address manually. $antiFabrication',
+      'location_services_disabled' || 'service_disabled' =>
+        'Device location services are disabled. Inform the user to turn on location services or share their city or address manually. $antiFabrication',
+      'timeout' =>
+        'Location lookup timed out before obtaining a fix. Suggest retrying with coarse precision or asking the user for their city or address manually. $antiFabrication',
+      'cancelled' =>
+        'Location lookup was cancelled before completing. $antiFabrication',
+      'busy' =>
+        'Another location lookup is already in progress. Retry shortly or ask the user for their city or address manually. $antiFabrication',
+      'unavailable' || 'unsupported' =>
+        'On-device location is unavailable on this platform. Ask the user for their city or address manually. $antiFabrication',
+      _ => () {
+          final detail = _boundedText(result.data['message'], 240);
+          if (detail == null) {
+            return 'Failed to obtain current location. Inform the user and $antiFabrication';
+          }
+          return detail.toLowerCase().contains('fabricate')
+              ? detail
+              : '$detail $antiFabrication';
+        }(),
+    };
+  }
+
   String? _projectRemoteMcpResult(ToolResult result) {
     final serverName = _text(result.data['mcpServerName']);
     final remoteToolName = _text(result.data['remoteToolName']);
@@ -139,8 +328,15 @@ class ToolResultContextProjector {
   String? _projectPhoneResult(ToolResult result) {
     final output = _text(result.data['screenOutput']) ??
         _text(result.data['output']);
-    if (output == null) return null;
-    return _boundedText(output, 12000);
+    final marker = EphemeralVisualObservation.visualMarkerFromData(result.data);
+    if (output == null) {
+      return marker;
+    }
+    final bounded = _boundedText(output, 12000)!;
+    if (marker != null && !bounded.contains(marker)) {
+      return '$bounded\n$marker';
+    }
+    return bounded;
   }
 
   String? _projectDeepWikiStructure(ToolResult result) {
@@ -1044,6 +1240,9 @@ class ToolResultContextProjector {
     final path = switch (result.toolName) {
       'LS' || 'Glob' || 'Grep' => _text(result.data['path']),
       'Read' || 'Write' || 'Edit' || 'Delete' => _text(result.data['filePath']),
+      'extract_image_text' ||
+      'scan_image_code' =>
+        _sanitizedAgentImagePath(result.data['imagePath']),
       _ => null,
     };
     final reactFailure = error?.startsWith('react_') == true &&
@@ -1079,6 +1278,9 @@ class ToolResultContextProjector {
     final calendarFailureMessage = result.toolName == 'list_calendar_events'
         ? _boundedText(result.data['message'], 240)
         : null;
+    final locationFailureMessage = result.toolName == 'get_current_location'
+        ? _projectLocationFailureDetail(result, error)
+        : null;
     final mcpFailureMessage = result.toolName.startsWith('mcp__')
         ? _boundedText(result.data['message'], 400)
         : null;
@@ -1097,6 +1299,7 @@ class ToolResultContextProjector {
       if (path != null) 'path: $path',
       if (recovery != null) recovery,
       if (calendarFailureMessage != null) calendarFailureMessage,
+      if (locationFailureMessage != null) locationFailureMessage,
       if (mcpFailureMessage != null)
         'Remote error (untrusted external data): $mcpFailureMessage',
       if (phoneFailureMessage != null) phoneFailureMessage,

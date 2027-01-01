@@ -11,7 +11,7 @@ class PhoneCoreTest {
     private val caller = PhoneCaller(sessionId = "s1", runId = "r1", callId = "c1")
 
     @Test
-    fun allElevenToolsDispatchCleanly() {
+    fun allThirteenToolsDispatchCleanly() {
         val env = FakePhoneEnv()
         env.currentPolicies = PhonePolicies.default().copy(
             alwaysAllowEnabled = true,
@@ -19,7 +19,7 @@ class PhoneCoreTest {
         )
         val core = PhoneCore(env = env, planPollIntervalMs = 50L)
 
-        assertEquals(11, PhoneCore.TOOL_NAMES.size)
+        assertEquals(13, PhoneCore.TOOL_NAMES.size)
 
         // 1. phone_apps
         val appsOut = core.dispatch("phone_apps", mapOf("query" to "Shop"), caller)
@@ -82,6 +82,20 @@ class PhoneCoreTest {
         assertTrue(handoffOut.ok)
         assertTrue(handoffOut.handoff)
 
+        // 12. phone_guide
+        val guideOut = core.dispatch(
+            "phone_guide",
+            mapOf("instruction" to "Tap Go", "on" to mapOf("text" to "Go")),
+            caller,
+        )
+        assertTrue(guideOut.ok)
+        assertEquals("NON_BLOCKING", guideOut.data["guideStatus"])
+
+        // 13. phone_guide_clear
+        val clearOut = core.dispatch("phone_guide_clear", emptyMap(), caller)
+        assertTrue(clearOut.ok)
+        assertEquals(1, env.clearGuideOverlayCount)
+
         // Unknown tool rejected
         val unknownOut = core.dispatch("phone_reboot", emptyMap(), caller)
         assertFalse(unknownOut.ok)
@@ -89,6 +103,7 @@ class PhoneCoreTest {
 
         core.endRun(caller.sessionId, caller.runId)
         assertFalse(core.isBusy())
+        assertEquals(2, env.clearGuideOverlayCount)
     }
 
     @Test
@@ -572,5 +587,435 @@ class PhoneCoreTest {
                 policies,
             ),
         )
+    }
+
+    @Test
+    fun guideReadOnlyModeBlocksAllMutatingToolsWhileAllowingReadAndGuide() {
+        val env = FakePhoneEnv()
+        env.currentOperationMode = PhoneOperationMode.GUIDE_READONLY
+        env.currentPolicies = PhonePolicies.default().copy(
+            alwaysAllowEnabled = true,
+            alwaysAllowPackages = listOf("com.example.shop"),
+        )
+        val core = PhoneCore(env = env)
+
+        // Read & guide & app launch tools stay allowed.
+        assertTrue(core.dispatch("phone_apps", mapOf("query" to "Shop"), caller).ok)
+        assertTrue(core.dispatch("phone_open", mapOf("app" to "Shop Demo"), caller).ok)
+        val screenOut = core.dispatch("phone_screen", emptyMap(), caller)
+        assertTrue(screenOut.ok)
+        val screenId = screenOut.screenId!!
+        assertTrue(
+            core.dispatch(
+                "phone_guide",
+                mapOf("instruction" to "Tap Go", "screen" to screenId, "id" to 2),
+                caller,
+            ).ok,
+        )
+        assertTrue(core.dispatch("phone_guide_clear", emptyMap(), caller).ok)
+        assertTrue(core.dispatch("phone_handoff", mapOf("reason" to "Complete manually"), caller).ok)
+        assertTrue(
+            core.dispatch(
+                "phone_run",
+                mapOf("steps" to listOf(mapOf("action" to "read"))),
+                caller,
+            ).ok,
+        )
+
+        env.fakeDriver.recordedCalls.clear()
+
+        // All mutating tools & mutating phone_run plans are hard-blocked with READONLY_MODE_BLOCKED.
+        val blockedCalls = listOf(
+            core.dispatch("phone_tap", mapOf("screen" to screenId, "id" to 2), caller),
+            core.dispatch("phone_type", mapOf("screen" to screenId, "id" to 1, "text" to "abc"), caller),
+            core.dispatch("phone_scroll", mapOf("direction" to "down"), caller),
+            core.dispatch("phone_key", mapOf("key" to "back"), caller),
+            core.dispatch("phone_collect", mapOf("max_pages" to 2), caller),
+            core.dispatch("phone_intent", mapOf("kind" to "view", "uri" to "https://example.com"), caller),
+            core.dispatch(
+                "phone_run",
+                mapOf(
+                    "steps" to listOf(
+                        mapOf("action" to "read"),
+                        mapOf("action" to "tap", "on" to mapOf("text" to "Go")),
+                    ),
+                ),
+                caller,
+            ),
+            core.dispatch(
+                "phone_run",
+                mapOf("steps" to listOf(mapOf("action" to "scroll", "dir" to "down"))),
+                caller,
+            ),
+        )
+
+        for (out in blockedCalls) {
+            assertFalse("Expected read-only block for: ${out.text}", out.ok)
+            assertEquals(PhoneErrorCodes.READONLY_MODE_BLOCKED, out.errorCode)
+            assertTrue("Expected hint to use phone_guide: ${out.text}", out.text.contains("phone_guide"))
+        }
+
+        // Zero mutating driver operations executed.
+        assertFalse(
+            env.fakeDriver.recordedCalls.any { call ->
+                call.startsWith("tap") ||
+                    call.startsWith("type") ||
+                    call.startsWith("scroll") ||
+                    call.startsWith("pressKey") ||
+                    call.startsWith("launchIntent")
+            },
+        )
+    }
+
+    @Test
+    fun phoneGuideSemanticTargetAndUserActedReturnsFreshPostActionScreen() {
+        val env = FakePhoneEnv()
+        env.currentOperationMode = PhoneOperationMode.GUIDE
+        env.currentGuideStyle = GuideStyle.SPOTLIGHT
+        env.currentTtsEnabled = true
+        val core = PhoneCore(env = env)
+
+        env.guideHandler = { spec, frame ->
+            assertEquals("点击搜索按钮", spec.instruction)
+            assertEquals("点击搜索按钮", spec.speakText)
+            assertEquals(GuideStyle.SPOTLIGHT, spec.style)
+            assertEquals("1/3", spec.stepLabel)
+            assertEquals(2, spec.targetElement?.id)
+            assertTrue(spec.allowDelegateStep)
+            assertNotNull(frame)
+
+            // Simulate user tapping the target and UI advancing to search results.
+            env.clockMs += 1_500L
+            env.fakeDriver.currentFrame = FakePhoneDriver.sampleFrame(
+                elements = listOf(
+                    FakePhoneDriver.elem(10, text = "Search Results"),
+                    FakePhoneDriver.elem(11, text = "Ethiopian Roast"),
+                ),
+            )
+            GuideWaitResult(GuideWaitStatus.USER_ACTED, detail = "target_tapped")
+        }
+
+        val out = core.dispatch(
+            "phone_guide",
+            mapOf(
+                "instruction" to "点击搜索按钮",
+                "on" to mapOf("text" to "Go"),
+                "step_label" to "1/3",
+            ),
+            caller,
+        )
+
+        assertTrue(out.ok)
+        assertEquals("USER_ACTED", out.data["guideStatus"])
+        assertTrue(out.text.contains("Ethiopian Roast"))
+        assertNotNull(out.screenId)
+        val traces = core.recentGuideTraces()
+        assertEquals(1, traces.size)
+        assertEquals("USER_ACTED", traces.first().outcome)
+        assertEquals(1_500L, traces.first().elapsedMs)
+        assertEquals("Go", traces.first().labelHint)
+    }
+
+    @Test
+    fun phoneGuideFreeformSkydiveAnnotationsAndTargetRevealed() {
+        val env = FakePhoneEnv()
+        env.currentOperationMode = PhoneOperationMode.GUIDE
+        val core = PhoneCore(env = env)
+
+        val revealedElement = FakePhoneDriver.elem(99, text = "免密支付")
+        env.guideHandler = { spec, _ ->
+            assertEquals("down", spec.scrollHint)
+            assertEquals(listOf("免密支付", "自动扣款"), spec.scrollTargetKeywords)
+            assertEquals(6, spec.annotations.size)
+
+            val rect = spec.annotations[0] as GuideAnnotation.Rect
+            assertEquals(2, rect.elementId)
+            assertEquals(RectBounds(10, 200, 300, 280), rect.bounds)
+            assertEquals(GuideBrush.HIGHLIGHTER, rect.brush)
+            assertEquals(GuideColor.WARNING, rect.color)
+            assertEquals("1", rect.badge)
+            assertTrue(rect.spotlight)
+
+            val circle = spec.annotations[1] as GuideAnnotation.Circle
+            assertEquals(NormPoint(500f, 300f), circle.normCenter)
+            assertEquals(80f, circle.normRadius)
+            assertEquals(GuideBrush.LASER, circle.brush)
+
+            val arrow = spec.annotations[2] as GuideAnnotation.Arrow
+            assertEquals(NormPoint(200f, 200f), arrow.from)
+            assertEquals(NormPoint(500f, 300f), arrow.to)
+            assertEquals(GuideBrush.DASHED, arrow.brush)
+
+            val polyline = spec.annotations[3] as GuideAnnotation.Polyline
+            assertEquals(3, polyline.points.size)
+            assertTrue(polyline.closed)
+
+            val label = spec.annotations[4] as GuideAnnotation.Label
+            assertEquals("先看这里", label.text)
+            assertEquals(GuideTypography.TITLE, label.typography)
+            assertEquals(GuideColor.INFO, label.color)
+
+            val swipe = spec.annotations[5] as GuideAnnotation.SwipeHint
+            assertEquals("down", swipe.direction)
+            assertEquals(listOf("免密支付"), swipe.scrollTargetKeywords)
+
+            env.fakeDriver.currentFrame = FakePhoneDriver.sampleFrame(
+                elements = listOf(revealedElement),
+            )
+            GuideWaitResult(
+                status = GuideWaitStatus.TARGET_REVEALED,
+                detail = "keyword=免密支付",
+                matchedElement = revealedElement,
+            )
+        }
+
+        val out = core.dispatch(
+            "phone_guide",
+            mapOf(
+                "instruction" to "向下滑动找到免密支付",
+                "scroll_hint" to "down",
+                "scroll_target_keywords" to listOf("免密支付", "自动扣款"),
+                "annotations" to listOf(
+                    mapOf(
+                        "kind" to "rect",
+                        "element_id" to 2,
+                        "brush" to "highlighter",
+                        "color" to "warning",
+                        "badge" to "1",
+                        "label" to "入口",
+                        "spotlight" to true,
+                    ),
+                    mapOf(
+                        "kind" to "circle",
+                        "center" to listOf(500, 300),
+                        "radius" to 80,
+                        "brush" to "laser",
+                        "color" to "danger",
+                    ),
+                    mapOf(
+                        "kind" to "arrow",
+                        "from" to listOf(200, 200),
+                        "to" to listOf(500, 300),
+                        "brush" to "dashed",
+                        "color" to "primary",
+                        "label" to "指向目标",
+                    ),
+                    mapOf(
+                        "kind" to "polyline",
+                        "points" to listOf(listOf(100, 100), listOf(300, 100), listOf(200, 250)),
+                        "closed" to true,
+                        "color" to "success",
+                    ),
+                    mapOf(
+                        "kind" to "label",
+                        "text" to "先看这里",
+                        "anchor" to listOf(400, 150),
+                        "typography" to "title",
+                        "color" to "info",
+                    ),
+                    mapOf(
+                        "kind" to "swipe",
+                        "direction" to "down",
+                        "from" to listOf(500, 750),
+                        "to" to listOf(500, 250),
+                        "scroll_target_keywords" to listOf("免密支付"),
+                    ),
+                ),
+            ),
+            caller,
+        )
+
+        assertTrue(out.ok)
+        assertEquals("TARGET_REVEALED", out.data["guideStatus"])
+        assertEquals(99, out.data["matchedElementId"])
+        assertEquals("免密支付", out.data["matchedElementText"])
+        assertTrue(out.text.contains("免密支付"))
+    }
+
+    @Test
+    fun phoneGuideDelegateStepTapsInGuideModeAndIsRejectedInReadOnlyAndHighRisk() {
+        // 1. GUIDE mode on normal app -> taps target and returns next screen.
+        val env = FakePhoneEnv()
+        env.currentOperationMode = PhoneOperationMode.GUIDE
+        env.currentPolicies = PhonePolicies.default().copy(
+            alwaysAllowEnabled = true,
+            alwaysAllowPackages = listOf("com.example.shop"),
+        )
+        env.guideHandler = { spec, _ ->
+            assertTrue(spec.allowDelegateStep)
+            GuideWaitResult(GuideWaitStatus.DELEGATE_STEP)
+        }
+        env.fakeDriver.onTapNode = { el, _ ->
+            assertEquals(2, el.id)
+            env.fakeDriver.currentFrame = FakePhoneDriver.sampleFrame(
+                elements = listOf(FakePhoneDriver.elem(5, text = "Delegated Next Page")),
+            )
+            Result.success(Unit)
+        }
+        val core = PhoneCore(env = env)
+        val delegatedOut = core.dispatch(
+            "phone_guide",
+            mapOf("instruction" to "点击 Go", "on" to mapOf("text" to "Go")),
+            caller,
+        )
+        assertTrue(delegatedOut.ok)
+        assertEquals("DELEGATE_STEP", delegatedOut.data["guideStatus"])
+        assertEquals(true, delegatedOut.data["delegated"])
+        assertTrue(delegatedOut.text.contains("Delegated Next Page"))
+        assertTrue(env.fakeDriver.recordedCalls.any { it.startsWith("tapNode(id=2") })
+
+        // 2. GUIDE_READONLY mode -> allowDelegateStep is false & DELEGATE_STEP rejected with READONLY_MODE_BLOCKED.
+        val readOnlyEnv = FakePhoneEnv()
+        readOnlyEnv.currentOperationMode = PhoneOperationMode.GUIDE_READONLY
+        readOnlyEnv.guideHandler = { spec, _ ->
+            assertFalse(spec.allowDelegateStep)
+            GuideWaitResult(GuideWaitStatus.DELEGATE_STEP)
+        }
+        val readOnlyCore = PhoneCore(env = readOnlyEnv)
+        val roOut = readOnlyCore.dispatch(
+            "phone_guide",
+            mapOf("instruction" to "点击 Go", "on" to mapOf("text" to "Go")),
+            caller,
+        )
+        assertFalse(roOut.ok)
+        assertEquals(PhoneErrorCodes.READONLY_MODE_BLOCKED, roOut.errorCode)
+        assertEquals("DELEGATE_STEP", roOut.data["guideStatus"])
+        assertFalse(readOnlyEnv.fakeDriver.recordedCalls.any { it.startsWith("tapNode") })
+
+        // 3. High-risk app (WeChat) -> allowDelegateStep is false & DELEGATE_STEP rejected.
+        val highRiskEnv = FakePhoneEnv()
+        highRiskEnv.currentOperationMode = PhoneOperationMode.GUIDE
+        highRiskEnv.fakeDriver.currentFrame = FakePhoneDriver.sampleFrame(packageName = "com.tencent.mm")
+        highRiskEnv.guideHandler = { spec, _ ->
+            assertFalse(spec.allowDelegateStep)
+            GuideWaitResult(GuideWaitStatus.DELEGATE_STEP)
+        }
+        val highRiskCore = PhoneCore(env = highRiskEnv)
+        val hrOut = highRiskCore.dispatch(
+            "phone_guide",
+            mapOf("instruction" to "点击 Go", "on" to mapOf("text" to "Go")),
+            caller,
+        )
+        assertFalse(hrOut.ok)
+        assertEquals("DELEGATE_STEP", hrOut.data["guideStatus"])
+        assertFalse(highRiskEnv.fakeDriver.recordedCalls.any { it.startsWith("tapNode") })
+    }
+
+    @Test
+    fun phoneScreenImageAttachesScreenshotNormallyAndSuppressesOnSecureWindow() {
+        val env = FakePhoneEnv()
+        env.fakeDriver.visualScreenshotProvider = { elements, drawSom ->
+            ScreenshotImage(
+                base64Jpeg = "FAKE_JPEG_BASE64_${elements.size}",
+                mimeType = "image/jpeg",
+                width = 720,
+                height = 1600,
+                somAnnotated = drawSom,
+            )
+        }
+        val core = PhoneCore(env = env)
+
+        // Normal screen with image=true -> attaches base64 JPEG & SoM flag.
+        val normalOut = core.dispatch("phone_screen", mapOf("image" to true, "som" to true), caller)
+        assertTrue(normalOut.ok)
+        assertEquals("FAKE_JPEG_BASE64_4", normalOut.data["imageBase64"])
+        assertEquals("image/jpeg", normalOut.data["imageMime"])
+        assertEquals(720, normalOut.data["imageWidth"])
+        assertEquals(1600, normalOut.data["imageHeight"])
+        assertEquals(true, normalOut.data["somAnnotated"])
+
+        // Secure window (FLAG_SECURE) -> NEVER calls captureVisualScreenshot, NEVER attaches imageBase64.
+        env.fakeDriver.recordedCalls.clear()
+        env.fakeDriver.currentFrame = FakePhoneDriver.sampleFrame(secureWindow = true)
+        val secureOut = core.dispatch("phone_screen", mapOf("image" to true), caller)
+        assertFalse(secureOut.ok)
+        assertEquals(PhoneErrorCodes.SECURE_WINDOW_HANDOFF, secureOut.errorCode)
+        assertTrue(secureOut.handoff)
+        assertFalse(secureOut.data.containsKey("imageBase64"))
+        assertEquals("secure_window_no_image", secureOut.data["imageSkippedReason"])
+        assertTrue(secureOut.text.contains("secure_window_no_image"))
+        assertFalse(env.fakeDriver.recordedCalls.any { it.startsWith("captureVisualScreenshot") })
+    }
+
+    @Test
+    fun recentGuideTracesRedactsSecretsAndRespectsRingBufferCapacity() {
+        val env = FakePhoneEnv()
+        env.currentOperationMode = PhoneOperationMode.GUIDE_READONLY
+        env.fakeDriver.currentFrame = FakePhoneDriver.sampleFrame(
+            elements = listOf(
+                FakePhoneDriver.elem(
+                    id = 1,
+                    text = "TopSecretPass999",
+                    password = true,
+                    editable = true,
+                    viewId = "com.example.shop:id/password_input",
+                    role = "EditText",
+                ),
+            ),
+        )
+        val core = PhoneCore(env = env)
+
+        val out = core.dispatch(
+            "phone_guide",
+            mapOf(
+                "instruction" to "请输入短信验证码 482910 完成校验",
+                "on" to mapOf("view_id" to "password_input"),
+            ),
+            caller,
+        )
+        assertTrue(out.ok)
+
+        val traces = core.recentGuideTraces()
+        assertEquals(1, traces.size)
+        val trace = traces.first()
+        assertEquals(ScreenFormatter.PROTECTED_INPUT_PLACEHOLDER, trace.labelHint)
+        assertFalse(trace.labelHint.orEmpty().contains("TopSecretPass999"))
+        assertFalse(trace.instruction.contains("482910"))
+        assertTrue(trace.instruction.contains("****"))
+        assertEquals(PhoneOperationMode.GUIDE_READONLY, trace.mode)
+
+        // Verify ring buffer caps at MAX_GUIDE_TRACES (64).
+        for (i in 1..70) {
+            core.dispatch(
+                "phone_guide",
+                mapOf("instruction" to "Step #$i"),
+                caller,
+            )
+        }
+        val capped = core.recentGuideTraces()
+        assertEquals(PhoneCore.MAX_GUIDE_TRACES, capped.size)
+        assertEquals("Step #70", capped.last().instruction)
+    }
+
+    @Test
+    fun autoToGuideHintIncludedOnWriteBlocksExceptDeniedPackages() {
+        val env = FakePhoneEnv()
+        env.fakeDriver.currentFrame = FakePhoneDriver.sampleFrame(
+            elements = listOf(
+                FakePhoneDriver.elem(1, text = "1234", password = true, editable = true),
+                FakePhoneDriver.elem(2, text = "立即支付"),
+            ),
+        )
+        env.confirmationHandler = { _, _ -> ConfirmationDecision.DENIED }
+        val core = PhoneCore(env = env)
+
+        val s1 = core.dispatch("phone_screen", emptyMap(), caller).screenId!!
+        val secretTap = core.dispatch("phone_tap", mapOf("screen" to s1, "id" to 1), caller)
+        assertFalse(secretTap.ok)
+        assertEquals(PhoneErrorCodes.SECRET_FIELD_BLOCKED, secretTap.errorCode)
+        assertTrue(secretTap.text.contains("phone_guide"))
+
+        val s2 = core.dispatch("phone_screen", emptyMap(), caller).screenId!!
+        val deniedConfirm = core.dispatch("phone_tap", mapOf("screen" to s2, "id" to 2), caller)
+        assertFalse(deniedConfirm.ok)
+        assertEquals(PhoneErrorCodes.CONFIRMATION_DENIED, deniedConfirm.errorCode)
+        assertTrue(deniedConfirm.text.contains("phone_guide"))
+
+        // Hard-denied package (password manager) must NOT suggest phone_guide.
+        env.fakeDriver.currentFrame = FakePhoneDriver.sampleFrame(packageName = "com.agilebits.onepassword")
+        val deniedPkg = core.dispatch("phone_screen", emptyMap(), caller)
+        assertFalse(deniedPkg.ok)
+        assertEquals(PhoneErrorCodes.DENIED_PACKAGE, deniedPkg.errorCode)
+        assertFalse(deniedPkg.text.contains("phone_guide"))
     }
 }

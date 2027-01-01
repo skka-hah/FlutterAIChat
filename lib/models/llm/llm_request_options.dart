@@ -23,6 +23,10 @@ class LlmRequestOptions {
   /// Null means the model's tool support is unknown.
   final bool? supportsTools;
 
+  /// Null means the model's image input support is unknown.
+  /// Ephemeral tool visual observations are only attached when explicitly true.
+  final bool? supportsImageInput;
+
   /// Cache-related request controls for this call.
   final LlmCacheRequestOptions cache;
 
@@ -34,6 +38,7 @@ class LlmRequestOptions {
     this.chatThinkingToggle = false,
     this.allowParallelTools = true,
     this.supportsTools,
+    this.supportsImageInput,
     this.cache = const LlmCacheRequestOptions(),
   });
 }

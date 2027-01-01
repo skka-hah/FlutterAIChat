@@ -124,6 +124,10 @@ data class HandoffResult(
 
 interface PhoneDriver {
     fun captureScreen(allowOcr: Boolean, includeDetails: Boolean): ScreenFrame?
+    fun captureVisualScreenshot(
+        elements: List<ScreenElement>,
+        drawSomLabels: Boolean,
+    ): ScreenshotImage? = null
     fun listInstalledApps(query: String?): List<InstalledApp>
     fun launchApp(appQuery: String): Result<String>
     fun openUrl(url: String): Result<Unit>
@@ -153,6 +157,12 @@ interface PhoneEnv {
     fun consumeInterjections(): List<String>
     fun nowMs(): Long
     fun sleepMs(ms: Long)
+    fun operationMode(): PhoneOperationMode = PhoneOperationMode.AUTO
+    fun guideStyle(): GuideStyle = GuideStyle.HIGHLIGHT
+    fun ttsEnabled(): Boolean = false
+    fun showGuideStep(spec: GuideStepSpec, frame: ScreenFrame?): GuideWaitResult =
+        GuideWaitResult(GuideWaitStatus.NON_BLOCKING)
+    fun clearGuideOverlay() {}
 }
 
 object PhoneErrorCodes {
@@ -191,4 +201,7 @@ object PhoneErrorCodes {
     const val ACTION_FAILED = "ACTION_FAILED"
     const val EXPECTATION_FAILED = "EXPECTATION_FAILED"
     const val WAIT_TIMEOUT = "WAIT_TIMEOUT"
+
+    const val READONLY_MODE_BLOCKED = "READONLY_MODE_BLOCKED"
+    const val GUIDE_UNAVAILABLE = "GUIDE_UNAVAILABLE"
 }

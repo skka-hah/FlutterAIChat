@@ -6,10 +6,16 @@ import 'package:ai_chat/labs/phone/labs_phone_channel.dart';
 import 'package:ai_chat/labs/phone/labs_phone_models.dart';
 import 'package:ai_chat/labs/phone/labs_phone_providers.dart';
 import 'package:ai_chat/labs/phone/labs_phone_tool_handlers.dart';
+import 'package:ai_chat/models/chat_turn.dart';
+import 'package:ai_chat/models/context/planner_context_carrier.dart';
+import 'package:ai_chat/models/llm/adapters/sdk_chat_completions_adapter.dart';
+import 'package:ai_chat/models/llm/llm_request_options.dart';
+import 'package:ai_chat/models/tool/ephemeral_visual_observation.dart';
 import 'package:ai_chat/models/tool/tool_definition.dart';
 import 'package:ai_chat/models/tool/tool_policy.dart';
 import 'package:ai_chat/models/tool/tool_result.dart';
 import 'package:ai_chat/repositories/app_settings_repository.dart';
+import 'package:ai_chat/services/chat_service.dart';
 import 'package:ai_chat/services/prompt/prompt_locale.dart';
 import 'package:ai_chat/services/tool_policy_service.dart';
 import 'package:ai_chat/services/tool_result_context_projector.dart';
@@ -43,6 +49,27 @@ class _FakeLabsPhoneChannel implements LabsPhoneChannel {
     status = status.copyWith(enabled: enabled);
     return status;
   }
+
+  @override
+  Future<LabsPhoneStatus> setMode(LabsPhoneMode mode) async {
+    status = status.copyWith(mode: mode);
+    return status;
+  }
+
+  @override
+  Future<LabsPhoneStatus> setGuidePreferences({
+    LabsGuideStyle? guideStyle,
+    bool? ttsEnabled,
+  }) async {
+    status = status.copyWith(
+      guideStyle: guideStyle ?? status.guideStyle,
+      ttsEnabled: ttsEnabled ?? status.ttsEnabled,
+    );
+    return status;
+  }
+
+  @override
+  Future<bool> clearGuide() async => true;
 
   @override
   Future<LabsPhonePolicyUpdateResult> setPolicies(
@@ -113,7 +140,7 @@ class _FakeLabsPhoneChannel implements LabsPhoneChannel {
 
 void main() {
   group('LabsPhoneToolHandlers catalog and schemas', () {
-    test('exposes all 11 fixed tools with valid descriptions and schemas', () {
+    test('exposes all 13 fixed tools with valid descriptions and schemas', () {
       final channel = _FakeLabsPhoneChannel();
       addTearDown(channel.dispose);
       final handlers = buildLabsPhoneToolHandlers(
@@ -128,7 +155,7 @@ void main() {
         handlers.map((h) => h.definition.name).toList(),
         equals(labsPhoneToolNames),
       );
-      expect(handlers, hasLength(11));
+      expect(handlers, hasLength(13));
 
       for (final handler in handlers) {
         final def = handler.definition;
@@ -260,6 +287,61 @@ void main() {
         'reason': '请完成短信验证',
         'packageName': 'com.sankuai.meituan',
       });
+
+      // phone_screen (L3 image + som)
+      expect((await normalize('phone_screen', {'image': 'yes'})).isValid, isFalse);
+      expect((await normalize('phone_screen', {'som': 1})).isValid, isFalse);
+      final screenL3 = await normalize('phone_screen', {'ocr': true, 'image': true, 'som': true});
+      expect(screenL3.isValid, isTrue);
+      expect(screenL3.normalizedArguments, {'ocr': true, 'image': true, 'som': true});
+
+      // phone_guide (semantic + freeform annotations)
+      expect((await normalize('phone_guide', {})).isValid, isFalse);
+      expect((await normalize('phone_guide', {'id': 4})).isValid, isFalse);
+      expect((await normalize('phone_guide', {'instruction': '点这里', 'style': 'glow'})).isValid, isFalse);
+      final guideSemantic = await normalize('phone_guide', {
+        'screen': 'scr_1', 'id': 5, 'style': 'SPOTLIGHT',
+        'instruction': '点击结算按钮', 'speak': '请点击右下角结算按钮',
+        'stepLabel': '第 2/3 步', 'scrollHint': 'DOWN',
+        'scrollTargetKeywords': ['结算', ' 去支付 ', '结算'],
+        'waitForUser': true, 'timeoutMs': 15000,
+      });
+      expect(guideSemantic.isValid, isTrue);
+      expect(guideSemantic.normalizedArguments, {
+        'screen': 'scr_1', 'id': 5, 'style': 'spotlight',
+        'instruction': '点击结算按钮', 'speak': '请点击右下角结算按钮',
+        'step_label': '第 2/3 步', 'scroll_hint': 'down',
+        'scroll_target_keywords': ['结算', '去支付'],
+        'wait_for_user': true, 'timeout_ms': 15000,
+      });
+
+      expect((await normalize('phone_guide', {'annotations': [{'kind': 'triangle'}]})).isValid, isFalse);
+      final guideFreeform = await normalize('phone_guide', {
+        'screen': 'scr_2',
+        'annotations': [
+          {
+            'kind': 'RECT', 'elementId': 3, 'brush': 'HIGHLIGHTER',
+            'color': 'PRIMARY', 'typography': 'TITLE', 'badge': '1',
+            'label': '搜索入口', 'spotlight': true, 'ttlMs': 4000,
+          },
+          {'kind': 'arrow', 'from': {'x': 100, 'y': 200}, 'to': {'x': 300, 'y': 400}, 'brush': 'laser', 'color': 'warning'},
+          {'kind': 'polyline', 'points': [{'x': 10, 'y': 20}, {'x': 30, 'y': 40}], 'brush': 'dashed', 'color': 'info'},
+        ],
+      });
+      expect(guideFreeform.isValid, isTrue);
+      final annotations = guideFreeform.normalizedArguments['annotations'] as List;
+      expect(annotations, hasLength(3));
+      expect(annotations[0]['kind'], 'rect');
+      expect(annotations[0]['element_id'], 3);
+      expect(annotations[0]['brush'], 'highlighter');
+      expect(annotations[0]['color'], 'primary');
+      expect(annotations[0]['typography'], 'title');
+      expect(annotations[0]['ttl_ms'], 4000);
+
+      // phone_guide_clear
+      final clearOk = await normalize('phone_guide_clear', {});
+      expect(clearOk.isValid, isTrue);
+      expect(clearOk.normalizedArguments, isEmpty);
     });
 
     test('executes via channel with caller attribution and respects cancellation',
@@ -414,6 +496,135 @@ void main() {
         contains('Accessibility service is not connected.'),
       );
     });
+
+    test('phone_screen(image: true) keeps summary clean, never leaks base64 into projector, and routes L3 sliding window by model vision capability',
+        () async {
+      const fakeBase64 = 'FAKE_JPEG_BASE64_PAYLOAD_SHOULD_NEVER_LEAK';
+      final channel = _FakeLabsPhoneChannel(
+        nextToolResponse: const LabsPhoneToolResponse(
+          ok: true,
+          text: '[EXTERNAL_SCREEN_DATA]\napp=美团\n[1] 搜索\n[/EXTERNAL_SCREEN_DATA]',
+          data: {
+            'appName': '美团',
+            'imageBase64': fakeBase64,
+            'imageMime': 'image/jpeg',
+            'imageWidth': 720,
+            'imageHeight': 1080,
+            'somAnnotated': true,
+          },
+          screenId: 'scr_img_1',
+          foregroundPackage: 'com.sankuai.meituan',
+        ),
+      );
+      addTearDown(channel.dispose);
+      final handlers = buildLabsPhoneToolHandlers(
+        channel: channel,
+        sessionId: 'group_1',
+        runId: 'run_l3',
+        ownerActive: () => true,
+        ownerCancellation: Completer<void>().future,
+      );
+      final screenHandler =
+          handlers.firstWhere((h) => h.definition.name == 'phone_screen');
+      final result = await screenHandler.execute(
+        ToolExecutionContext(
+          groupId: 1,
+          toolName: 'phone_screen',
+          arguments: const {'image': true, 'som': true},
+          history: const [],
+          now: DateTime.utc(2027, 1, 1),
+          callId: 'call_img_1',
+        ),
+      );
+
+      expect(result.status, ToolExecutionStatus.success);
+      expect(result.summary, '已截屏查看 · 美团');
+      expect(result.summary, isNot(contains(fakeBase64)));
+
+      // ToolResultContextProjector never dumps base64 and adds concise marker.
+      const projector = ToolResultContextProjector();
+      final projected = projector.projectToContextText(result)!;
+      expect(projected, isNot(contains(fakeBase64)));
+      expect(projected, contains('[visual screenshot attached: 720x1080, SoM]'));
+
+      // Stripping before DB persistence removes imageBase64 while retaining marker.
+      final persisted = EphemeralVisualObservation.stripFromToolResult(result);
+      expect(persisted.data.containsKey('imageBase64'), isFalse);
+      expect(persisted.data['hasVisualImage'], isTrue);
+      expect(
+        projector.projectToContextText(persisted),
+        contains('[visual screenshot attached: 720x1080, SoM]'),
+      );
+
+      // Sliding window keeps only latest 2 frames and omits images for text-only models.
+      final buffer = EphemeralToolVisualBuffer(maxFrames: 2);
+      for (var i = 1; i <= 3; i++) {
+        buffer.record(
+          EphemeralVisualObservation(
+            toolCallId: 'call_$i',
+            toolName: 'phone_screen',
+            mimeType: 'image/jpeg',
+            base64Data: 'IMG_$i',
+            width: 720,
+            height: 1080,
+          ),
+        );
+      }
+      final baseCarriers = <PlannerContextCarrier>[
+        const SyntheticCarrier.user('看看屏幕'),
+        RawAssistantCarrier(
+          apiStyle: ChatTurnProviderStyle.openaiChatCompletions,
+          rawJson: {
+            'role': 'assistant',
+            'content': '',
+            'tool_calls': [
+              for (var i = 1; i <= 3; i++)
+                {
+                  'id': 'call_$i',
+                  'type': 'function',
+                  'function': {'name': 'phone_screen', 'arguments': '{"image":true}'},
+                },
+            ],
+          },
+        ),
+        for (var i = 1; i <= 3; i++)
+          SyntheticCarrier.toolResult(toolCallId: 'call_$i', content: 'frame $i'),
+      ];
+      final attached = buffer.attachToCarriers(baseCarriers);
+      final chatConfig = ChatConfig(systemPrompt: 'sys');
+
+      // Vision model receives only frames 2 & 3 (frame 1 evicted).
+      final chatVisionPayload =
+          const SdkChatCompletionsAdapter().buildPlannerPayloadFromCarriers(
+        carriers: attached,
+        config: chatConfig,
+        modelName: 'gpt-5.4',
+        availableTools: const [],
+        parallelToolCalls: true,
+        requestOptions: const LlmRequestOptions(supportsImageInput: true),
+      );
+      final visualUserMsg = (chatVisionPayload['messages'] as List).last as Map;
+      expect(visualUserMsg['role'], 'user');
+      final urls = (visualUserMsg['content'] as List)
+          .whereType<Map>()
+          .where((p) => p['type'] == 'image_url')
+          .map((p) => (p['image_url'] as Map)['url'] as String)
+          .toList();
+      expect(urls, ['data:image/jpeg;base64,IMG_2', 'data:image/jpeg;base64,IMG_3']);
+
+      // Text-only DeepSeek omits images completely with zero extra user messages.
+      final chatTextOnlyPayload =
+          const SdkChatCompletionsAdapter().buildPlannerPayloadFromCarriers(
+        carriers: attached,
+        config: chatConfig,
+        modelName: 'deepseek-v4-pro',
+        availableTools: const [],
+        parallelToolCalls: true,
+        requestOptions: const LlmRequestOptions(supportsImageInput: false),
+      );
+      expect((chatTextOnlyPayload['messages'] as List).last['role'], 'tool');
+      expect(chatTextOnlyPayload.toString(), isNot(contains('IMG_2')));
+    });
   });
 
   group('ToolPolicyService phone_* handling', () {
@@ -454,7 +665,7 @@ void main() {
       expect(standard.read(productTurnCleanupProvider), isNull);
     });
 
-    test('Labs registers all 11 phone tools only when enabled and runs endRun cleanup',
+    test('Labs registers all 13 phone tools only when enabled and runs endRun cleanup',
         () async {
       final channel = _FakeLabsPhoneChannel(
         initialStatus: const LabsPhoneStatus(

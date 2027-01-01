@@ -11,6 +11,15 @@ abstract class LabsPhoneChannel {
 
   Future<LabsPhoneStatus> setEnabled(bool enabled);
 
+  Future<LabsPhoneStatus> setMode(LabsPhoneMode mode);
+
+  Future<LabsPhoneStatus> setGuidePreferences({
+    LabsGuideStyle? guideStyle,
+    bool? ttsEnabled,
+  });
+
+  Future<bool> clearGuide();
+
   Future<LabsPhonePolicyUpdateResult> setPolicies(LabsPhonePolicies policies);
 
   Future<bool> openSettings(LabsPhoneSettingsTarget target);
@@ -96,6 +105,68 @@ class MethodChannelLabsPhoneChannel implements LabsPhoneChannel {
       return const LabsPhoneStatus.unsupported();
     } on MissingPluginException {
       return const LabsPhoneStatus.unsupported();
+    }
+  }
+
+  @override
+  Future<LabsPhoneStatus> setMode(LabsPhoneMode mode) async {
+    if (!_isSupportedPlatform) {
+      return const LabsPhoneStatus.unsupported();
+    }
+    try {
+      final raw = await _methodChannel.invokeMethod<Object?>(
+        'setMode',
+        {'mode': mode.toWire()},
+      );
+      if (raw is Map<Object?, Object?>) {
+        return LabsPhoneStatus.fromMap(raw);
+      }
+      return const LabsPhoneStatus.unsupported();
+    } on MissingPluginException {
+      return const LabsPhoneStatus.unsupported();
+    }
+  }
+
+  @override
+  Future<LabsPhoneStatus> setGuidePreferences({
+    LabsGuideStyle? guideStyle,
+    bool? ttsEnabled,
+  }) async {
+    if (!_isSupportedPlatform) {
+      return const LabsPhoneStatus.unsupported();
+    }
+    try {
+      final raw = await _methodChannel.invokeMethod<Object?>(
+        'setGuidePreferences',
+        {
+          if (guideStyle != null) 'guideStyle': guideStyle.toWire(),
+          if (ttsEnabled != null) 'ttsEnabled': ttsEnabled,
+        },
+      );
+      if (raw is Map<Object?, Object?>) {
+        return LabsPhoneStatus.fromMap(raw);
+      }
+      return const LabsPhoneStatus.unsupported();
+    } on MissingPluginException {
+      return const LabsPhoneStatus.unsupported();
+    }
+  }
+
+  @override
+  Future<bool> clearGuide() async {
+    if (!_isSupportedPlatform) {
+      return false;
+    }
+    try {
+      final result = await _methodChannel.invokeMethod<bool>(
+        'clearGuide',
+        const <String, Object?>{},
+      );
+      return result ?? false;
+    } on MissingPluginException {
+      return false;
+    } on PlatformException {
+      return false;
     }
   }
 

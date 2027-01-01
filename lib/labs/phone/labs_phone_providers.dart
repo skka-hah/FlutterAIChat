@@ -144,6 +144,68 @@ class LabsPhoneStatusNotifier extends StateNotifier<LabsPhoneState> {
     }
   }
 
+  Future<bool> setMode(LabsPhoneMode mode) async {
+    if (!mounted || state.isBusy) return false;
+    state = state.copyWith(isBusy: true, clearErrorMessage: true);
+    try {
+      final updated = await _channel.setMode(mode);
+      if (!mounted) return false;
+      state = state.copyWith(
+        status: updated,
+        hasLoaded: true,
+        isBusy: false,
+      );
+      return updated.mode == mode;
+    } catch (_) {
+      if (!mounted) return false;
+      state = state.copyWith(
+        isBusy: false,
+        errorMessage: '协作模式切换失败，请稍后重试。',
+      );
+      return false;
+    }
+  }
+
+  Future<bool> setGuidePreferences({
+    LabsGuideStyle? guideStyle,
+    bool? ttsEnabled,
+  }) async {
+    if (!mounted || state.isBusy) return false;
+    state = state.copyWith(isBusy: true, clearErrorMessage: true);
+    try {
+      final updated = await _channel.setGuidePreferences(
+        guideStyle: guideStyle,
+        ttsEnabled: ttsEnabled,
+      );
+      if (!mounted) return false;
+      state = state.copyWith(
+        status: updated,
+        hasLoaded: true,
+        isBusy: false,
+      );
+      final styleMatches =
+          guideStyle == null || updated.guideStyle == guideStyle;
+      final ttsMatches =
+          ttsEnabled == null || updated.ttsEnabled == ttsEnabled;
+      return styleMatches && ttsMatches;
+    } catch (_) {
+      if (!mounted) return false;
+      state = state.copyWith(
+        isBusy: false,
+        errorMessage: '指引偏好保存失败，请稍后重试。',
+      );
+      return false;
+    }
+  }
+
+  Future<bool> clearGuide() async {
+    try {
+      return await _channel.clearGuide();
+    } catch (_) {
+      return false;
+    }
+  }
+
   Future<LabsPhonePolicyUpdateResult> updatePolicies(
     LabsPhonePolicies policies,
   ) async {
