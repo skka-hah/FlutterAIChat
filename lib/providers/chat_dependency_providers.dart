@@ -307,6 +307,7 @@ final toolUiRendererRegistryProvider = Provider<ToolUiRendererRegistry>((ref) {
         workflowMapper: _buildGlobWorkflowRow,
         resultMapper: _buildGlobResultRow,
       ),
+      ...hostCapabilityCompactToolRenderers,
       WriteToolUiRenderer(),
       EditToolUiRenderer(),
       CreateArtifactGuidelineToolUiRenderer(),

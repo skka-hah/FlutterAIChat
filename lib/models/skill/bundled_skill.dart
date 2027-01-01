@@ -102,6 +102,41 @@ description: Proofread short text while preserving its facts, voice, audience, a
 ''',
   ),
   BundledSkill(
+    id: 'travel-local-guide',
+    title: '出行与探店攻略',
+    description: '规划城市旅行、探店路线与一键导航衔接',
+    category: '出行规划',
+    version: '1.0.0',
+    contents: '''
+---
+name: travel-local-guide
+description: Plan city trips, neighborhood food or coffee crawls, and local routes with on-demand location, verified places, Answer UI maps, and explicit navigation or calendar handoff.
+---
+# 出行与探店攻略
+
+按用户目标规划顺路、可落地的旅行或探店行程。
+
+## 1. 偏好澄清
+
+- 若缺少天数、预算、出发点、交通方式或必去偏好且会显著改变路线，先用 `AskUserQuestion` 简短澄清；已有清晰意图或单日轻量探店时直接执行，不做多余追问。
+
+## 2. 按需定位与隐私边界
+
+- 仅在需要基于用户当前位置推荐周边或规划从此处出发的通勤时，按需调用 `get_current_location`。
+- 默认优先使用 `coarse`（粗略城市/区域级）；仅在周边步行找店或精确出发导航场景才升级 `precise`。
+- 实时位置仅限本轮规划使用，严禁写入长期记忆或持久化摘要；若权限被拒或定位不可用，改请用户说明所在城市或出发点，严禁编造位置或坐标。
+
+## 3. 真实地理数据与降级呈现
+
+- 已连接地图 MCP 时，优先查询真实 POI、距离与路线，按地理片区聚类分日避免跨城折返；在 Answer UI 的 `MapView` 与 `PlaceCard` 中引用当轮真实回执（`placeId` / `routeId`），搭配 `Timeline` 与 `@Navigate` / `@OpenPlace` 提供一键导航衔接。
+- 未连接地图 MCP 时，结合联网搜索核对营业状态与口碑，并明确说明未核验实时坐标与精确路程，严禁自行编造经纬度或精确步行分钟数；仍可按顺路顺序输出仅含地名与地址的 `MapView` / `PlaceCard`、`Timeline` 与 `@Navigate`（降级为外部地图按地名搜索）。
+
+## 4. 日程与提醒边界
+
+- 仅在用户明确要求写入日程或提醒时调用 `create_calendar_event` 或 `create_reminder`，绝不静默写入日程。结尾可轻量提示用户按需导入日历或调整节奏。
+''',
+  ),
+  BundledSkill(
     id: skillCreatorId,
     title: '技能制作',
     description: '把已验证的流程整理成 Skill',

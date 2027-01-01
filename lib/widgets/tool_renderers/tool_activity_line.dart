@@ -5,7 +5,18 @@ import '../../theme/app_control_style.dart';
 import '../../theme/app_theme_context.dart';
 import '../animations/action_mark.dart';
 import '../animations/tool_action_glyph.dart';
+import '../shared/app_icon.dart';
 import 'tool_status_badge.dart';
+
+/// Dedicated [LucideIcons] glyphs for host-capability tools shown in compact
+/// activity rows. Tools returning `null` continue using [ActionMark].
+IconData? toolActivityLucideIcon(String? toolName) =>
+    switch (toolName?.trim()) {
+      'get_current_location' => LucideIcons.mapPin,
+      'extract_image_text' => LucideIcons.scanText,
+      'scan_image_code' => LucideIcons.qrCode,
+      _ => null,
+    };
 
 /// Common action, target and result line for compact and expandable tools.
 class ToolActivityLine extends StatelessWidget {
@@ -63,7 +74,14 @@ class ToolActivityLine extends StatelessWidget {
             statusColor: statusColor,
             icon: toolStatusIconFor(context, statusColor),
             isRunning: running);
-    final mark = ActionMark(glyph: toolActionGlyph(toolName), running: running);
+    final lucideIcon = toolActivityLucideIcon(toolName);
+    final Widget mark = lucideIcon != null
+        ? AppIcon(
+            lucideIcon,
+            size: AppIconSize.md,
+            color: running ? spec.workflowRunning : spec.secondaryText,
+          )
+        : ActionMark(glyph: toolActionGlyph(toolName), running: running);
     final chevron = expanded != null
         ? AnimatedRotation(
             turns: expanded! ? .5 : 0,
