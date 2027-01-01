@@ -7,6 +7,7 @@ import '../models/skill/skill_read_cursor.dart';
 import 'attachments/image_payload_normalizer.dart';
 import 'chat_history_sources.dart';
 import 'skills/invoked_skill_reminder_builder.dart';
+import 'tool_search_result_formatter.dart';
 import 'turn_delivery.dart';
 import 'web_search_images.dart';
 
@@ -98,6 +99,7 @@ class ToolResultContextProjector {
       'create_visualization' =>
         _projectFileResult(result),
       'skill' => _projectSkillResult(result),
+      'tool_search' => ToolSearchResultFormatter.projectResult(result),
       'list_calendar_events' => _projectCalendarEvents(result),
       _ when name.startsWith('mcp__') => _projectRemoteMcpResult(result),
       _ when name.startsWith('phone_') => _projectPhoneResult(result),
