@@ -155,7 +155,9 @@ void main() {
         expect(latest.map((row) => row.id), isNot(contains(card.id)));
         if (web) {
           final counter = store as _CountingWebStorage;
-          expect(counter.attachmentReads, 121);
+          // WebChatStorage now hydrates page attachments in a single batch
+          // without per-message getMessageAttachments reads.
+          expect(counter.attachmentReads, 0);
           counter.attachmentReads = 0;
         }
         expect(

@@ -1,7 +1,12 @@
 import 'package:ai_chat/database/database_helper.dart';
 import 'package:ai_chat/models/agent/chat_turn_step.dart';
+import 'package:ai_chat/models/chat_event.dart';
 import 'package:ai_chat/models/chat_group.dart';
+import 'package:ai_chat/models/chat_message.dart';
 import 'package:ai_chat/models/chat_turn.dart';
+import 'package:ai_chat/models/response/message_content_type.dart';
+import 'package:ai_chat/models/tool/tool_invocation.dart';
+import 'package:ai_chat/repositories/chat_event_repository.dart';
 import 'package:ai_chat/repositories/chat_turn_repository.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
@@ -198,6 +203,111 @@ void main() {
       expect(updated.providerStateJson, containsPair('response_id', 'resp_2'));
 
       await storage.deleteGroup(groupId);
+    });
+
+    test(
+        'concurrent counter increments and status updates across repositories do not clobber each other',
+        () async {
+      final storage = DatabaseHelper(
+        databaseName:
+            'chat_turn_repo_concurrent_${DateTime.now().microsecondsSinceEpoch}.db',
+      );
+      addTearDown(storage.close);
+      final repoA = ChatTurnRepository(storage);
+      final repoB = ChatTurnRepository(storage);
+      final groupId =
+          await storage.insertGroup(ChatGroup(title: 'concurrent turns'));
+      final turnId = await repoA.createTurn(ChatTurn(
+        groupId: groupId,
+        status: ChatTurnStatus.running,
+        userInput: 'parallel tools',
+      ));
+
+      await Future.wait([
+        repoA.incrementToolCallCount(turnId),
+        repoB.incrementToolCallCount(turnId),
+        repoA.incrementToolCallCount(turnId),
+        repoB.incrementIteration(turnId),
+        repoA.markAwaitingToolConfirmation(turnId),
+        repoB.updateRuntimeState(turnId, modelName: 'gpt-5.4'),
+      ]);
+
+      final settled = (await repoA.getTurn(turnId))!;
+      expect(settled.toolCallCount, 3);
+      expect(settled.iterationCount, 1);
+      expect(settled.status, ChatTurnStatus.awaitingToolConfirmation);
+      expect(settled.modelName, 'gpt-5.4');
+    });
+
+    test(
+        'cancelSuspendedInteractionTurn settles pending steps, appends tool_cancelled event, and updates card',
+        () async {
+      final storage = DatabaseHelper(
+        databaseName:
+            'chat_turn_repo_cancel_suspended_${DateTime.now().microsecondsSinceEpoch}.db',
+      );
+      addTearDown(storage.close);
+      final turns = ChatTurnRepository(storage);
+      final events = ChatEventRepository(storage);
+      final groupId =
+          await storage.insertGroup(ChatGroup(title: 'suspended cancel'));
+      final turnId = await turns.createTurn(ChatTurn(
+        groupId: groupId,
+        status: ChatTurnStatus.awaitingToolConfirmation,
+        userInput: 'write note',
+      ));
+      final stepId = await storage.insertTurnStep(ChatTurnStep(
+        turnId: turnId,
+        stepIndex: 1,
+        providerCallId: 'call_write_1',
+        toolName: 'Write',
+        toolArgsJson: const {'file_path': '/workspaces/.default/a.md'},
+        status: ChatTurnStepStatus.planned,
+      ));
+      final cardId = await storage.insertMessage(
+        ChatMessage(
+          text: '等待工具确认',
+          role: MessageRole.assistant,
+          status: MessageStatus.completed,
+          contentType: MessageContentType.actionConfirmation,
+          payloadJson: {
+            'agentTurnId': turnId,
+            'stepId': stepId,
+            'providerCallId': 'call_write_1',
+            'toolName': 'Write',
+            'arguments': const {'file_path': '/workspaces/.default/a.md'},
+            'status': ToolInvocationStatus.awaitingConfirmation.name,
+            'summary': '写入文件',
+            'requiresConfirmation': true,
+          },
+        ),
+        groupId,
+      );
+
+      final updatedCard = await turns.cancelSuspendedInteractionTurn(
+        turnId,
+        eventRepository: events,
+      );
+
+      expect(updatedCard?.id, cardId);
+      expect(
+        updatedCard?.payloadJson?['status'],
+        ToolInvocationStatus.cancelled.name,
+      );
+      final settledTurn = (await turns.getTurn(turnId))!;
+      expect(settledTurn.status, ChatTurnStatus.cancelled);
+      expect(settledTurn.stopReason, 'cancelled_by_user');
+      final settledStep = (await storage.getTurnStep(stepId))!;
+      expect(settledStep.status, ChatTurnStepStatus.skipped);
+      expect(settledStep.errorCode, 'tool_cancelled');
+      final turnEvents = await events.listEventsByTurn(turnId);
+      expect(
+        turnEvents.any((e) =>
+            e.eventType == ChatEventType.toolError &&
+            e.status == 'tool_cancelled' &&
+            e.payloadJson?['providerCallId'] == 'call_write_1'),
+        isTrue,
+      );
     });
   });
 }

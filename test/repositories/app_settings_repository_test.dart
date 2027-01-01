@@ -15,6 +15,7 @@ class _FailingSettingsPreferences extends Fake implements SharedPreferences {
 
   final SharedPreferences delegate;
   String? failNextWrite;
+  final List<String> writtenKeys = <String>[];
 
   @override
   bool? getBool(String key) => delegate.getBool(key);
@@ -27,6 +28,7 @@ class _FailingSettingsPreferences extends Fake implements SharedPreferences {
 
   @override
   Future<bool> setString(String key, String value) async {
+    writtenKeys.add(key);
     final saved = await delegate.setString(key, value);
     // As with SharedPreferences, the new value is visible to local readers
     // even if the acknowledgment reports a failed write.
@@ -592,6 +594,115 @@ void main() {
       final config = await repository.getSpeechInputConfig();
 
       expect(config, isNull);
+    });
+
+    test(
+        'serializes concurrent runtime image support and model capability cache writes',
+        () async {
+      SharedPreferences.setMockInitialValues({});
+      final preferences = await SharedPreferences.getInstance();
+      final repoA = AppSettingsRepository(
+        preferences,
+        localDefaultsLoader: () async => null,
+      );
+      final repoB = AppSettingsRepository(
+        preferences,
+        localDefaultsLoader: () async => null,
+      );
+
+      await Future.wait([
+        repoA.saveRuntimeImageInputSupport(
+          providerId: 'p1',
+          modelId: 'm1',
+          supportsImageInput: true,
+        ),
+        repoB.saveRuntimeImageInputSupport(
+          providerId: 'p2',
+          modelId: 'm2',
+          supportsImageInput: false,
+        ),
+        repoA.saveModelCapabilityCache(
+          const ResolvedModelCapability(
+            providerId: 'p1',
+            providerStyle: ApiStyle.responses,
+            baseUrlFingerprint: 'fp1',
+            modelId: 'm1',
+            contextWindowTotal: 128000,
+            maxInputTokens: 128000,
+            maxOutputTokens: 16000,
+            source: ModelCapabilitySourceKind.providerMetadata,
+          ),
+        ),
+        repoB.saveModelCapabilityCache(
+          const ResolvedModelCapability(
+            providerId: 'p2',
+            providerStyle: ApiStyle.anthropicMessages,
+            baseUrlFingerprint: 'fp2',
+            modelId: 'm2',
+            contextWindowTotal: 200000,
+            maxInputTokens: 200000,
+            maxOutputTokens: 32000,
+            source: ModelCapabilitySourceKind.providerMetadata,
+          ),
+        ),
+      ]);
+
+      expect(
+        await repoA.getRuntimeImageInputSupport(
+          providerId: 'p1',
+          modelId: 'm1',
+        ),
+        isTrue,
+      );
+      expect(
+        await repoA.getRuntimeImageInputSupport(
+          providerId: 'p2',
+          modelId: 'm2',
+        ),
+        isFalse,
+      );
+      expect(
+        (await repoA.getModelCapabilityCache(
+          providerId: 'p1',
+          providerStyle: ApiStyle.responses,
+          baseUrlFingerprint: 'fp1',
+          modelId: 'm1',
+        ))
+            ?.maxOutputTokens,
+        16000,
+      );
+      expect(
+        (await repoA.getModelCapabilityCache(
+          providerId: 'p2',
+          providerStyle: ApiStyle.anthropicMessages,
+          baseUrlFingerprint: 'fp2',
+          modelId: 'm2',
+        ))
+            ?.maxOutputTokens,
+        32000,
+      );
+    });
+
+    test('getSelectionState skips redundant preference write when unchanged',
+        () async {
+      SharedPreferences.setMockInitialValues({
+        'llm.providers_seeded': true,
+        'llm.providers_json':
+            '[{"id":"saved","name":"Saved","apiKey":"k","baseUrl":"https://saved.example/v1","models":[{"id":"m1","name":"M1"}]}]',
+        'llm.selection_json':
+            '{"selected_provider_id":"saved","selected_model_id":"m1"}',
+      });
+      final tracking =
+          _FailingSettingsPreferences(await SharedPreferences.getInstance());
+      final repository = AppSettingsRepository(
+        tracking,
+        localDefaultsLoader: () async => null,
+      );
+
+      final selection = await repository.getSelectionState();
+      expect(selection.selectedProviderId, 'saved');
+      expect(selection.selectedModelId, 'm1');
+      expect(tracking.writtenKeys, isNot(contains('llm.selection_json')));
     });
   });
 }

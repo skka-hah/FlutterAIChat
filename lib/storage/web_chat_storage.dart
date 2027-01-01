@@ -174,7 +174,11 @@ class WebChatStorage with LocalChatHistory implements TurnEventReader {
   Future<List<ChatGroup>> getAllGroups() async {
     final groups = await _readGroups();
     final decodedGroups = groups.map(ChatGroup.fromMap).toList();
-    decodedGroups.sort((a, b) => b.lastMessageAt.compareTo(a.lastMessageAt));
+    decodedGroups.sort((a, b) {
+      final time = b.lastMessageAt.compareTo(a.lastMessageAt);
+      if (time != 0) return time;
+      return (b.id ?? 0).compareTo(a.id ?? 0);
+    });
     return decodedGroups;
   }
 
@@ -697,6 +701,23 @@ class WebChatStorage with LocalChatHistory implements TurnEventReader {
         await _writeTurns(updated);
       });
 
+  /// Applies a read-modify-write update to one turn inside the serialized write
+  /// queue so concurrent mutations never lose updates or clobber fields.
+  Future<void> updateTurnAtomically(
+    int turnId,
+    ChatTurn Function(ChatTurn current) transform,
+  ) =>
+      _writes.run(() async {
+        final turns = await _readTurns();
+        final index = turns.indexWhere((storedTurn) => storedTurn['id'] == turnId);
+        if (index < 0) {
+          throw StateError('Turn $turnId not found');
+        }
+        final current = ChatTurn.fromMap(turns[index]);
+        turns[index] = transform(current).toMap();
+        await _writeTurns(turns);
+      });
+
   @override
   Future<int> insertTurnStep(ChatTurnStep step) => _writes.run(() async {
         final steps = await _readTurnSteps();
@@ -844,6 +865,47 @@ class WebChatStorage with LocalChatHistory implements TurnEventReader {
         return nextId;
       });
 
+  /// Allocates the next per-turn sequence and appends the event inside one
+  /// serialized write transaction so concurrent repositories cannot collide.
+  Future<ChatEvent> appendEventAtomically({
+    required int turnId,
+    required int groupId,
+    required ChatEventType eventType,
+    MessageRole? role,
+    String? status,
+    String? content,
+    Map<String, dynamic>? payloadJson,
+    DateTime? createdAt,
+  }) =>
+      _writes.run(() async {
+        final events = await _readEvents();
+        var maxSequence = 0;
+        for (final row in events) {
+          if (row['turn_id'] != turnId) continue;
+          final sequence = row['sequence'];
+          if (sequence is int && sequence > maxSequence) {
+            maxSequence = sequence;
+          }
+        }
+        final nextId =
+            _nextId(events.map((row) => row['id'] as int?), key: _eventsKey);
+        final event = ChatEvent(
+          id: nextId,
+          turnId: turnId,
+          groupId: groupId,
+          sequence: maxSequence + 1,
+          eventType: eventType,
+          role: role,
+          status: status,
+          content: content,
+          payloadJson: payloadJson,
+          createdAt: createdAt,
+        );
+        events.add(event.toMap());
+        await _writeEvents(events);
+        return event;
+      });
+
   @override
   Future<int> getNextEventSequence(int turnId) async {
     final events = await _readEvents();
@@ -868,9 +930,16 @@ class WebChatStorage with LocalChatHistory implements TurnEventReader {
           row['role'] != MessageRole.assistant.name) {
         continue;
       }
-      if (latest == null ||
-          (row['sequence'] as int) >= (latest['sequence'] as int)) {
+      if (latest == null) {
         latest = row;
+      } else {
+        final seqCmp =
+            (row['sequence'] as int).compareTo(latest['sequence'] as int);
+        if (seqCmp > 0 ||
+            (seqCmp == 0 &&
+                ((row['id'] as int?) ?? 0) > ((latest['id'] as int?) ?? 0))) {
+          latest = row;
+        }
       }
     }
     return latest == null ? null : ChatEvent.fromMap(latest);
@@ -984,6 +1053,14 @@ class WebChatStorage with LocalChatHistory implements TurnEventReader {
         return nextId;
       });
 
+  static int _compareUpdatedDesc(
+      Map<String, dynamic> left, Map<String, dynamic> right) {
+    final updated =
+        (right['updated_at'] as int).compareTo(left['updated_at'] as int);
+    if (updated != 0) return updated;
+    return ((right['id'] as int?) ?? 0).compareTo((left['id'] as int?) ?? 0);
+  }
+
   @override
   Future<SessionContextSnapshot?> getLatestSessionContextSnapshotByGroup(
     int groupId,
@@ -992,10 +1069,7 @@ class WebChatStorage with LocalChatHistory implements TurnEventReader {
     final matches = snapshots
         .where((snapshot) => snapshot['group_id'] == groupId)
         .toList()
-      ..sort(
-        (left, right) =>
-            (right['updated_at'] as int).compareTo(left['updated_at'] as int),
-      );
+      ..sort(_compareUpdatedDesc);
     if (matches.isEmpty) {
       return null;
     }
@@ -1038,10 +1112,7 @@ class WebChatStorage with LocalChatHistory implements TurnEventReader {
     final matches = configs
         .where((item) => item['group_id'] == groupId)
         .toList()
-      ..sort(
-        (left, right) =>
-            (right['updated_at'] as int).compareTo(left['updated_at'] as int),
-      );
+      ..sort(_compareUpdatedDesc);
     if (matches.isEmpty) {
       return null;
     }
@@ -1082,10 +1153,7 @@ class WebChatStorage with LocalChatHistory implements TurnEventReader {
     final matches = markers
         .where((marker) => marker['group_id'] == groupId)
         .toList()
-      ..sort(
-        (left, right) =>
-            (right['updated_at'] as int).compareTo(left['updated_at'] as int),
-      );
+      ..sort(_compareUpdatedDesc);
     if (matches.isEmpty) {
       return null;
     }
@@ -1546,24 +1614,40 @@ class WebChatStorage with LocalChatHistory implements TurnEventReader {
 
   @override
   Future<List<ChatMessage>> getMessagesByGroup(int groupId) async {
-    final decoded = await _getAllMessagesByGroupAscending(groupId);
-    if (decoded.length <= 20) {
-      return decoded;
-    }
-    return decoded.sublist(decoded.length - 20);
+    final rows = await _groupMessages(groupId);
+    rows.sort(_compareTimelineRows);
+    final page = rows.length <= 20 ? rows : rows.sublist(rows.length - 20);
+    return _hydrateMessageRows(page);
   }
 
-  Future<List<ChatMessage>> _getAllMessagesByGroupAscending(int groupId) async {
-    final messages = await _groupMessages(groupId);
-    messages.sort(
-        (a, b) => (a['timestamp'] as int).compareTo(b['timestamp'] as int));
+  Future<List<ChatMessage>> _hydrateMessageRows(
+    List<Map<String, dynamic>> rows,
+  ) async {
+    if (rows.isEmpty) return const <ChatMessage>[];
+    final baseMessages = rows.map(ChatMessage.fromMap).toList(growable: false);
+    final ids = baseMessages.map((m) => m.id).whereType<int>().toSet();
+    final attachmentsByMessageId = <int, List<ChatAttachment>>{};
+    if (ids.isNotEmpty) {
+      final stored = await _readMessageAttachments();
+      final matching = stored
+          .where((row) => ids.contains(row['message_id']))
+          .toList()
+        ..sort((a, b) {
+          final created =
+              ((a['created_at'] as int?) ?? 0).compareTo((b['created_at'] as int?) ?? 0);
+          if (created != 0) return created;
+          return ((a['id'] as int?) ?? 0).compareTo((b['id'] as int?) ?? 0);
+        });
+      for (final row in matching) {
+        final messageId = row['message_id'] as int;
+        (attachmentsByMessageId[messageId] ??= <ChatAttachment>[])
+            .add(ChatAttachment.fromDatabaseMap(row));
+      }
+    }
     final decoded = <ChatMessage>[];
-    for (final map in messages) {
-      final message = ChatMessage.fromMap(map);
-      final messageId = message.id;
-      final attachments = messageId == null
-          ? const <ChatAttachment>[]
-          : await getMessageAttachments(messageId);
+    for (final message in baseMessages) {
+      final attachments =
+          attachmentsByMessageId[message.id] ?? const <ChatAttachment>[];
       final nextReferenceJson = <String, dynamic>{
         ...?message.referenceJson,
         if (attachments.isNotEmpty)
@@ -1586,13 +1670,14 @@ class WebChatStorage with LocalChatHistory implements TurnEventReader {
     required int limit,
     required int offset,
   }) async {
-    final messages = await _getAllMessagesByGroupAscending(groupId);
-    final end = messages.length - offset;
-    if (end <= 0) {
+    final rows = await _groupMessages(groupId);
+    rows.sort(_compareTimelineRows);
+    final end = rows.length - offset;
+    if (end <= 0 || limit <= 0) {
       return [];
     }
-    final start = (end - limit).clamp(0, messages.length);
-    return messages.sublist(start, end);
+    final start = (end - limit).clamp(0, rows.length);
+    return _hydrateMessageRows(rows.sublist(start, end));
   }
 
   @override

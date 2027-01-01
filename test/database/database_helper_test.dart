@@ -1,5 +1,8 @@
 import 'package:ai_chat/database/database_helper.dart';
+import 'package:ai_chat/models/chat/chat_attachment.dart';
+import 'package:ai_chat/models/chat_event.dart';
 import 'package:ai_chat/models/chat_group.dart';
+import 'package:ai_chat/models/chat_message.dart';
 import 'package:ai_chat/models/chat_turn.dart';
 import 'package:ai_chat/models/session/session_context_snapshot.dart';
 import 'package:ai_chat/models/session/session_runtime_config.dart';
@@ -512,5 +515,143 @@ void main() {
 
     final groups = await db.query('chat_groups');
     expect(groups, isEmpty);
+  });
+
+  test('memoizes concurrent database opens, installs composite indexes, and reopens after close',
+      () async {
+    final name = 'memoize-open-${DateTime.now().microsecondsSinceEpoch}.db';
+    final path = p.join(await getDatabasesPath(), name);
+    final helper = DatabaseHelper(databaseName: name);
+    addTearDown(() async {
+      await helper.close();
+      await databaseFactory.deleteDatabase(path);
+    });
+
+    final opened = await Future.wait([
+      helper.database,
+      helper.database,
+      helper.database,
+    ]);
+    expect(identical(opened[0], opened[1]), isTrue);
+    expect(identical(opened[1], opened[2]), isTrue);
+
+    final indexes = await opened.first.rawQuery(
+      "SELECT name FROM sqlite_master WHERE type = 'index' "
+      "AND name IN ('idx_chat_turns_group_status', 'idx_personal_tasks_status_window')",
+    );
+    expect(
+      indexes.map((row) => row['name']).toSet(),
+      {'idx_chat_turns_group_status', 'idx_personal_tasks_status_window'},
+    );
+
+    await helper.close();
+    expect(opened.first.isOpen, isFalse);
+    final reopened = await helper.database;
+    expect(reopened.isOpen, isTrue);
+  });
+
+  test('batched message queries hydrate attachments and break timestamp ties by id',
+      () async {
+    final name = 'batch-messages-${DateTime.now().microsecondsSinceEpoch}.db';
+    final path = p.join(await getDatabasesPath(), name);
+    final helper = DatabaseHelper(databaseName: name);
+    addTearDown(() async {
+      await helper.close();
+      await databaseFactory.deleteDatabase(path);
+    });
+
+    final groupId = await helper.insertGroup(ChatGroup(title: 'Batch group'));
+    final sameTime = DateTime(2026, 6, 1, 12, 0, 0);
+    final m1 = await helper.insertMessage(
+      ChatMessage(text: 'first', role: MessageRole.user, timestamp: sameTime),
+      groupId,
+    );
+    final m2 = await helper.insertMessage(
+      ChatMessage(text: 'second', role: MessageRole.assistant, timestamp: sameTime),
+      groupId,
+    );
+    final m3 = await helper.insertMessage(
+      ChatMessage(text: 'third', role: MessageRole.user, timestamp: sameTime),
+      groupId,
+    );
+    await helper.insertMessageAttachments(m1, [
+      ChatAttachment.image(
+        localId: 'att-1',
+        fileName: 'a.png',
+        mimeType: 'image/png',
+        status: ChatAttachmentStatus.ready,
+      ),
+    ]);
+    await helper.insertMessageAttachments(m3, [
+      ChatAttachment.image(
+        localId: 'att-3',
+        fileName: 'c.png',
+        mimeType: 'image/png',
+        status: ChatAttachmentStatus.ready,
+      ),
+    ]);
+
+    final all = await helper.getMessagesByGroup(groupId);
+    expect(all.map((m) => m.id).toList(), [m1, m2, m3]);
+    expect(all[0].attachments.map((a) => a.localId), ['att-1']);
+    expect(all[1].attachments, isEmpty);
+    expect(all[2].attachments.map((a) => a.localId), ['att-3']);
+
+    final latestTwo = await helper.getMessagesByGroupWithPagination(
+      groupId: groupId,
+      limit: 2,
+      offset: 0,
+    );
+    expect(latestTwo.map((m) => m.id).toList(), [m2, m3]);
+    expect(latestTwo.last.attachments.map((a) => a.localId), ['att-3']);
+
+    final oldestOne = await helper.getMessagesByGroupWithPagination(
+      groupId: groupId,
+      limit: 2,
+      offset: 2,
+    );
+    expect(oldestOne.map((m) => m.id).toList(), [m1]);
+    expect(oldestOne.single.attachments.map((a) => a.localId), ['att-1']);
+  });
+
+  test('atomic turn counter/column updates and atomic event append handle concurrent writes',
+      () async {
+    final name = 'atomic-ops-${DateTime.now().microsecondsSinceEpoch}.db';
+    final path = p.join(await getDatabasesPath(), name);
+    final helper = DatabaseHelper(databaseName: name);
+    addTearDown(() async {
+      await helper.close();
+      await databaseFactory.deleteDatabase(path);
+    });
+
+    final groupId = await helper.insertGroup(ChatGroup(title: 'Atomic group'));
+    final turnId = await helper.insertTurn(ChatTurn(
+      groupId: groupId,
+      status: ChatTurnStatus.running,
+      userInput: 'concurrent',
+    ));
+
+    await Future.wait([
+      for (var i = 0; i < 6; i++)
+        helper.incrementTurnCounters(turnId, toolCallDelta: 1),
+      helper.updateTurnColumns(turnId, {
+        'status': ChatTurnStatus.awaitingToolConfirmation.name,
+        'updated_at': DateTime.now().millisecondsSinceEpoch,
+      }),
+      for (var i = 0; i < 6; i++)
+        helper.appendEventAtomically(
+          turnId: turnId,
+          groupId: groupId,
+          eventType: ChatEventType.toolResult,
+          role: MessageRole.system,
+          content: 'result-$i',
+        ),
+    ]);
+
+    final turn = (await helper.getTurn(turnId))!;
+    expect(turn.toolCallCount, 6);
+    expect(turn.status, ChatTurnStatus.awaitingToolConfirmation);
+    final events = await helper.getEventsByTurn(turnId);
+    expect(events.map((e) => e.sequence).toList(), [1, 2, 3, 4, 5, 6]);
   });
 }

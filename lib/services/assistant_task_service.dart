@@ -86,6 +86,19 @@ typedef AssistantTaskDispatch = Future<void> Function({
   List<ChatAttachment> attachments,
 });
 
+/// Notifies UI state owners when a suspended worker turn is cancelled directly.
+typedef AssistantSuspendedTurnCancelledCallback = void Function({
+  required int groupId,
+  required int turnId,
+  ChatMessage? updatedCard,
+});
+
+/// Notifies queue owners when a queued assistant request is cancelled.
+typedef AssistantQueuedRequestCancelledCallback = void Function({
+  required int groupId,
+  required int requestId,
+});
+
 /// Owns the assistant catalog and hands accepted work off to local chat.
 class AssistantTaskService extends ChangeNotifier {
   /// Maximum number of Unicode scalars returned in a task result excerpt.
@@ -104,11 +117,20 @@ class AssistantTaskService extends ChangeNotifier {
     ChatEventRepository? events,
     required AgentRunManager runs,
     required AssistantTaskDispatch dispatch,
+    AssistantSuspendedTurnCancelledCallback? onSuspendedTurnCancelled,
+    AssistantQueuedRequestCancelledCallback? onQueuedRequestCancelled,
   })  : _repository = repository,
         _turns = turns,
         _events = events,
         _runs = runs,
-        _dispatch = dispatch;
+        _dispatch = dispatch {
+    if (onSuspendedTurnCancelled != null) {
+      _suspendedCancelCallbacks.add(onSuspendedTurnCancelled);
+    }
+    if (onQueuedRequestCancelled != null) {
+      _queuedCancelCallbacks.add(onQueuedRequestCancelled);
+    }
+  }
 
   final AssistantTaskRepository _repository;
   final ChatTurnRepository _turns;
@@ -117,11 +139,53 @@ class AssistantTaskService extends ChangeNotifier {
   final AssistantTaskDispatch _dispatch;
   final _workerGroupIds = <int>{};
   final _retryingTaskIds = <int>{};
+  final _cancelledRequestIds = <int>{};
+  final _suspendedCancelCallbacks =
+      <AssistantSuspendedTurnCancelledCallback>[];
+  final _queuedCancelCallbacks = <AssistantQueuedRequestCancelledCallback>[];
   int? _homeId;
 
   int? get homeGroupId => _homeId;
 
   bool isWorkerGroup(int groupId) => _workerGroupIds.contains(groupId);
+
+  /// Whether [requestId] was explicitly cancelled before dispatch completed.
+  bool isRequestCancelled(int requestId) =>
+      _cancelledRequestIds.contains(requestId);
+
+  /// Attaches runtime UI/queue cleanup hooks for direct task cancellations.
+  VoidCallback registerCancellationHooks({
+    AssistantSuspendedTurnCancelledCallback? onSuspendedTurnCancelled,
+    AssistantQueuedRequestCancelledCallback? onQueuedRequestCancelled,
+  }) {
+    if (onSuspendedTurnCancelled != null) {
+      _suspendedCancelCallbacks.add(onSuspendedTurnCancelled);
+    }
+    if (onQueuedRequestCancelled != null) {
+      _queuedCancelCallbacks.add(onQueuedRequestCancelled);
+    }
+    return () {
+      if (onSuspendedTurnCancelled != null) {
+        _suspendedCancelCallbacks.remove(onSuspendedTurnCancelled);
+      }
+      if (onQueuedRequestCancelled != null) {
+        _queuedCancelCallbacks.remove(onQueuedRequestCancelled);
+      }
+    };
+  }
+
+  /// Updates cached home/worker bindings after a conversation is deleted.
+  void onGroupDeleted(int groupId) {
+    var changed = false;
+    if (_homeId == groupId) {
+      _homeId = null;
+      _workerGroupIds.clear();
+      changed = true;
+    } else if (_workerGroupIds.remove(groupId)) {
+      changed = true;
+    }
+    if (changed) notifyListeners();
+  }
 
   /// Recover receipt state without submitting any interrupted request again.
   Future<void> restore() async {
@@ -217,24 +281,15 @@ class AssistantTaskService extends ChangeNotifier {
       if (active.phase == AgentRunPhase.suspended) {
         final suspendedTurnId = active.turnId;
         if (suspendedTurnId != null) {
-          final turn = await _turns.getTurn(suspendedTurnId);
-          if (turn != null &&
-              turn.groupId == task.groupId &&
-              (turn.status == ChatTurnStatus.awaitingUserInteraction ||
-                  turn.status == ChatTurnStatus.awaitingToolConfirmation)) {
-            await _turns.markCancelled(
-              suspendedTurnId,
-              stopReason: 'cancelled_by_user',
-            );
-            _runs.releaseSuspendedTurn(
-              groupId: task.groupId,
-              turnId: suspendedTurnId,
-            );
-            changed = true;
-          } else if (_runs.releaseSuspendedTurn(
+          final settled = await _cancelSuspendedWorkerTurn(
             groupId: task.groupId,
             turnId: suspendedTurnId,
-          )) {
+          );
+          final released = _runs.releaseSuspendedTurn(
+            groupId: task.groupId,
+            turnId: suspendedTurnId,
+          );
+          if (settled || released) {
             changed = true;
           }
         }
@@ -244,25 +299,53 @@ class AssistantTaskService extends ChangeNotifier {
     }
 
     if (task.requestState == AssistantTaskRequestState.queued) {
+      _cancelledRequestIds.add(task.latestRequestId);
       await _repository.markInterrupted(task.latestRequestId);
+      for (final callback in List.of(_queuedCancelCallbacks)) {
+        callback(groupId: task.groupId, requestId: task.latestRequestId);
+      }
       changed = true;
     } else if (!changed &&
         active == null &&
         task.requestState == AssistantTaskRequestState.dispatched) {
       final latest = await _resolveLatestTurn(task);
       if (latest != null &&
-          (latest.turn.status == ChatTurnStatus.awaitingUserInteraction ||
-              latest.turn.status == ChatTurnStatus.awaitingToolConfirmation)) {
-        await _turns.markCancelled(
-          latest.turn.id!,
-          stopReason: 'cancelled_by_user',
-        );
+          latest.turn.id != null &&
+          await _cancelSuspendedWorkerTurn(
+            groupId: task.groupId,
+            turnId: latest.turn.id!,
+          )) {
         changed = true;
       }
     }
 
     if (changed) notifyListeners();
     return changed;
+  }
+
+  Future<bool> _cancelSuspendedWorkerTurn({
+    required int groupId,
+    required int turnId,
+  }) async {
+    final turn = await _turns.getTurn(turnId);
+    if (turn == null ||
+        turn.groupId != groupId ||
+        (turn.status != ChatTurnStatus.awaitingUserInteraction &&
+            turn.status != ChatTurnStatus.awaitingToolConfirmation)) {
+      return false;
+    }
+    final updatedCard = await _turns.cancelSuspendedInteractionTurn(
+      turnId,
+      eventRepository: _events,
+    );
+    for (final callback in List.of(_suspendedCancelCallbacks)) {
+      callback(
+        groupId: groupId,
+        turnId: turnId,
+        updatedCard: updatedCard,
+      );
+    }
+    return true;
   }
 
   /// Explicitly retries an interrupted or failed delegated task by user action.
@@ -369,6 +452,7 @@ class AssistantTaskService extends ChangeNotifier {
     String prompt, {
     List<ChatAttachment> attachments = const <ChatAttachment>[],
   }) async {
+    if (_cancelledRequestIds.contains(requestId)) return;
     try {
       await _dispatch(
         groupId: groupId,
@@ -377,6 +461,7 @@ class AssistantTaskService extends ChangeNotifier {
         attachments: attachments,
       );
     } catch (_) {
+      if (_cancelledRequestIds.contains(requestId)) return;
       Logger.w('AssistantTask', 'task.dispatch_failed');
       try {
         await markInterrupted(requestId);

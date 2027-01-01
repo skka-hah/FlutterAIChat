@@ -25,6 +25,7 @@ class DatabaseHelper with LocalChatHistory implements TurnEventReader {
   static final DatabaseHelper _instance = DatabaseHelper._internal();
   final String _databaseName;
   Database? _database;
+  Future<Database>? _openingDatabase;
   bool _ftsTrigramAvailable = false;
 
   factory DatabaseHelper({String databaseName = 'chat_history.db'}) {
@@ -38,11 +39,47 @@ class DatabaseHelper with LocalChatHistory implements TurnEventReader {
 
   DatabaseHelper._named(this._databaseName);
 
-  Future<Database> get database async {
-    if (_database != null) return _database!;
+  Future<Database> get database {
+    final existing = _database;
+    if (existing != null && existing.isOpen) {
+      return Future<Database>.value(existing);
+    }
+    _database = null;
+    final pending = _openingDatabase;
+    if (pending != null) return pending;
     Logger.i(_tag, '初始化数据库...');
-    _database = await _initDatabase();
-    return _database!;
+    late final Future<Database> opening;
+    opening = _initDatabase().then((db) {
+      if (identical(_openingDatabase, opening)) {
+        _database = db;
+        _openingDatabase = null;
+      }
+      return db;
+    }, onError: (Object error, StackTrace stackTrace) {
+      if (identical(_openingDatabase, opening)) {
+        _openingDatabase = null;
+      }
+      Error.throwWithStackTrace(error, stackTrace);
+    });
+    _openingDatabase = opening;
+    return opening;
+  }
+
+  Future<void> close() async {
+    final pending = _openingDatabase;
+    _openingDatabase = null;
+    Database? db = _database;
+    _database = null;
+    if (db == null && pending != null) {
+      try {
+        db = await pending;
+      } catch (_) {
+        return;
+      }
+    }
+    if (db != null && db.isOpen) {
+      await db.close();
+    }
   }
 
   Future<Database> _initDatabase() async {
@@ -64,6 +101,24 @@ class DatabaseHelper with LocalChatHistory implements TurnEventReader {
             'CREATE INDEX IF NOT EXISTS idx_message_attachments_message_id '
             'ON message_attachments(message_id)',
           );
+          final indexedTables = (await db.rawQuery(
+            "SELECT name FROM sqlite_master WHERE type = 'table' "
+            "AND name IN ('chat_turns', 'personal_tasks')",
+          ))
+              .map((row) => row['name'])
+              .toSet();
+          if (indexedTables.contains('chat_turns')) {
+            await db.execute(
+              'CREATE INDEX IF NOT EXISTS idx_chat_turns_group_status '
+              'ON chat_turns(group_id, status)',
+            );
+          }
+          if (indexedTables.contains('personal_tasks')) {
+            await db.execute(
+              'CREATE INDEX IF NOT EXISTS idx_personal_tasks_status_window '
+              'ON personal_tasks(status, expires_at, run_at)',
+            );
+          }
           await _ensureMessageSearchFts(db);
         },
         onCreate: (Database db, int version) async {
@@ -300,6 +355,10 @@ class DatabaseHelper with LocalChatHistory implements TurnEventReader {
       CREATE INDEX idx_chat_events_group_id_created_at
       ON chat_events(group_id, created_at DESC)
     ''');
+    await db.execute('''
+      CREATE INDEX IF NOT EXISTS idx_chat_turns_group_status
+      ON chat_turns(group_id, status)
+    ''');
   }
 
   Future<void> _createPersonalTasksTable(Database db) async {
@@ -323,6 +382,10 @@ class DatabaseHelper with LocalChatHistory implements TurnEventReader {
       )
     ''');
     await _createPersonalTaskRequestIndex(db);
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS idx_personal_tasks_status_window '
+      'ON personal_tasks(status, expires_at, run_at)',
+    );
   }
 
   Future<void> _createPersonalTaskRequestIndex(Database db) => db.execute(
@@ -747,7 +810,7 @@ class DatabaseHelper with LocalChatHistory implements TurnEventReader {
       final db = await database;
       final List<Map<String, dynamic>> maps = await db.query(
         'chat_groups',
-        orderBy: 'last_message_at DESC',
+        orderBy: 'last_message_at DESC, id DESC',
       );
       return List.generate(maps.length, (i) => ChatGroup.fromMap(maps[i]));
     } catch (e) {
@@ -780,7 +843,7 @@ class DatabaseHelper with LocalChatHistory implements TurnEventReader {
       final db = await database;
       final List<Map<String, dynamic>> maps = await db.query(
         'chat_groups',
-        orderBy: 'last_message_at DESC',
+        orderBy: 'last_message_at DESC, id DESC',
         limit: 1,
       );
       if (maps.isEmpty) return null;
@@ -1083,6 +1146,63 @@ class DatabaseHelper with LocalChatHistory implements TurnEventReader {
     }
   }
 
+  /// Atomically increments turn iteration and/or tool call counters in SQL
+  /// without touching status or other columns.
+  Future<void> incrementTurnCounters(
+    int turnId, {
+    int iterationDelta = 0,
+    int toolCallDelta = 0,
+    DateTime? updatedAt,
+  }) async {
+    try {
+      final db = await database;
+      final count = await db.rawUpdate(
+        'UPDATE chat_turns '
+        'SET iteration_count = iteration_count + ?, '
+        'tool_call_count = tool_call_count + ?, '
+        'updated_at = ? '
+        'WHERE id = ?',
+        [
+          iterationDelta,
+          toolCallDelta,
+          (updatedAt ?? DateTime.now()).millisecondsSinceEpoch,
+          turnId,
+        ],
+      );
+      if (count == 0) {
+        throw StateError('Turn $turnId not found');
+      }
+    } catch (e) {
+      Logger.e(_tag, '原子递增 turn 计数失败', e);
+      rethrow;
+    }
+  }
+
+  /// Updates only the specified columns on a turn row so concurrent updates
+  /// to disjoint fields (such as counters vs status) cannot clobber each other.
+  Future<void> updateTurnColumns(
+    int turnId,
+    Map<String, Object?> columns,
+  ) async {
+    if (columns.isEmpty) return;
+    try {
+      final db = await database;
+      final encoded = _encodeTurnMap(Map<String, dynamic>.from(columns));
+      final count = await db.update(
+        'chat_turns',
+        encoded,
+        where: 'id = ?',
+        whereArgs: [turnId],
+      );
+      if (count == 0) {
+        throw StateError('Turn $turnId not found');
+      }
+    } catch (e) {
+      Logger.e(_tag, '按列更新 turn 失败', e);
+      rethrow;
+    }
+  }
+
   @override
   Future<int> insertTurnStep(ChatTurnStep step) async {
     try {
@@ -1256,6 +1376,53 @@ class DatabaseHelper with LocalChatHistory implements TurnEventReader {
       );
     } catch (e) {
       Logger.e(_tag, '插入 event 失败', e);
+      rethrow;
+    }
+  }
+
+  /// Allocates the next per-turn sequence and inserts the event in one SQLite
+  /// transaction so concurrent writers cannot collide on `(turn_id, sequence)`.
+  Future<ChatEvent> appendEventAtomically({
+    required int turnId,
+    required int groupId,
+    required ChatEventType eventType,
+    MessageRole? role,
+    String? status,
+    String? content,
+    Map<String, dynamic>? payloadJson,
+    DateTime? createdAt,
+  }) async {
+    try {
+      final db = await database;
+      return await db.transaction((tx) async {
+        final rows = await tx.rawQuery(
+          'SELECT COALESCE(MAX(sequence), 0) + 1 AS next FROM chat_events WHERE turn_id = ?',
+          [turnId],
+        );
+        final rawNext = rows.isEmpty ? null : rows.first['next'];
+        final sequence = rawNext is int
+            ? rawNext
+            : int.tryParse(rawNext?.toString() ?? '') ?? 1;
+        final event = ChatEvent(
+          turnId: turnId,
+          groupId: groupId,
+          sequence: sequence,
+          eventType: eventType,
+          role: role,
+          status: status,
+          content: content,
+          payloadJson: payloadJson,
+          createdAt: createdAt,
+        );
+        final id = await tx.insert(
+          'chat_events',
+          event.toMap(),
+          conflictAlgorithm: ConflictAlgorithm.abort,
+        );
+        return event.copyWith(id: id);
+      });
+    } catch (e) {
+      Logger.e(_tag, '原子追加 event 失败', e);
       rethrow;
     }
   }
@@ -2107,6 +2274,41 @@ class DatabaseHelper with LocalChatHistory implements TurnEventReader {
     }
   }
 
+  Future<List<ChatMessage>> _hydrateMessageRows(
+    List<Map<String, dynamic>> maps,
+  ) async {
+    if (maps.isEmpty) return const <ChatMessage>[];
+    final baseMessages = maps.map(ChatMessage.fromMap).toList(growable: false);
+    final ids = baseMessages.map((m) => m.id).whereType<int>().toSet();
+    final attachmentsByMessageId = <int, List<ChatAttachment>>{};
+    if (ids.isNotEmpty) {
+      final attachmentRows = await historyAttachmentRows(ids);
+      for (final row in attachmentRows) {
+        final messageId = row['message_id'] as int;
+        (attachmentsByMessageId[messageId] ??= <ChatAttachment>[])
+            .add(ChatAttachment.fromDatabaseMap(row));
+      }
+    }
+    final messages = <ChatMessage>[];
+    for (final message in baseMessages) {
+      final attachments =
+          attachmentsByMessageId[message.id] ?? const <ChatAttachment>[];
+      final nextReferenceJson = <String, dynamic>{
+        ...?message.referenceJson,
+        if (attachments.isNotEmpty)
+          'attachments':
+              attachments.map((attachment) => attachment.toJson()).toList(),
+      };
+      messages.add(
+        message.copyWith(
+          attachments: attachments,
+          referenceJson: nextReferenceJson.isEmpty ? null : nextReferenceJson,
+        ),
+      );
+    }
+    return messages;
+  }
+
   @override
   Future<List<ChatMessage>> getMessagesByGroup(int groupId) async {
     try {
@@ -2115,30 +2317,10 @@ class DatabaseHelper with LocalChatHistory implements TurnEventReader {
         'messages',
         where: 'group_id = ?',
         whereArgs: [groupId],
-        orderBy: 'timestamp DESC',
+        orderBy: 'timestamp DESC, id DESC',
         limit: 20,
       );
-      final messages = <ChatMessage>[];
-      for (final map in maps) {
-        final message = ChatMessage.fromMap(map);
-        final messageId = message.id;
-        final attachments = messageId == null
-            ? const <ChatAttachment>[]
-            : await getMessageAttachments(messageId);
-        final nextReferenceJson = <String, dynamic>{
-          ...?message.referenceJson,
-          if (attachments.isNotEmpty)
-            'attachments':
-                attachments.map((attachment) => attachment.toJson()).toList(),
-        };
-        messages.add(
-          message.copyWith(
-            attachments: attachments,
-            referenceJson: nextReferenceJson.isEmpty ? null : nextReferenceJson,
-          ),
-        );
-      }
-      return messages.reversed.toList();
+      return (await _hydrateMessageRows(maps)).reversed.toList();
     } catch (e) {
       Logger.e(_tag, '获取分组消息失败', e);
       rethrow;
@@ -2157,31 +2339,11 @@ class DatabaseHelper with LocalChatHistory implements TurnEventReader {
         'messages',
         where: 'group_id = ?',
         whereArgs: [groupId],
-        orderBy: 'timestamp DESC',
+        orderBy: 'timestamp DESC, id DESC',
         limit: limit,
         offset: offset,
       );
-      final messages = <ChatMessage>[];
-      for (final map in maps) {
-        final message = ChatMessage.fromMap(map);
-        final messageId = message.id;
-        final attachments = messageId == null
-            ? const <ChatAttachment>[]
-            : await getMessageAttachments(messageId);
-        final nextReferenceJson = <String, dynamic>{
-          ...?message.referenceJson,
-          if (attachments.isNotEmpty)
-            'attachments':
-                attachments.map((attachment) => attachment.toJson()).toList(),
-        };
-        messages.add(
-          message.copyWith(
-            attachments: attachments,
-            referenceJson: nextReferenceJson.isEmpty ? null : nextReferenceJson,
-          ),
-        );
-      }
-      return messages.reversed.toList();
+      return (await _hydrateMessageRows(maps)).reversed.toList();
     } catch (e) {
       Logger.e(_tag, '分页获取分组消息失败', e);
       rethrow;
@@ -2227,7 +2389,7 @@ class DatabaseHelper with LocalChatHistory implements TurnEventReader {
       final db = await database;
       final List<Map<String, dynamic>> maps = await db.query(
         'messages',
-        orderBy: 'timestamp DESC',
+        orderBy: 'timestamp DESC, id DESC',
         limit: 20, // 默认加载最新的20条消息
       );
 
@@ -2251,7 +2413,7 @@ class DatabaseHelper with LocalChatHistory implements TurnEventReader {
       final db = await database;
       final List<Map<String, dynamic>> maps = await db.query(
         'messages',
-        orderBy: 'timestamp DESC',
+        orderBy: 'timestamp DESC, id DESC',
         limit: limit,
         offset: offset,
       );

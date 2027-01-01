@@ -1311,10 +1311,8 @@ class TurnHarness {
         ? null
         : (Map<String, dynamic>.from(decision.providerState)
           ..remove(runtimeKey));
-    if (nextProviderState != null &&
-        runtime is Map &&
-        (runtime[TurnModelBinding.key] is Map || runtime[updatesKey] is Map)) {
-      nextProviderState[runtimeKey] = {
+    if (nextProviderState != null && runtime is Map) {
+      final preservedRuntime = <String, dynamic>{
         if (runtime[TurnModelBinding.key] is Map)
           TurnModelBinding.key: runtime[TurnModelBinding.key],
         if (runtime[updatesKey] is Map) updatesKey: runtime[updatesKey],
@@ -1324,7 +1322,27 @@ class TurnHarness {
         if (runtime[updatesKey] is Map &&
             runtime[ToolFailureGuard.runtimeKey] is Map)
           ToolFailureGuard.runtimeKey: runtime[ToolFailureGuard.runtimeKey],
+        if (runtime['trace_turn_id'] is String &&
+            (runtime['trace_turn_id'] as String).trim().isNotEmpty)
+          'trace_turn_id': runtime['trace_turn_id'],
+        if (runtime['workspace_id'] is String &&
+            (runtime['workspace_id'] as String).trim().isNotEmpty)
+          'workspace_id': runtime['workspace_id'],
+        if (runtime[SessionRuntimeMarkerService.workspaceChangeReminderKey]
+                is String &&
+            (runtime[SessionRuntimeMarkerService.workspaceChangeReminderKey]
+                    as String)
+                .trim()
+                .isNotEmpty)
+          SessionRuntimeMarkerService.workspaceChangeReminderKey:
+              runtime[SessionRuntimeMarkerService.workspaceChangeReminderKey],
+        if (runtime[SkillInvocationGuard.continuationKey] is List)
+          SkillInvocationGuard.continuationKey:
+              runtime[SkillInvocationGuard.continuationKey],
       };
+      if (preservedRuntime.isNotEmpty) {
+        nextProviderState[runtimeKey] = preservedRuntime;
+      }
     }
     final hasChanges = nextProviderStyle != null ||
         nextModelName != null ||

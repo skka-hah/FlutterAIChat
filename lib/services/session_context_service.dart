@@ -524,11 +524,20 @@ class SessionContextService {
       return null;
     }
 
-    final summary = await _summaryService.summarizeHistory(
-      previousSummary: state.activeSnapshot?.summaryText,
-      historicalMessages: sourceMessages,
-      config: await _summaryConfigFor(groupId, config),
-    );
+    final SessionSummaryResult summary;
+    try {
+      summary = await _summaryService.summarizeHistory(
+        previousSummary: state.activeSnapshot?.summaryText,
+        historicalMessages: sourceMessages,
+        config: await _summaryConfigFor(groupId, config),
+      );
+    } catch (error) {
+      Logger.w(
+        _tag,
+        'active turn compaction skipped because summary generation failed: $error',
+      );
+      return null;
+    }
 
     // A continuation has no new user event. Keep a short omitted request in
     // the snapshot itself, without replaying the compacted transcript.
@@ -605,9 +614,9 @@ class SessionContextService {
       for (final update in updates.reversed) {
         // Only whole entries. If the latest correction cannot fit, do not
         // resurrect an older choice by skipping over it.
-        if (update.length >= available) break;
-        available -= estimate(update) + 1;
-        if (available < 0) break;
+        final cost = estimate(update) + 1;
+        if (cost > available) break;
+        available -= cost;
         recent.add(update);
       }
       if (recent.isNotEmpty) {
@@ -723,7 +732,7 @@ class SessionContextService {
   }) async {
     final snapshot = await _snapshotRepository.getLatestByGroup(groupId);
     final currentTurn = await _chatTurnRepository.getTurn(currentTurnId);
-    final runtimeConfig = await _resolveRuntimeConfig(groupId);
+    final runtimeConfig = await _resolveRuntimeConfig(groupId, config: config);
     final modelName = runtimeConfig?.model.trim().isNotEmpty == true
         ? runtimeConfig!.model.trim()
         : _chatService.getModelName(config);
@@ -1356,7 +1365,14 @@ class SessionContextService {
     );
   }
 
-  Future<LLMConfig?> _resolveRuntimeConfig(int groupId) async {
+  Future<LLMConfig?> _resolveRuntimeConfig(
+    int groupId, {
+    ChatConfig? config,
+  }) async {
+    final override = config?.runtimeConfigOverride;
+    if (override != null) {
+      return override;
+    }
     final runtimeConfigRepository = _runtimeConfigRepository;
     final runtimeConfigResolver = _runtimeConfigResolver;
     if (runtimeConfigRepository != null && runtimeConfigResolver != null) {

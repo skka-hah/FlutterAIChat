@@ -534,4 +534,106 @@ void main() {
     expect(scheduledCalls, hasLength(1));
     expect(watchdogCalls, ['ensureWatchdog']);
   });
+
+  test(
+      'failed recurring worker run does not re-publish stale resultTurnId from an earlier success',
+      () async {
+    final messenger =
+        TestWidgetsFlutterBinding.ensureInitialized().defaultBinaryMessenger;
+    const schedulingChannel = PersonalTaskService.platformChannel;
+    final origin = await createPersonalTaskFixtureOrigin(database);
+    final now = DateTime.now();
+    final recurring = await repository.plan(
+      title: '每日推送',
+      prompt: fixturePersonalTaskPrompt,
+      runAt: now.subtract(const Duration(minutes: 1)),
+      expiresAt: now.add(const Duration(hours: 2)),
+      recurrence: PersonalTaskRecurrence.daily,
+      requestId: origin.requestId,
+    );
+
+    final finishedEvents = <({int groupId, int? resultTurnId})>[];
+    var failNext = false;
+    messenger.setMockMethodCallHandler(schedulingChannel, (call) async {
+      if (call.method == 'registerWorkerHost') return null;
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(schedulingChannel, null));
+
+    await registerPersonalTaskWorkerHost(
+      settings: settings,
+      runs: AgentRunManager(maxConcurrentRuns: 1),
+      database: database,
+      createModel: (_) => PersonalTaskFixtureModel(
+        respond: () => failNext
+            ? const ModelTurnDecision(
+                toolCalls: [],
+                assistantMessage: null,
+                diagnosticCode: 'planner_request_failed',
+                providerState: {},
+                isTerminal: true,
+              )
+            : PersonalTaskFixtureModel.terminal,
+      ),
+      onFinished: (groupId, resultTurnId) async {
+        finishedEvents.add((groupId: groupId, resultTurnId: resultTurnId));
+      },
+    );
+
+    Future<Object?> invokeHost(String method, Object? args) async {
+      const codec = StandardMethodCodec();
+      final completer = Completer<ByteData?>();
+      await messenger.handlePlatformMessage(
+        schedulingChannel.name,
+        codec.encodeMethodCall(MethodCall(method, args)),
+        completer.complete,
+      );
+      final reply = await completer.future;
+      return reply == null ? null : codec.decodeEnvelope(reply);
+    }
+
+    // Revision 1 succeeds and publishes its new resultTurnId.
+    expect(
+      await invokeHost('executeScheduled', {
+        'id': recurring.id,
+        'revision': recurring.revision,
+        'retried': false,
+      }),
+      'success',
+    );
+    final afterFirst = (await repository.get(recurring.id))!;
+    expect(afterFirst.revision, recurring.revision + 1);
+    expect(afterFirst.resultTurnId, isNotNull);
+    expect(finishedEvents, hasLength(1));
+    expect(finishedEvents.single.groupId, origin.groupId);
+    expect(finishedEvents.single.resultTurnId, afterFirst.resultTurnId);
+
+    // Move revision 2 into the current window, then fail execution.
+    final db = await database.database;
+    await db.update(
+      'personal_tasks',
+      {
+        'run_at': now.subtract(const Duration(seconds: 5)).millisecondsSinceEpoch,
+        'expires_at': now.add(const Duration(hours: 2)).millisecondsSinceEpoch,
+      },
+      where: 'id = ?',
+      whereArgs: [recurring.id],
+    );
+    failNext = true;
+    expect(
+      await invokeHost('executeScheduled', {
+        'id': recurring.id,
+        'revision': afterFirst.revision,
+        'retried': false,
+      }),
+      'success',
+    );
+
+    final afterSecond = (await repository.get(recurring.id))!;
+    expect(afterSecond.revision, afterFirst.revision + 1);
+    expect(afterSecond.failureCode, isNotNull);
+    expect(finishedEvents, hasLength(2));
+    expect(finishedEvents.last.groupId, origin.groupId);
+    expect(finishedEvents.last.resultTurnId, isNull);
+  });
 }

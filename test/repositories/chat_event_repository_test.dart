@@ -207,5 +207,43 @@ void main() {
 
       await storage.deleteGroup(groupId);
     });
+
+    test(
+        'separate ChatEventRepository instances on the same DatabaseHelper allocate unique sequences atomically',
+        () async {
+      final storage = DatabaseHelper(
+        databaseName:
+            'chat_event_repo_two_instances_${DateTime.now().microsecondsSinceEpoch}.db',
+      );
+      addTearDown(storage.close);
+      final turnRepository = ChatTurnRepository(storage);
+      final repoA = ChatEventRepository(storage);
+      final repoB = ChatEventRepository(storage);
+      final groupId = await storage.insertGroup(ChatGroup(title: 'two repos'));
+      final turnId = await turnRepository.createTurn(ChatTurn(
+        groupId: groupId,
+        status: ChatTurnStatus.running,
+        userInput: 'parallel events across instances',
+      ));
+
+      await Future.wait([
+        for (var i = 0; i < 4; i++)
+          repoA.appendToolResult(
+            turnId: turnId,
+            groupId: groupId,
+            content: 'a-$i',
+          ),
+        for (var i = 0; i < 4; i++)
+          repoB.appendToolResult(
+            turnId: turnId,
+            groupId: groupId,
+            content: 'b-$i',
+          ),
+      ]);
+
+      final stored = await repoA.listEventsByTurn(turnId);
+      expect(stored, hasLength(8));
+      expect(stored.map((e) => e.sequence).toList(), [1, 2, 3, 4, 5, 6, 7, 8]);
+    });
   });
 }

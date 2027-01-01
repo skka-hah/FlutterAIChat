@@ -365,7 +365,10 @@ class AppSettingsRepository {
     final raw = _preferences.getString(_selectionJsonKey);
     if (raw == null || raw.trim().isEmpty) {
       final normalized = await _normalizeSelection(const LlmSelectionState());
-      await _writeSelection(normalized);
+      if (normalized.selectedProviderId != null ||
+          normalized.selectedModelId != null) {
+        await _writeSelection(normalized);
+      }
       return normalized;
     }
 
@@ -376,10 +379,12 @@ class AppSettingsRepository {
       return normalized;
     }
 
-    final normalized = await _normalizeSelection(
-      LlmSelectionState.fromJson(decoded),
-    );
-    await _writeSelection(normalized);
+    final stored = LlmSelectionState.fromJson(decoded);
+    final normalized = await _normalizeSelection(stored);
+    if (normalized.selectedProviderId != stored.selectedProviderId ||
+        normalized.selectedModelId != stored.selectedModelId) {
+      await _writeSelection(normalized);
+    }
     return normalized;
   }
 
@@ -411,47 +416,49 @@ class AppSettingsRepository {
     required String providerId,
     required String modelId,
     required bool supportsImageInput,
-  }) async {
-    final raw = _preferences.getString(_runtimeImageInputSupportKey);
-    final nextMap = <String, dynamic>{};
-    if (raw != null && raw.trim().isNotEmpty) {
-      final decoded = jsonDecode(raw);
-      if (decoded is Map<String, dynamic>) {
-        nextMap.addAll(decoded);
-      }
-    }
-    nextMap[_runtimeImageInputSupportEntryKey(
-      providerId: providerId,
-      modelId: modelId,
-    )] = supportsImageInput;
-    await _preferences.setString(
-      _runtimeImageInputSupportKey,
-      jsonEncode(nextMap),
-    );
-  }
+  }) =>
+      _writes.run(() async {
+        final raw = _preferences.getString(_runtimeImageInputSupportKey);
+        final nextMap = <String, dynamic>{};
+        if (raw != null && raw.trim().isNotEmpty) {
+          final decoded = jsonDecode(raw);
+          if (decoded is Map<String, dynamic>) {
+            nextMap.addAll(decoded);
+          }
+        }
+        nextMap[_runtimeImageInputSupportEntryKey(
+          providerId: providerId,
+          modelId: modelId,
+        )] = supportsImageInput;
+        await _preferences.setString(
+          _runtimeImageInputSupportKey,
+          jsonEncode(nextMap),
+        );
+      });
 
   Future<void> saveModelCapabilityCache(
     ResolvedModelCapability capability,
-  ) async {
-    final raw = _preferences.getString(_modelCapabilityCacheKey);
-    final nextMap = <String, dynamic>{};
-    if (raw != null && raw.trim().isNotEmpty) {
-      final decoded = jsonDecode(raw);
-      if (decoded is Map<String, dynamic>) {
-        nextMap.addAll(decoded);
-      }
-    }
-    nextMap[_modelCapabilityCacheEntryKey(
-      providerId: capability.providerId,
-      providerStyle: capability.providerStyle,
-      baseUrlFingerprint: capability.baseUrlFingerprint,
-      modelId: capability.modelId,
-    )] = capability.toJson();
-    await _preferences.setString(
-      _modelCapabilityCacheKey,
-      jsonEncode(nextMap),
-    );
-  }
+  ) =>
+      _writes.run(() async {
+        final raw = _preferences.getString(_modelCapabilityCacheKey);
+        final nextMap = <String, dynamic>{};
+        if (raw != null && raw.trim().isNotEmpty) {
+          final decoded = jsonDecode(raw);
+          if (decoded is Map<String, dynamic>) {
+            nextMap.addAll(decoded);
+          }
+        }
+        nextMap[_modelCapabilityCacheEntryKey(
+          providerId: capability.providerId,
+          providerStyle: capability.providerStyle,
+          baseUrlFingerprint: capability.baseUrlFingerprint,
+          modelId: capability.modelId,
+        )] = capability.toJson();
+        await _preferences.setString(
+          _modelCapabilityCacheKey,
+          jsonEncode(nextMap),
+        );
+      });
 
   Future<ResolvedModelCapability?> getModelCapabilityCache({
     required String providerId,

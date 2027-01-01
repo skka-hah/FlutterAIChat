@@ -312,6 +312,7 @@ class DefaultChatSessionCoordinator implements ChatSessionCoordinator {
       final group = await dbHelper.getGroupById(id);
       await dbHelper.deleteGroup(id);
       removed = true;
+      _ref.read(assistantTaskServiceProvider)?.onGroupDeleted(id);
       if (group?.isLocal == true) {
         _ref.read(inAppTaskNoticesProvider.notifier).removeForGroup(id);
       }

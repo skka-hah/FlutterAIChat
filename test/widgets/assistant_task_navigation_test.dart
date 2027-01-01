@@ -498,6 +498,20 @@ class _ServiceStub extends ChangeNotifier implements AssistantTaskService {
   bool isWorkerGroup(int groupId) => workerGroupIds.contains(groupId);
 
   @override
+  VoidCallback registerCancellationHooks({
+    void Function({
+      required int groupId,
+      required int turnId,
+      ChatMessage? updatedCard,
+    })? onSuspendedTurnCancelled,
+    void Function({
+      required int groupId,
+      required int requestId,
+    })? onQueuedRequestCancelled,
+  }) =>
+      () {};
+
+  @override
   Object? noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 

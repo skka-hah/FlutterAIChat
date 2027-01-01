@@ -493,15 +493,18 @@ Future<void> runPersonalTaskWorker({
 Future<void> registerPersonalTaskWorkerHost({
   required AppSettingsRepository settings,
   required AgentRunManager runs,
+  DatabaseHelper? database,
+  BaseLLM Function(LLMConfig)? createModel,
   Future<void> Function(int groupId, int? resultTurnId)? onFinished,
 }) async {
   const channel = PersonalTaskService.platformChannel;
-  final repository = PersonalTaskRepository(DatabaseHelper());
+  final repository = PersonalTaskRepository(database ?? DatabaseHelper());
   final service = PersonalTaskService(repository: repository);
   final worker = PersonalTaskWorker(
     repository: repository,
     settings: settings,
     runs: runs,
+    createModel: createModel,
   );
   final releaseColdSlot = Completer<AgentRunOutcome>();
   AgentRun? coldReservation;
@@ -519,7 +522,14 @@ Future<void> registerPersonalTaskWorkerHost({
           (task.revision == revision ||
               (task.recurrence.isRecurring && task.revision == revision + 1));
       if (matchesRun && groupId != null) {
-        await onFinished(groupId, task.resultTurnId);
+        final publishedThisRun = task.failureCode == null &&
+            ((!task.recurrence.isRecurring &&
+                    task.revision == revision &&
+                    task.status == PersonalTaskStatus.completed) ||
+                (task.recurrence.isRecurring &&
+                    task.revision == revision + 1 &&
+                    task.status == PersonalTaskStatus.planned));
+        await onFinished(groupId, publishedThisRun ? task.resultTurnId : null);
       }
     } catch (_) {
       Logger.w('PersonalTask', 'task.refresh_failed');

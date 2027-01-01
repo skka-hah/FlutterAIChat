@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import '../database/database_helper.dart';
 import '../models/agent/chat_turn_step.dart';
 import '../models/chat/chat_attachment.dart';
 import '../models/chat/send_message_request.dart';
@@ -13,12 +14,32 @@ import '../models/tool/tool_invocation.dart';
 import '../services/question_checkpoint.dart';
 import '../storage/chat_storage.dart';
 import '../storage/local_chat_history.dart';
+import '../storage/web_chat_storage.dart';
+import 'chat_event_repository.dart';
 import 'chat_recovery_repository.dart';
 
 class ChatTurnRepository {
+  static final _turnLocksByStorage = Expando<Map<int, Future<void>>>();
   final ChatStorage _storage;
 
   ChatTurnRepository(this._storage);
+
+  Map<int, Future<void>> get _turnLocks =>
+      _turnLocksByStorage[_storage] ??= <int, Future<void>>{};
+
+  Future<T> _withTurnLock<T>(int turnId, Future<T> Function() action) {
+    final locks = _turnLocks;
+    final previous = locks[turnId] ?? Future<void>.value();
+    final result = previous.then((_) => action());
+    final tail = result.then<void>((_) {}, onError: (_) {});
+    locks[turnId] = tail;
+    tail.whenComplete(() {
+      if (identical(locks[turnId], tail)) {
+        locks.remove(turnId);
+      }
+    });
+    return result;
+  }
 
   /// Settles executions left running by a prior app process at bootstrap.
   Future<List<ChatTurn>> interruptAbandonedTurns({
@@ -571,122 +592,463 @@ class ChatTurnRepository {
     return _storage.getTurnsByGroup(groupId);
   }
 
-  Future<void> incrementIteration(int turnId) async {
-    final turn = await _requireTurn(turnId);
-    await _storage.updateTurn(
-      turn.copyWith(
-        iterationCount: turn.iterationCount + 1,
-        updatedAt: DateTime.now(),
-      ),
-    );
-  }
+  Future<void> incrementIteration(int turnId) => _withTurnLock(turnId, () async {
+        final now = DateTime.now();
+        final storage = _storage;
+        if (storage is DatabaseHelper) {
+          await storage.incrementTurnCounters(
+            turnId,
+            iterationDelta: 1,
+            updatedAt: now,
+          );
+          return;
+        }
+        if (storage is WebChatStorage) {
+          await storage.updateTurnAtomically(
+            turnId,
+            (turn) => turn.copyWith(
+              iterationCount: turn.iterationCount + 1,
+              updatedAt: now,
+            ),
+          );
+          return;
+        }
+        final turn = await _requireTurn(turnId);
+        await storage.updateTurn(
+          turn.copyWith(
+            iterationCount: turn.iterationCount + 1,
+            updatedAt: now,
+          ),
+        );
+      });
 
-  Future<void> incrementToolCallCount(int turnId, {int by = 1}) async {
-    final turn = await _requireTurn(turnId);
-    await _storage.updateTurn(
-      turn.copyWith(
-        toolCallCount: turn.toolCallCount + by,
-        updatedAt: DateTime.now(),
-      ),
-    );
-  }
+  Future<void> incrementToolCallCount(int turnId, {int by = 1}) =>
+      _withTurnLock(turnId, () async {
+        final now = DateTime.now();
+        final storage = _storage;
+        if (storage is DatabaseHelper) {
+          await storage.incrementTurnCounters(
+            turnId,
+            toolCallDelta: by,
+            updatedAt: now,
+          );
+          return;
+        }
+        if (storage is WebChatStorage) {
+          await storage.updateTurnAtomically(
+            turnId,
+            (turn) => turn.copyWith(
+              toolCallCount: turn.toolCallCount + by,
+              updatedAt: now,
+            ),
+          );
+          return;
+        }
+        final turn = await _requireTurn(turnId);
+        await storage.updateTurn(
+          turn.copyWith(
+            toolCallCount: turn.toolCallCount + by,
+            updatedAt: now,
+          ),
+        );
+      });
 
   Future<void> updateRuntimeState(
     int turnId, {
     ChatTurnProviderStyle? providerStyle,
     String? modelName,
     Map<String, dynamic>? providerStateJson,
-  }) async {
-    final turn = await _requireTurn(turnId);
-    await _storage.updateTurn(
-      turn.copyWith(
-        providerStyle: providerStyle ?? turn.providerStyle,
-        modelName: modelName ?? turn.modelName,
-        providerStateJson: providerStateJson ?? turn.providerStateJson,
-        updatedAt: DateTime.now(),
-      ),
-    );
-  }
+  }) =>
+      _withTurnLock(turnId, () async {
+        final now = DateTime.now();
+        final storage = _storage;
+        if (storage is DatabaseHelper) {
+          await storage.updateTurnColumns(turnId, {
+            if (providerStyle != null) 'provider_style': providerStyle.name,
+            if (modelName != null) 'model_name': modelName,
+            if (providerStateJson != null)
+              'provider_state_json': providerStateJson,
+            'updated_at': now.millisecondsSinceEpoch,
+          });
+          return;
+        }
+        if (storage is WebChatStorage) {
+          await storage.updateTurnAtomically(
+            turnId,
+            (turn) => turn.copyWith(
+              providerStyle: providerStyle ?? turn.providerStyle,
+              modelName: modelName ?? turn.modelName,
+              providerStateJson: providerStateJson ?? turn.providerStateJson,
+              updatedAt: now,
+            ),
+          );
+          return;
+        }
+        final turn = await _requireTurn(turnId);
+        await storage.updateTurn(
+          turn.copyWith(
+            providerStyle: providerStyle ?? turn.providerStyle,
+            modelName: modelName ?? turn.modelName,
+            providerStateJson: providerStateJson ?? turn.providerStateJson,
+            updatedAt: now,
+          ),
+        );
+      });
 
-  Future<void> markAwaitingToolConfirmation(int turnId) async {
-    final turn = await _requireTurn(turnId);
-    await _storage.updateTurn(
-      turn.copyWith(
-        status: ChatTurnStatus.awaitingToolConfirmation,
-        updatedAt: DateTime.now(),
-      ),
-    );
-  }
+  Future<void> markAwaitingToolConfirmation(int turnId) =>
+      _updateStatus(turnId, ChatTurnStatus.awaitingToolConfirmation);
 
-  Future<void> markAwaitingUserInteraction(int turnId) async {
-    final turn = await _requireTurn(turnId);
-    await _storage.updateTurn(
-      turn.copyWith(
-        status: ChatTurnStatus.awaitingUserInteraction,
-        updatedAt: DateTime.now(),
-      ),
-    );
-  }
+  Future<void> markAwaitingUserInteraction(int turnId) =>
+      _updateStatus(turnId, ChatTurnStatus.awaitingUserInteraction);
 
-  Future<void> markRunning(int turnId) async {
-    final turn = await _requireTurn(turnId);
-    await _storage.updateTurn(
-      turn.copyWith(
-        status: ChatTurnStatus.running,
-        updatedAt: DateTime.now(),
-      ),
-    );
-  }
+  Future<void> markRunning(int turnId) =>
+      _updateStatus(turnId, ChatTurnStatus.running);
 
-  Future<void> markCancelled(int turnId, {String? stopReason}) async {
-    final turn = await _requireTurn(turnId);
-    await _storage.updateTurn(
-      turn.copyWith(
-        status: ChatTurnStatus.cancelled,
-        stopReason: stopReason ?? turn.stopReason,
-        completedAt: DateTime.now(),
-        updatedAt: DateTime.now(),
-      ),
-    );
-  }
+  Future<void> _updateStatus(int turnId, ChatTurnStatus status) =>
+      _withTurnLock(turnId, () async {
+        final now = DateTime.now();
+        final storage = _storage;
+        if (storage is DatabaseHelper) {
+          await storage.updateTurnColumns(turnId, {
+            'status': status.name,
+            'updated_at': now.millisecondsSinceEpoch,
+          });
+          return;
+        }
+        if (storage is WebChatStorage) {
+          await storage.updateTurnAtomically(
+            turnId,
+            (turn) => turn.copyWith(status: status, updatedAt: now),
+          );
+          return;
+        }
+        final turn = await _requireTurn(turnId);
+        await storage.updateTurn(
+          turn.copyWith(status: status, updatedAt: now),
+        );
+      });
 
-  Future<void> incrementIterationAndToolCount(int turnId) async {
-    final turn = await _requireTurn(turnId);
-    await _storage.updateTurn(
-      turn.copyWith(
-        iterationCount: turn.iterationCount + 1,
-        toolCallCount: turn.toolCallCount + 1,
-        updatedAt: DateTime.now(),
-      ),
-    );
-  }
+  Future<void> markCancelled(int turnId, {String? stopReason}) =>
+      _withTurnLock(turnId, () async {
+        final now = DateTime.now();
+        final storage = _storage;
+        if (storage is DatabaseHelper) {
+          final nowMs = now.millisecondsSinceEpoch;
+          await storage.updateTurnColumns(turnId, {
+            'status': ChatTurnStatus.cancelled.name,
+            if (stopReason != null) 'stop_reason': stopReason,
+            'completed_at': nowMs,
+            'updated_at': nowMs,
+          });
+          return;
+        }
+        if (storage is WebChatStorage) {
+          await storage.updateTurnAtomically(
+            turnId,
+            (turn) => turn.copyWith(
+              status: ChatTurnStatus.cancelled,
+              stopReason: stopReason ?? turn.stopReason,
+              completedAt: now,
+              updatedAt: now,
+            ),
+          );
+          return;
+        }
+        final turn = await _requireTurn(turnId);
+        await storage.updateTurn(
+          turn.copyWith(
+            status: ChatTurnStatus.cancelled,
+            stopReason: stopReason ?? turn.stopReason,
+            completedAt: now,
+            updatedAt: now,
+          ),
+        );
+      });
+
+  Future<void> incrementIterationAndToolCount(int turnId) =>
+      _withTurnLock(turnId, () async {
+        final now = DateTime.now();
+        final storage = _storage;
+        if (storage is DatabaseHelper) {
+          await storage.incrementTurnCounters(
+            turnId,
+            iterationDelta: 1,
+            toolCallDelta: 1,
+            updatedAt: now,
+          );
+          return;
+        }
+        if (storage is WebChatStorage) {
+          await storage.updateTurnAtomically(
+            turnId,
+            (turn) => turn.copyWith(
+              iterationCount: turn.iterationCount + 1,
+              toolCallCount: turn.toolCallCount + 1,
+              updatedAt: now,
+            ),
+          );
+          return;
+        }
+        final turn = await _requireTurn(turnId);
+        await storage.updateTurn(
+          turn.copyWith(
+            iterationCount: turn.iterationCount + 1,
+            toolCallCount: turn.toolCallCount + 1,
+            updatedAt: now,
+          ),
+        );
+      });
 
   Future<void> markCompleted(
     int turnId, {
     String? stopReason,
     String? finalResponseText,
+  }) =>
+      _withTurnLock(turnId, () async {
+        final now = DateTime.now();
+        final storage = _storage;
+        if (storage is DatabaseHelper) {
+          final nowMs = now.millisecondsSinceEpoch;
+          await storage.updateTurnColumns(turnId, {
+            'status': ChatTurnStatus.completed.name,
+            if (stopReason != null) 'stop_reason': stopReason,
+            if (finalResponseText != null)
+              'final_response_text': finalResponseText,
+            'completed_at': nowMs,
+            'updated_at': nowMs,
+          });
+          return;
+        }
+        if (storage is WebChatStorage) {
+          await storage.updateTurnAtomically(
+            turnId,
+            (turn) => turn.copyWith(
+              status: ChatTurnStatus.completed,
+              stopReason: stopReason ?? turn.stopReason,
+              finalResponseText: finalResponseText ?? turn.finalResponseText,
+              completedAt: now,
+              updatedAt: now,
+            ),
+          );
+          return;
+        }
+        final turn = await _requireTurn(turnId);
+        await storage.updateTurn(
+          turn.copyWith(
+            status: ChatTurnStatus.completed,
+            stopReason: stopReason ?? turn.stopReason,
+            finalResponseText: finalResponseText ?? turn.finalResponseText,
+            completedAt: now,
+            updatedAt: now,
+          ),
+        );
+      });
+
+  Future<void> markFailed(int turnId, {String? errorMessage}) =>
+      _withTurnLock(turnId, () async {
+        final now = DateTime.now();
+        final storage = _storage;
+        if (storage is DatabaseHelper) {
+          await storage.updateTurnColumns(turnId, {
+            'status': ChatTurnStatus.failed.name,
+            if (errorMessage != null) 'error_message': errorMessage,
+            'updated_at': now.millisecondsSinceEpoch,
+          });
+          return;
+        }
+        if (storage is WebChatStorage) {
+          await storage.updateTurnAtomically(
+            turnId,
+            (turn) => turn.copyWith(
+              status: ChatTurnStatus.failed,
+              errorMessage: errorMessage ?? turn.errorMessage,
+              updatedAt: now,
+            ),
+          );
+          return;
+        }
+        final turn = await _requireTurn(turnId);
+        await storage.updateTurn(
+          turn.copyWith(
+            status: ChatTurnStatus.failed,
+            errorMessage: errorMessage ?? turn.errorMessage,
+            updatedAt: now,
+          ),
+        );
+      });
+
+  /// Settles a suspended confirmation or question turn: resolves pending steps,
+  /// appends `tool_cancelled` transcript event(s), updates any persisted prompt
+  /// card, and marks the turn cancelled. Returns the updated card if found.
+  Future<ChatMessage?> cancelSuspendedInteractionTurn(
+    int turnId, {
+    ChatEventRepository? eventRepository,
   }) async {
-    final turn = await _requireTurn(turnId);
-    await _storage.updateTurn(
-      turn.copyWith(
-        status: ChatTurnStatus.completed,
-        stopReason: stopReason ?? turn.stopReason,
-        finalResponseText: finalResponseText ?? turn.finalResponseText,
-        completedAt: DateTime.now(),
-        updatedAt: DateTime.now(),
-      ),
-    );
+    final turn = await _storage.getTurn(turnId);
+    if (turn == null) return null;
+    final isQuestion = turn.status == ChatTurnStatus.awaitingUserInteraction;
+    final isConfirmation =
+        turn.status == ChatTurnStatus.awaitingToolConfirmation;
+    if (!isQuestion && !isConfirmation) return null;
+
+    final card =
+        await _findSuspendedInteractionCard(turn, isQuestion: isQuestion);
+    final events = eventRepository ?? ChatEventRepository(_storage);
+    final steps = await _storage.getTurnSteps(turnId);
+    final pendingSteps = steps
+        .where((step) =>
+            step.status == ChatTurnStepStatus.planned ||
+            step.status == ChatTurnStepStatus.running)
+        .toList(growable: false);
+    final now = DateTime.now();
+    final summaryText = isQuestion ? '已结束本轮问答' : '已取消工具执行';
+    int? lastCheckpointStepId;
+    for (final step in pendingSteps) {
+      if (step.id != null) {
+        lastCheckpointStepId = step.id;
+        await _storage.updateTurnStep(
+          step.copyWith(
+            status: ChatTurnStepStatus.skipped,
+            errorCode: 'tool_cancelled',
+            resultSummary: summaryText,
+            updatedAt: now,
+            completedAt: now,
+          ),
+        );
+      }
+      final result = ToolResult(
+        toolName: step.toolName,
+        status: ToolExecutionStatus.failure,
+        summary: summaryText,
+        errorMessage: 'tool_cancelled',
+        providerCallId: step.providerCallId,
+      );
+      await events.appendToolError(
+        turnId: turnId,
+        groupId: turn.groupId,
+        content: result.summary,
+        errorCode: 'tool_cancelled',
+        payloadJson: {
+          ...result.toJson(),
+          if (step.id != null) 'stepId': step.id,
+          if ((step.providerCallId ?? '').trim().isNotEmpty)
+            'providerCallId': step.providerCallId!.trim(),
+        },
+      );
+    }
+    if (pendingSteps.isEmpty) {
+      final result = ToolResult(
+        toolName: isQuestion ? 'ask_user_question' : 'tool',
+        status: ToolExecutionStatus.failure,
+        summary: summaryText,
+        errorMessage: 'tool_cancelled',
+      );
+      await events.appendToolError(
+        turnId: turnId,
+        groupId: turn.groupId,
+        content: result.summary,
+        errorCode: 'tool_cancelled',
+        payloadJson: result.toJson(),
+      );
+    } else if (lastCheckpointStepId != null) {
+      final checkpointIndex =
+          steps.indexWhere((step) => step.id == lastCheckpointStepId);
+      if (checkpointIndex >= 0) {
+        for (final step in steps.skip(checkpointIndex + 1)) {
+          if (step.status != ChatTurnStepStatus.skipped ||
+              step.errorCode != 'tool_not_executed') {
+            break;
+          }
+          final deferred = ToolResult(
+            toolName: step.toolName,
+            status: ToolExecutionStatus.failure,
+            summary: step.resultSummary,
+            errorMessage: step.errorCode,
+            data: step.resultJson,
+            providerCallId: step.providerCallId,
+          );
+          await events.appendToolError(
+            turnId: turnId,
+            groupId: turn.groupId,
+            content: deferred.summary,
+            errorCode: deferred.errorMessage,
+            payloadJson: {
+              ...deferred.toJson(),
+              if (step.id != null) 'stepId': step.id,
+            },
+          );
+        }
+      }
+    }
+
+    ChatMessage? updatedCard;
+    if (card?.id != null) {
+      if (isQuestion) {
+        updatedCard = card!.copyWith(
+          text: '已结束本轮问答',
+          status: MessageStatus.interrupted,
+          contentType: MessageContentType.plainText,
+          payloadJson: {
+            'agentTurnId': turnId,
+            'status': 'cancelled',
+          },
+        );
+      } else {
+        final payload = card!.payloadJson ?? const <String, dynamic>{};
+        updatedCard = card.copyWith(
+          text: '已取消工具执行',
+          contentType: MessageContentType.toolInvocation,
+          payloadJson: {
+            ...payload,
+            'status': ToolInvocationStatus.cancelled.name,
+            'requiresConfirmation': false,
+            'summary': '已取消工具执行',
+          },
+        );
+      }
+      await _storage.updateStructuredMessage(
+        card.id!,
+        text: updatedCard.text,
+        status: updatedCard.status,
+        contentType: updatedCard.contentType,
+        payloadJson: jsonEncode(updatedCard.payloadJson),
+      );
+    }
+
+    await markCancelled(turnId, stopReason: 'cancelled_by_user');
+    return updatedCard;
   }
 
-  Future<void> markFailed(int turnId, {String? errorMessage}) async {
-    final turn = await _requireTurn(turnId);
-    await _storage.updateTurn(
-      turn.copyWith(
-        status: ChatTurnStatus.failed,
-        errorMessage: errorMessage ?? turn.errorMessage,
-        updatedAt: DateTime.now(),
-      ),
-    );
+  Future<ChatMessage?> _findSuspendedInteractionCard(
+    ChatTurn turn, {
+    required bool isQuestion,
+  }) async {
+    final pending = await _pendingInteraction(turn);
+    if (pending?.id != null) return pending;
+    final messages = await _storage.getMessagesByGroup(turn.groupId);
+    for (final message in messages.reversed) {
+      final payload = message.payloadJson;
+      if (message.id == null ||
+          !message.isAssistant ||
+          payload?['agentTurnId'] != turn.id) {
+        continue;
+      }
+      if (isQuestion) {
+        if (message.contentType == MessageContentType.askUserQuestionPrompt &&
+            payload?['status'] != 'cancelled' &&
+            payload?['status'] != 'submitted') {
+          return message;
+        }
+      } else {
+        if ((message.contentType == MessageContentType.actionConfirmation ||
+                message.contentType == MessageContentType.toolInvocation) &&
+            payload?['status'] ==
+                ToolInvocationStatus.awaitingConfirmation.name) {
+          return message;
+        }
+      }
+    }
+    return null;
   }
 
   Future<ChatTurn> _requireTurn(int turnId) async {

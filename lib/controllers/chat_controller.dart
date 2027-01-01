@@ -373,8 +373,11 @@ class ChatController {
     if (groupId == null || currentGroup?.isLocal != true) {
       throw StateError('current_group_missing');
     }
+    if (_ref.read(agentRunManagerProvider).mainTurnForGroup(groupId) != null) {
+      throw StateError('active_turn_in_progress');
+    }
 
-    _ref.read(selectedChatSendNotifierProvider).update(
+    _ref.read(chatSendStateForGroupProvider(groupId).notifier).update(
           phase: ChatSendPhase.preparing,
           isGenerating: false,
           statusText: '正在压缩历史上下文',
@@ -385,16 +388,20 @@ class ChatController {
           .compactCompletedHistoryForGroup(
             groupId: groupId,
           );
-      if (result.didCompactHistory) {
+      if (result.didCompactHistory &&
+          _ref.read(currentGroupProvider)?.id == groupId) {
         await _sessionCoordinator.loadMessages();
       }
       return result;
     } finally {
-      _ref.read(selectedChatSendNotifierProvider).update(
-            phase: ChatSendPhase.idle,
-            isGenerating: false,
-            clearStatusText: true,
-          );
+      if (_ref.read(agentRunManagerProvider).mainTurnForGroup(groupId) ==
+          null) {
+        _ref.read(chatSendStateForGroupProvider(groupId).notifier).update(
+              phase: ChatSendPhase.idle,
+              isGenerating: false,
+              clearStatusText: true,
+            );
+      }
     }
   }
 

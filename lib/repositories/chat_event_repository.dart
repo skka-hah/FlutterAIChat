@@ -1,3 +1,4 @@
+import '../database/database_helper.dart';
 import '../models/chat_event.dart';
 import '../models/chat/chat_attachment.dart';
 import '../models/chat_message.dart';
@@ -7,14 +8,18 @@ import '../models/interaction/ask_user_question_response.dart';
 import '../models/tool/tool_invocation.dart';
 import '../storage/chat_storage.dart';
 import '../storage/turn_event_reader.dart';
+import '../storage/web_chat_storage.dart';
 import '../utils/logger.dart';
 
 class ChatEventRepository {
   static const _tag = 'ChatEventRepository';
+  static final _turnLocksByStorage = Expando<Map<int, Future<void>>>();
   final ChatStorage _storage;
-  final Map<int, Future<void>> _turnLocks = {};
 
   ChatEventRepository(this._storage);
+
+  Map<int, Future<void>> get _turnLocks =>
+      _turnLocksByStorage[_storage] ??= <int, Future<void>>{};
 
   Future<T> _withTurnLock<T>(int turnId, Future<T> Function() action) {
     final previous = _turnLocks[turnId] ?? Future<void>.value();
@@ -381,7 +386,30 @@ class ChatEventRepository {
     Map<String, dynamic>? payloadJson,
   }) {
     return _withTurnLock(turnId, () async {
-      final sequence = await _storage.getNextEventSequence(turnId);
+      final storage = _storage;
+      if (storage is DatabaseHelper) {
+        return storage.appendEventAtomically(
+          turnId: turnId,
+          groupId: groupId,
+          eventType: eventType,
+          role: role,
+          status: status,
+          content: content,
+          payloadJson: payloadJson,
+        );
+      }
+      if (storage is WebChatStorage) {
+        return storage.appendEventAtomically(
+          turnId: turnId,
+          groupId: groupId,
+          eventType: eventType,
+          role: role,
+          status: status,
+          content: content,
+          payloadJson: payloadJson,
+        );
+      }
+      final sequence = await storage.getNextEventSequence(turnId);
       final event = ChatEvent(
         turnId: turnId,
         groupId: groupId,
@@ -392,7 +420,7 @@ class ChatEventRepository {
         content: content,
         payloadJson: payloadJson,
       );
-      final id = await _storage.insertEvent(event);
+      final id = await storage.insertEvent(event);
       return event.copyWith(id: id);
     });
   }

@@ -41,6 +41,7 @@ class PersonalTaskService {
   // Chat and the task page have separate service instances but share one
   // Android scheduler. WorkManager also keeps unique work across restarts.
   static final _submissions = <(MethodChannel, int, int), Future<void>>{};
+  static int _catchUpNonce = 0;
   static AppLifecycleListener? _lifecycleListener;
   static DateTime? _lastForegroundRecoveryAt;
   static const _foregroundRecoveryThrottle = Duration(seconds: 30);
@@ -245,6 +246,15 @@ class PersonalTaskService {
     if (!task.canCatchUpNow) {
       throw StateError('当前任务不需要补跑');
     }
+    String? catchUpRequestId;
+    if (task.fromChat) {
+      final prefix = await _repository.chatOriginPrefixForTask(task.id);
+      if (prefix == null) {
+        throw StateError('原对话已不可用，无法补跑该任务');
+      }
+      catchUpRequestId =
+          '$prefix:catchup:${DateTime.now().microsecondsSinceEpoch}_${++_catchUpNonce}';
+    }
     const suffix = '（补跑）';
     final baseTitle = task.title.trim();
     final catchUpTitle = baseTitle.endsWith(suffix)
@@ -257,7 +267,8 @@ class PersonalTaskService {
       prompt: task.prompt,
       runAt: DateTime.now(),
       recurrence: PersonalTaskRecurrence.once,
-      model: task.model,
+      model: task.fromChat ? null : task.model,
+      requestId: catchUpRequestId,
     );
     if (task.status == PersonalTaskStatus.planned &&
         task.recurrence.isRecurring &&

@@ -31,7 +31,8 @@ class PersonalTaskRepository {
     LEFT JOIN chat_turn_steps source ON source.id = CAST(
       substr(task.request_key, instr(task.request_key, ':') + 1) AS INTEGER)
       AND source.turn_id = origin.id AND source.tool_name = 'create_personal_task'
-      AND task.request_key = origin.id || ':' || source.id
+      AND (task.request_key = origin.id || ':' || source.id
+        OR task.request_key LIKE origin.id || ':' || source.id || ':catchup:%')
     LEFT JOIN chat_groups owner ON owner.id = origin.group_id
       AND source.id IS NOT NULL AND owner.backend_id = '$localAgentBackendId'
       AND owner.backend_session_id IS NULL
@@ -98,14 +99,30 @@ class PersonalTaskRepository {
         ].any((key) => saved[key] != row[key])) {
           throw StateError('A plan for this tool step has already been saved');
         }
-        return _readTask(saved);
+        return (await _find(tx, saved['id'] as int)) ?? _readTask(saved);
       }
       if (canCreate?.call() == false) {
         throw StateError('The scheduling execution is no longer active');
       }
       final id = await tx.insert(_table, {...row, 'request_key': requestId});
-      return _readTask({...row, 'id': id});
+      return (await _find(tx, id)) ??
+          _readTask({...row, 'id': id, 'request_key': requestId});
     });
+  }
+
+  /// Returns the `<turnId>:<stepId>` chat-origin prefix for [taskId], or null
+  /// when the task was not created from a live local conversation step.
+  Future<String?> chatOriginPrefixForTask(int taskId) async {
+    final db = await _database.database;
+    final rows = await db.rawQuery('''
+      SELECT origin.id AS turn_id, source.id AS step_id
+      FROM personal_tasks task
+      $_joinChatOrigin
+      WHERE task.id = ? AND owner.id IS NOT NULL
+      LIMIT 1
+    ''', [taskId]);
+    if (rows.isEmpty) return null;
+    return '${rows.single['turn_id']}:${rows.single['step_id']}';
   }
 
   /// Advances any elapsed unclaimed recurring tasks to their next future

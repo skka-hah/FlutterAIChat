@@ -3,8 +3,11 @@ import 'dart:async';
 import 'package:ai_chat/database/database_helper.dart';
 import 'package:ai_chat/models/agent/chat_turn_step.dart';
 import 'package:ai_chat/models/chat/chat_attachment.dart';
+import 'package:ai_chat/models/chat_event.dart';
 import 'package:ai_chat/models/chat_message.dart';
 import 'package:ai_chat/models/chat_turn.dart';
+import 'package:ai_chat/models/response/message_content_type.dart';
+import 'package:ai_chat/models/tool/tool_invocation.dart';
 import 'package:ai_chat/models/tool/tool_result.dart';
 import 'package:ai_chat/repositories/assistant_task_repository.dart';
 import 'package:ai_chat/repositories/chat_event_repository.dart';
@@ -546,6 +549,129 @@ void main() {
         expect(retriedAttachments[0].localId, isNot(forwarded[0].localId));
         expect(
             retriedAttachments[1].documentText, contains('Q4 revenue grew 24%'));
+      });
+
+      test(
+          'cancelTask settles suspended worker turn steps, events, prompt card, and notifies hooks',
+          () async {
+        final home = await service.openHome();
+        final created = await createDelegatedTask(
+          homeId: home.id!,
+          title: 'Confirm write task',
+        );
+        final turnId = await storage.insertTurn(ChatTurn(
+          groupId: created.groupId,
+          status: ChatTurnStatus.awaitingToolConfirmation,
+          userInput: 'Compare weekend train passes',
+        ));
+        await service.markDispatched(created.requestId, turnId);
+        final stepId = await storage.insertTurnStep(ChatTurnStep(
+          turnId: turnId,
+          stepIndex: 1,
+          providerCallId: 'call_confirm_1',
+          toolName: 'Write',
+          toolArgsJson: const {'file_path': '/workspaces/.default/out.md'},
+          status: ChatTurnStepStatus.planned,
+        ));
+        final cardId = await storage.insertMessage(
+          ChatMessage(
+            text: '等待工具确认',
+            role: MessageRole.assistant,
+            status: MessageStatus.completed,
+            contentType: MessageContentType.actionConfirmation,
+            payloadJson: {
+              'agentTurnId': turnId,
+              'stepId': stepId,
+              'providerCallId': 'call_confirm_1',
+              'toolName': 'Write',
+              'arguments': const {'file_path': '/workspaces/.default/out.md'},
+              'status': ToolInvocationStatus.awaitingConfirmation.name,
+              'summary': '写入文件',
+              'requiresConfirmation': true,
+            },
+          ),
+          created.groupId,
+        );
+        runs.restoreSuspendedTurn(groupId: created.groupId, turnId: turnId);
+
+        final hookCalls =
+            <({int groupId, int turnId, ChatMessage? updatedCard})>[];
+        final detach = service.registerCancellationHooks(
+          onSuspendedTurnCancelled: ({
+            required groupId,
+            required turnId,
+            updatedCard,
+          }) {
+            hookCalls.add((
+              groupId: groupId,
+              turnId: turnId,
+              updatedCard: updatedCard,
+            ));
+          },
+        );
+        addTearDown(detach);
+
+        expect(await service.cancelTask(created.taskId), isTrue);
+        expect(runs.mainTurnForGroup(created.groupId), isNull);
+        expect((await turns.getTurn(turnId))!.status, ChatTurnStatus.cancelled);
+        final settledStep = (await storage.getTurnStep(stepId))!;
+        expect(settledStep.status, ChatTurnStepStatus.skipped);
+        expect(settledStep.errorCode, 'tool_cancelled');
+        final turnEvents = await events.listEventsByTurn(turnId);
+        expect(
+          turnEvents.any((e) =>
+              e.eventType == ChatEventType.toolError &&
+              e.status == 'tool_cancelled' &&
+              e.payloadJson?['providerCallId'] == 'call_confirm_1'),
+          isTrue,
+        );
+        expect(hookCalls, hasLength(1));
+        expect(hookCalls.single.groupId, created.groupId);
+        expect(hookCalls.single.turnId, turnId);
+        expect(hookCalls.single.updatedCard?.id, cardId);
+        expect(
+          hookCalls.single.updatedCard?.payloadJson?['status'],
+          ToolInvocationStatus.cancelled.name,
+        );
+        final persistedCard = (await storage.getMessagesByGroup(created.groupId))
+            .singleWhere((m) => m.id == cardId);
+        expect(
+          persistedCard.payloadJson?['status'],
+          ToolInvocationStatus.cancelled.name,
+        );
+      });
+
+      test('onGroupDeleted clears worker and home caches and notifies listeners',
+          () async {
+        final home = await service.openHome();
+        final created = await createDelegatedTask(homeId: home.id!);
+        expect(service.homeGroupId, home.id);
+        expect(service.isWorkerGroup(created.groupId), isTrue);
+
+        var notifications = 0;
+        service.addListener(() => notifications++);
+
+        // Unrelated group does not notify.
+        service.onGroupDeleted(99999);
+        expect(notifications, 0);
+
+        // Deleting a worker group clears only that worker id.
+        service.onGroupDeleted(created.groupId);
+        expect(service.isWorkerGroup(created.groupId), isFalse);
+        expect(service.homeGroupId, home.id);
+        expect(notifications, 1);
+
+        // Deleting the assistant home clears homeGroupId and all worker ids.
+        final second = await createDelegatedTask(
+          homeId: home.id!,
+          title: 'Second task',
+        );
+        expect(service.isWorkerGroup(second.groupId), isTrue);
+        notifications = 0;
+        service.onGroupDeleted(home.id!);
+        expect(service.homeGroupId, isNull);
+        expect(service.isWorkerGroup(second.groupId), isFalse);
+        expect(notifications, 1);
       });
     });
   }

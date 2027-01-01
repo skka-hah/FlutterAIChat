@@ -488,4 +488,41 @@ void main() {
     await service().cancel(catchUp);
     expect(methods.last, 'cancelWatchdog');
   });
+
+  test(
+      'runCatchUpNow preserves chat origin for chat-originated tasks and rejects deleted origins',
+      () async {
+    messenger.setMockMethodCallHandler(channel, (_) async => null);
+    final tasks = service();
+    final expiredAt = now.subtract(const Duration(minutes: 40));
+    final origin = await chatPlan(expiredAt);
+    final expired = (await repository.list(now: now))
+        .firstWhere((item) => item.id == origin.task.id);
+    expect(expired.fromChat, isTrue);
+    expect(expired.originGroupId, origin.groupId);
+    expect(expired.canCatchUpNow, isTrue);
+
+    final catchUp = await tasks.runCatchUpNow(expired);
+    expect(catchUp.id, isNot(expired.id));
+    expect(catchUp.fromChat, isTrue);
+    expect(catchUp.originGroupId, origin.groupId);
+    expect(catchUp.model, isNull);
+    expect(catchUp.recurrence, PersonalTaskRecurrence.once);
+
+    // Original chat card lookup still resolves only the original plan.
+    final chatOwned = await tasks.loadChatTask(
+      groupId: origin.groupId,
+      taskId: expired.id,
+      turnId: origin.turnId,
+      stepId: origin.stepId,
+    );
+    expect(chatOwned?.id, expired.id);
+
+    // Deleting the origin chat prevents creating an orphaned catch-up run.
+    await database.deleteGroup(origin.groupId);
+    final orphaned = (await repository.get(expired.id))!;
+    expect(orphaned.fromChat, isTrue);
+    expect(orphaned.originGroupId, isNull);
+    await expectLater(tasks.runCatchUpNow(orphaned), throwsStateError);
+  });
 }
