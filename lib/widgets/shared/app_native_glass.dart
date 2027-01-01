@@ -74,6 +74,7 @@ class AppNativeGlass {
     LucideIcons.trash2: 'trash',
     LucideIcons.settings: 'gearshape',
     LucideIcons.slidersHorizontal: 'slider.horizontal.3',
+    LucideIcons.listTodo: 'checklist',
     LucideIcons.folder: 'folder',
     LucideIcons.arrowDown: 'arrow.down',
     LucideIcons.chevronDown: 'chevron.down',

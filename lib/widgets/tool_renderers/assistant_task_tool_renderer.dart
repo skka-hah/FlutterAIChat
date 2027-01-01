@@ -59,6 +59,9 @@ class AssistantTaskToolUiRenderer extends ToolUiRenderer
         queued is! bool) {
       return null;
     }
+    final preview = data['resultPreview'];
+    final trimmedPreview =
+        preview is String && preview.trim().isNotEmpty ? preview.trim() : null;
     final payload = sourceMessage?.payloadJson;
     final sourceData = payload?['data'];
     final hasSource = sourceMessage?.id != null &&
@@ -75,6 +78,7 @@ class AssistantTaskToolUiRenderer extends ToolUiRenderer
       title: title.trim(),
       queued: queued,
       hasSource: hasSource,
+      resultPreview: trimmedPreview,
     );
   }
 }
@@ -86,12 +90,14 @@ class _AssistantTaskReceipt extends ConsumerStatefulWidget {
     required this.title,
     required this.queued,
     required this.hasSource,
+    this.resultPreview,
   });
 
   final int taskId;
   final String title;
   final bool queued;
   final bool hasSource;
+  final String? resultPreview;
 
   @override
   ConsumerState<_AssistantTaskReceipt> createState() =>
@@ -152,6 +158,8 @@ class _AssistantTaskReceiptState extends ConsumerState<_AssistantTaskReceipt> {
       child: AssistantTaskRow(
         title: view?.task.title ?? widget.title,
         status: view?.status,
+        resultPreview:
+            assistantTaskResultPreview(view) ?? widget.resultPreview,
         receiptStatus: saved?.hasValue == true && view == null
             ? '任务已不可用'
             : widget.queued

@@ -15,6 +15,8 @@ enum AppChatIcon {
   assistantSettings(
       LucideIcons.slidersHorizontal, '$defaultAssistantDisplayName的设置',
       sfSymbol: 'slider.horizontal.3', sfSize: 16),
+  assistantTasks(LucideIcons.listTodo, '已交办的任务',
+      sfSymbol: 'checklist', sfSize: 16),
   model(LucideIcons.chevronDown, '选择模型',
       size: AppIconSize.xs,
       optical: AppIconOptical.narrow,

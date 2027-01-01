@@ -3,6 +3,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../providers/assistant_task_providers.dart';
+import '../theme/app_control_style.dart';
 import '../theme/app_theme_context.dart';
 import 'assistant_avatar.dart';
 import 'chat_top_bar_button.dart';
@@ -18,6 +19,7 @@ class ChatTopNavigation extends ConsumerStatefulWidget {
     required this.scrollController,
     required this.onMenuPressed,
     this.onNewChatPressed,
+    this.onAssistantTasksPressed,
     this.onAssistantSettingsPressed,
     this.assistantActivity = AssistantAvatarActivity.idle,
     this.reactToAssistantActivity = true,
@@ -30,6 +32,9 @@ class ChatTopNavigation extends ConsumerStatefulWidget {
   final ScrollController scrollController;
   final VoidCallback onMenuPressed;
   final VoidCallback? onNewChatPressed;
+
+  /// Opens the assistant's delegated task activity sheet from the home bar.
+  final VoidCallback? onAssistantTasksPressed;
 
   /// Replaces the new-chat action in the personal assistant conversation.
   final VoidCallback? onAssistantSettingsPressed;
@@ -103,20 +108,26 @@ class _ChatTopNavigationState extends ConsumerState<ChatTopNavigation> {
         ref.watch(chatNavigationGlassProvider).valueOrNull == true;
     final gap = context.appThemeSpec.core.spacing;
     final files = widget.onConversationFilesPressed;
+    final assistantTasks = widget.onAssistantTasksPressed;
     final assistantSettings = widget.onAssistantSettingsPressed;
     final assistantName = assistantSettings == null
         ? null
         : ref.watch(assistantDisplayNameProvider);
+    final activeTasks = assistantTasks == null
+        ? null
+        : ref.watch(assistantActiveTaskSummaryProvider);
     final trailingAction = assistantSettings == null
         ? AppChatIcon.newChat
         : AppChatIcon.assistantSettings;
     final hasTrailing =
         assistantSettings != null || widget.onNewChatPressed != null;
     final trailingGap = nativeGlass ? gap.xs : gap.xxs;
+    final rightCount = (files != null ? 1 : 0) +
+        (assistantTasks != null ? 1 : 0) +
+        (hasTrailing ? 1 : 0);
     const leftWidth = ChatTopBarButton.extent;
-    final rightWidth = (files != null ? ChatTopBarButton.extent : 0.0) +
-        (files != null && hasTrailing ? trailingGap : 0.0) +
-        (hasTrailing ? ChatTopBarButton.extent : 0.0);
+    final rightWidth = rightCount * ChatTopBarButton.extent +
+        (rightCount > 1 ? (rightCount - 1) * trailingGap : 0.0);
     final extraStart = rightWidth > leftWidth ? rightWidth - leftWidth : 0.0;
     final extraEnd = leftWidth > rightWidth ? leftWidth - rightWidth : 0.0;
     final balancePadding = extraStart > extraEnd ? extraStart : extraEnd;
@@ -130,6 +141,12 @@ class _ChatTopNavigationState extends ConsumerState<ChatTopNavigation> {
         child: LayoutBuilder(builder: (context, constraints) {
           final inlineDebug = _hasDebugActions &&
               constraints.maxWidth - 2 * balancePadding >= 660;
+          final availableCenter =
+              constraints.maxWidth - leftWidth - rightWidth - 2 * gap.sm;
+          final maxExtra =
+              (availableCenter - 52.0).clamp(0.0, double.infinity);
+          final clampedStart = extraStart.clamp(0.0, maxExtra);
+          final clampedEnd = extraEnd.clamp(0.0, maxExtra);
           return AnimatedBuilder(
             animation: widget.scrollController,
             child: Center(
@@ -171,8 +188,8 @@ class _ChatTopNavigationState extends ConsumerState<ChatTopNavigation> {
                   Expanded(
                     child: Padding(
                       padding: EdgeInsetsDirectional.only(
-                        start: gap.sm + extraStart,
-                        end: gap.sm + extraEnd,
+                        start: gap.sm + clampedStart,
+                        end: gap.sm + clampedEnd,
                       ),
                       child: Stack(
                           clipBehavior: Clip.none,
@@ -195,6 +212,18 @@ class _ChatTopNavigationState extends ConsumerState<ChatTopNavigation> {
                       tooltip: AppChatIcon.conversationFiles.label,
                       onPressed: files,
                       motion: motion,
+                    ),
+                    if (assistantTasks != null || hasTrailing)
+                      SizedBox(width: trailingGap),
+                  ],
+                  if (assistantTasks != null) ...[
+                    TextFieldTapRegion(
+                      child: _AssistantTasksTopButton(
+                        summary: activeTasks!,
+                        nativeGlass: nativeGlass,
+                        motion: motion,
+                        onPressed: assistantTasks,
+                      ),
                     ),
                     if (hasTrailing) SizedBox(width: trailingGap),
                   ],
@@ -228,6 +257,94 @@ class _ChatTopNavigationState extends ConsumerState<ChatTopNavigation> {
           );
         }),
       ),
+    );
+  }
+}
+
+class _AssistantTasksTopButton extends StatelessWidget {
+  const _AssistantTasksTopButton({
+    required this.summary,
+    required this.nativeGlass,
+    required this.motion,
+    required this.onPressed,
+  });
+
+  final AssistantActiveTaskSummary summary;
+  final bool nativeGlass;
+  final ChatTopChromeMotion motion;
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    final spec = context.appThemeSpec;
+    final gap = spec.core.spacing;
+    final total =
+        summary.runningCount + summary.queuedCount + summary.awaitingUserCount;
+    final awaiting = summary.awaitingUserCount;
+    final tooltip = awaiting > 0
+        ? total > awaiting
+            ? '${AppChatIcon.assistantTasks.label}，$total 项活跃，$awaiting 项待处理'
+            : '${AppChatIcon.assistantTasks.label}，$awaiting 项待处理'
+        : total > 0
+            ? '${AppChatIcon.assistantTasks.label}，$total 项进行中'
+            : AppChatIcon.assistantTasks.label;
+    final badgeColor =
+        awaiting > 0 ? spec.workflowWarning : spec.workflowRunning;
+    final badgeText = total > 99 ? '99+' : '$total';
+    return Stack(
+      clipBehavior: Clip.none,
+      children: [
+        ChatTopBarButton(
+          shellKey: const ValueKey('header-assistant-tasks-button-shell'),
+          buttonKey: const ValueKey('header-assistant-tasks-button'),
+          action: AppChatIcon.assistantTasks,
+          nativeGlass: nativeGlass,
+          tooltip: tooltip,
+          onPressed: onPressed,
+          motion: motion,
+        ),
+        if (total > 0)
+          PositionedDirectional(
+            top: -2,
+            end: -2,
+            child: IgnorePointer(
+              child: ExcludeSemantics(
+                child: AnimatedContainer(
+                  key: const ValueKey('header-assistant-tasks-badge'),
+                  duration: context.motionDuration(spec.core.motion.quick),
+                  curve: spec.core.motion.easeOut,
+                  constraints: const BoxConstraints(minWidth: 18, minHeight: 18),
+                  padding: EdgeInsets.symmetric(horizontal: gap.xxs),
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    color: badgeColor,
+                    borderRadius: BorderRadius.circular(spec.core.radius.pill),
+                    border: Border.all(
+                      color: spec.paper,
+                      width: 1.5,
+                    ),
+                  ),
+                  child: MediaQuery.withClampedTextScaling(
+                    maxScaleFactor: 1.2,
+                    child: Text(
+                      badgeText,
+                      style: context
+                          .uiText(
+                            AppTextRole.micro,
+                            color: spec.semantic.text.inverse,
+                            weight: FontWeight.w600,
+                          )
+                          .copyWith(
+                            height: 1.0,
+                            fontFeatures: const [FontFeature.tabularFigures()],
+                          ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+      ],
     );
   }
 }

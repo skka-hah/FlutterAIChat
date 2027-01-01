@@ -51,6 +51,7 @@ void main() {
     final task = ChatGroup(id: 3, title: _task.title);
     SharedPreferences.setMockInitialValues({});
     final preferences = await SharedPreferences.getInstance();
+    final tasksState = StateProvider<List<AssistantTaskView>>((ref) => const []);
     final container = ProviderContainer(overrides: [
       sharedPreferencesProvider.overrideWithValue(preferences),
       appSettingsRepositoryProvider
@@ -58,6 +59,7 @@ void main() {
       assistantTaskServiceProvider.overrideWith(
         (ref) => _ServiceStub(workerGroupIds: {task.id!}),
       ),
+      assistantTasksProvider.overrideWith((ref) async => ref.watch(tasksState)),
       assistantHomeGroupIdProvider.overrideWith((ref) => home.id),
       assistantTaskNavigatorProvider.overrideWith(
         (ref) => _NavigatorStub(ref, (id) {
@@ -88,6 +90,17 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('小伴'), findsOneWidget);
     expect(find.byKey(const ValueKey('drawer-chat-2')), findsNothing);
+    // Worker chats are hidden from the default drawer list to avoid clutter.
+    expect(find.byKey(const ValueKey('drawer-chat-3')), findsNothing);
+
+    // Worker chats remain searchable with their delegation badge.
+    await tester.tap(find.byKey(const ValueKey('drawer-search-button')));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.byKey(const ValueKey('chat-drawer-search')),
+      '出差',
+    );
+    await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('drawer-chat-3')), findsOneWidget);
     expect(
       find.descendant(
@@ -96,7 +109,51 @@ void main() {
       ),
       findsOneWidget,
     );
+    await tester.tap(find.byTooltip('清除搜索'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('关闭搜索').last);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('drawer-chat-3')), findsNothing);
+
+    // Selecting a worker chat keeps it visible in the drawer.
+    container.read(currentGroupProvider.notifier).state = task;
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('drawer-chat-3')), findsOneWidget);
+    container.read(currentGroupProvider.notifier).state = ordinary;
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('drawer-chat-3')), findsNothing);
+
     final homeButton = find.byKey(const ValueKey('drawer-assistant-home'));
+    // Live delegated task badge appears on the assistant drawer entry.
+    expect(find.byKey(const ValueKey('drawer-assistant-task-badge')),
+        findsNothing);
+    container.read(tasksState.notifier).state = const [
+      AssistantTaskView(task: _task, status: AssistantTaskViewStatus.running),
+    ];
+    await tester.pumpAndSettle();
+    expect(
+      find.descendant(
+        of: homeButton,
+        matching: find.text('1 进行中'),
+      ),
+      findsOneWidget,
+    );
+    container.read(tasksState.notifier).state = const [
+      AssistantTaskView(
+          task: _task, status: AssistantTaskViewStatus.awaitingUser),
+    ];
+    await tester.pumpAndSettle();
+    expect(
+      find.descendant(
+        of: homeButton,
+        matching: find.text('1 待处理'),
+      ),
+      findsOneWidget,
+    );
+    container.read(tasksState.notifier).state = const [];
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('drawer-assistant-task-badge')),
+        findsNothing);
     container
         .read(chatSendStateForGroupProvider(home.id!).notifier)
         .setPhase(ChatSendPhase.streamingResponse);
@@ -289,7 +346,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(tester.element(row), same(original));
     expect(find.byType(ActionMark), findsNothing);
-    await tester.tap(find.text('已完成'));
+    await tester.tap(find.descendant(of: row, matching: find.text('已完成')));
     await tester.pumpAndSettle();
     expect(selected, [_task.id]);
     expect(find.byType(ActionMark), findsNothing);
@@ -363,7 +420,12 @@ void main() {
       final result = ToolResult(
         toolName: tool,
         status: ToolExecutionStatus.success,
-        data: const {'taskId': 12, 'title': '整理出差日程', 'queued': true},
+        data: const {
+          'taskId': 12,
+          'title': '整理出差日程',
+          'queued': true,
+          'resultPreview': '已按 3 天行程整理航班与酒店',
+        },
       );
       final savedMessage = ChatMessage(
         id: 75,
@@ -390,6 +452,7 @@ void main() {
 
       await renderReceipt(savedMessage);
       expect(find.text('进行中'), findsOneWidget);
+      expect(find.text('已按 3 天行程整理航班与酒店'), findsOneWidget);
       expect(
           tester.widget<ActionMark>(find.byType(ActionMark)).running, isTrue);
       container.read(status.notifier).state =

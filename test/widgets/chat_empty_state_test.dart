@@ -173,23 +173,42 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('assistant empty state offers an editable starter for delegation',
+  testWidgets('assistant empty state offers tailored starters on narrow screens',
       (tester) async {
+    await tester.binding.setSurfaceSize(const Size(320, 560));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
     final drafts = <String>[];
     await tester.pumpWidget(MaterialApp(
       theme: AppTheme.light(),
       home: Scaffold(
-        body: ChatEmptyState(
-          assistantName: '栗子',
-          onSuggestionSelected: drafts.add,
+        body: MediaQuery(
+          data: const MediaQueryData(
+            disableAnimations: true,
+            textScaler: TextScaler.linear(1.25),
+          ),
+          child: ChatEmptyState(
+            assistantName: '栗子',
+            onSuggestionSelected: drafts.add,
+          ),
         ),
       ),
     ));
     await tester.pumpAndSettle();
     expect(find.text('我是栗子'), findsOneWidget);
     expect(find.text('今天想聊点什么？'), findsNothing);
-    await tester.tap(find.text('交办任务'));
-    expect(drafts, ['帮我安排一项任务：']);
+    for (final label in ['交办任务', '深度调研', '今日日程', '调整性格']) {
+      final chip = find.text(label);
+      final button =
+          find.ancestor(of: chip, matching: find.byType(TextButton));
+      expect(tester.getSize(button).shortestSide, greaterThanOrEqualTo(44));
+      await tester.ensureVisible(chip);
+      await tester.tap(chip);
+      await tester.pump();
+    }
+    expect(drafts.first, '帮我安排一项任务：');
+    expect(drafts.toSet(), hasLength(4));
+    expect(drafts.every((text) => text.trim().isNotEmpty), isTrue);
+    expect(tester.takeException(), isNull);
   });
 
   for (final dark in [false, true]) {

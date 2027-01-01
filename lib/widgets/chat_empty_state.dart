@@ -16,7 +16,12 @@ const _starters = [
   (label: '比较', prompt: '帮我比较以下选项的优缺点。\n'),
   (label: '计划', prompt: '帮我制定一个分步计划，我的目标是'),
 ];
-const _assistantStarter = (label: '交办任务', prompt: '帮我安排一项任务：');
+const _assistantStarters = [
+  (label: '交办任务', prompt: '帮我安排一项任务：'),
+  (label: '深度调研', prompt: '帮我交办一个深度调研任务，整理关键结论与来源：'),
+  (label: '今日日程', prompt: '帮我梳理今天的日程安排和待办优先级：'),
+  (label: '调整性格', prompt: '我想调整你的交流风格，希望你以后'),
+];
 
 /// Calm empty state shown before the conversation begins.
 class ChatEmptyState extends StatefulWidget {
@@ -133,7 +138,7 @@ class _ChatEmptyStateState extends State<ChatEmptyState>
     final onSelect = widget.onSuggestionSelected;
     final assistantName = widget.assistantName;
     final starters =
-        assistantName == null ? _starters : const [_assistantStarter];
+        assistantName == null ? _starters : _assistantStarters;
     final titleStyle = AppTypography.welcomeStyle(
       context,
       color: colors.primaryText,

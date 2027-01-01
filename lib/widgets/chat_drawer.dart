@@ -31,6 +31,7 @@ import 'shared/app_chat_icons.dart';
 import 'shared/app_icon.dart';
 import 'shared/app_menu.dart';
 import 'shared/app_press_feedback.dart';
+import 'shared/app_surface.dart';
 import 'shared/app_toolbar_button.dart';
 import 'task_notification_entry.dart';
 
@@ -278,8 +279,17 @@ class _ChatDrawerState extends ConsumerState<ChatDrawer> {
             return activity != null && _filter.includes(activity);
           }).toList(growable: false)
         : groups;
-    final visibleGroups = visibleConversations(filterGroups, placements,
+    bool isWorkerGroup(ChatGroup group) =>
+        group.id != null && assistantService?.isWorkerGroup(group.id!) == true;
+    final allVisibleGroups = visibleConversations(filterGroups, placements,
         query: query, archivedOnly: archivedOnly, includeArchived: taskFilter);
+    final hideWorkerGroups = query.isEmpty && !archivedOnly && !taskFilter;
+    final visibleGroups = hideWorkerGroups
+        ? allVisibleGroups
+            .where((group) =>
+                !isWorkerGroup(group) || currentGroup?.id == group.id)
+            .toList(growable: false)
+        : allVisibleGroups;
     final showDraftGroup = !archivedOnly &&
         !taskFilter &&
         currentGroup != null &&
@@ -561,10 +571,11 @@ class _ChatDrawerState extends ConsumerState<ChatDrawer> {
                         ),
                     ]),
                   ),
-                if (groups.isEmpty &&
+                if (visibleGroups.isEmpty &&
                     !showDraftGroup &&
                     query.isEmpty &&
-                    !taskFilter)
+                    !taskFilter &&
+                    !archivedOnly)
                   Padding(
                     padding: EdgeInsets.symmetric(
                         vertical: spacing.xl, horizontal: spacing.md),
@@ -846,11 +857,40 @@ class _AssistantDrawerEntry extends StatelessWidget {
                       style: context.uiType(15, weight: FontWeight.w600),
                     ),
                   ),
+                  const _AssistantDelegatedBadge(),
                   if (homeGroupId case final id?) _Activity(groupId: id),
                 ]),
               ),
             ),
           ),
+        ),
+      ),
+    );
+  }
+}
+
+class _AssistantDelegatedBadge extends ConsumerWidget {
+  const _AssistantDelegatedBadge();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final summary = ref.watch(assistantActiveTaskSummaryProvider);
+    final total =
+        summary.runningCount + summary.queuedCount + summary.awaitingUserCount;
+    if (total <= 0) return const SizedBox.shrink();
+    final awaiting = summary.awaitingUserCount;
+    final isWarning = awaiting > 0;
+    final label = isWarning ? '$awaiting 待处理' : '$total 进行中';
+    final tooltip = isWarning
+        ? '已交办的任务，$awaiting 项待处理'
+        : '已交办的任务，$total 项进行中';
+    return Tooltip(
+      message: tooltip,
+      child: KeyedSubtree(
+        key: const ValueKey('drawer-assistant-task-badge'),
+        child: AppBadge(
+          label: label,
+          tone: isWarning ? AppBadgeTone.warning : AppBadgeTone.active,
         ),
       ),
     );

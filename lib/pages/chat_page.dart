@@ -23,6 +23,7 @@ import '../providers/task_notifications.dart';
 import '../widgets/animations/action_mark.dart';
 import '../widgets/assistant_avatar.dart';
 import '../widgets/assistant_settings_sheet.dart';
+import '../widgets/assistant_tasks_panel.dart';
 import '../widgets/chat_blocks/unified_turn_status_bar.dart';
 import '../widgets/chat_message_list.dart';
 import '../widgets/chat_message_list_skeleton.dart';
@@ -148,13 +149,34 @@ class _ChatPageState extends ConsumerState<ChatPage> {
 
   Future<void> _openAssistantSettings(int groupId) async {
     final store = ref.read(assistantProfileStoreProvider);
+    if (store == null) return;
+    await _openAssistantTaskSheet(
+      groupId,
+      (ownsSession) => showAssistantSettingsSheet(
+        context,
+        store: store,
+        canWrite: ownsSession,
+      ),
+    );
+  }
+
+  Future<void> _openAssistantTasks(int groupId) async {
+    await _openAssistantTaskSheet(
+      groupId,
+      (_) => showAssistantTasksPanel(context),
+    );
+  }
+
+  Future<void> _openAssistantTaskSheet(
+    int groupId,
+    Future<int?> Function(bool Function() ownsSession) openSheet,
+  ) async {
     final origin = ModalRoute.of(context);
     bool ownsSession() =>
         mounted &&
         ref.read(currentGroupProvider)?.id == groupId &&
         ref.read(assistantHomeGroupIdProvider) == groupId;
-    if (store == null ||
-        _openingAssistantSettings ||
+    if (_openingAssistantSettings ||
         origin?.isCurrent == false ||
         !ownsSession()) {
       return;
@@ -172,11 +194,7 @@ class _ChatPageState extends ConsumerState<ChatPage> {
     if (focus.hasFocus) focus.unfocus();
     bool sameSurface() => ownsSession() && (origin?.isCurrent ?? true);
     try {
-      final taskId = await showAssistantSettingsSheet(
-        context,
-        store: store,
-        canWrite: ownsSession,
-      );
+      final taskId = await openSheet(ownsSession);
       if (taskId == null || !sameSurface()) return;
       if (await ref.read(assistantTaskNavigatorProvider).openTask(taskId)) {
         return;
@@ -601,6 +619,9 @@ class _ChatPageState extends ConsumerState<ChatPage> {
                           onNewChatPressed: wide && _sidebarOpen
                               ? null
                               : ref.read(chatControllerProvider).createNewGroup,
+                          onAssistantTasksPressed: isAssistantHome
+                              ? () => _openAssistantTasks(selectedGroupId)
+                              : null,
                           onAssistantSettingsPressed: isAssistantHome
                               ? () => _openAssistantSettings(selectedGroupId)
                               : null,

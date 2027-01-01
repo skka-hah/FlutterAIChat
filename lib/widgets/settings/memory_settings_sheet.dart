@@ -19,6 +19,15 @@ import '../shared/app_press_feedback.dart';
 import '../shared/app_settings_row.dart';
 import '../shared/app_status_indicator.dart';
 
+/// Opens the long-term memory management bottom sheet.
+Future<void> showMemorySettingsSheet(BuildContext context) =>
+    showAppBottomSheet<void>(
+      context: context,
+      title: '长期记忆',
+      mode: AppBottomSheetMode.adaptive,
+      body: const _MemorySheet(),
+    );
+
 /// Entry for managing saved topics and independent side-model permissions.
 class MemorySettingsRow extends ConsumerWidget {
   const MemorySettingsRow({super.key});
@@ -34,12 +43,7 @@ class MemorySettingsRow extends ConsumerWidget {
         (recall: false, save: true) => '仅整理',
         _ => '手动管理',
       },
-      onTap: () => showAppBottomSheet<void>(
-        context: context,
-        title: '长期记忆',
-        mode: AppBottomSheetMode.adaptive,
-        body: const _MemorySheet(),
-      ),
+      onTap: () => showMemorySettingsSheet(context),
     );
   }
 }

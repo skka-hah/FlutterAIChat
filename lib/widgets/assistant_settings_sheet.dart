@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../pages/settings_page.dart';
 import '../providers/assistant_task_providers.dart';
+import '../providers/memory_providers.dart';
 import '../services/assistant_profile_store.dart';
 import '../theme/app_control_style.dart';
 import '../theme/app_theme_context.dart';
@@ -9,13 +11,15 @@ import 'assistant_avatar.dart';
 import 'assistant_tasks_panel.dart';
 import 'chat_top_model_picker.dart';
 import 'confirm_dialog.dart';
+import 'settings/memory_settings_sheet.dart';
 import 'settings/settings_activity.dart';
 import 'shared/app_alert.dart';
 import 'shared/app_async_button.dart';
 import 'shared/app_bottom_sheet.dart';
 import 'shared/app_fields.dart';
-import 'shared/app_settings_row.dart';
 import 'shared/app_press_feedback.dart';
+import 'shared/app_settings_row.dart';
+import 'shared/app_surface.dart';
 
 /// Opens the assistant overview and returns the selected task, if any.
 Future<int?> showAssistantSettingsSheet(
@@ -51,6 +55,21 @@ class _AssistantSettingsSheetState
     if (!_current) return;
     final id = await showAssistantTasksPanel(context);
     if (mounted && _current && id != null) Navigator.pop(context, id);
+  }
+
+  Future<void> _openMemory() async {
+    if (!_current) return;
+    await showMemorySettingsSheet(context);
+  }
+
+  Future<void> _openCapabilities() async {
+    if (!_current) return;
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(builder: (_) => const SettingsPage()),
+    );
+    if (mounted) {
+      ref.invalidate(assistantCapabilitiesSummaryProvider);
+    }
   }
 
   void _editName(String name) {
@@ -118,11 +137,88 @@ class _AssistantSettingsSheetState
     );
   }
 
+  Widget? _activeTasksBadge(AssistantActiveTaskSummary summary) {
+    final awaiting = summary.awaitingUserCount;
+    final inProgress = summary.runningCount + summary.queuedCount;
+    if (awaiting > 0) {
+      return AppBadge(
+        label: '$awaiting 项待处理',
+        tone: AppBadgeTone.warning,
+      );
+    }
+    if (inProgress > 0) {
+      return AppBadge(
+        label: '$inProgress 项进行中',
+        tone: AppBadgeTone.active,
+      );
+    }
+    return null;
+  }
+
+  Widget _memoryRow() {
+    final hasMemoryStore = ref.watch(memoryStoreProvider) != null;
+    ({bool recall, bool save})? access;
+    if (hasMemoryStore) {
+      try {
+        access = ref.watch(memoryAccessProvider);
+      } on UnimplementedError {
+        access = null;
+      }
+    }
+    final (label, tone) = !hasMemoryStore
+        ? ('当前设备不支持', AppBadgeTone.neutral)
+        : switch (access) {
+            (recall: true, save: true) => (
+                '已开启召回 · 自动记录',
+                AppBadgeTone.success
+              ),
+            (recall: true, save: false) => ('已开启召回', AppBadgeTone.active),
+            (recall: false, save: true) => ('自动记录', AppBadgeTone.active),
+            _ => ('未开启', AppBadgeTone.neutral),
+          };
+    return AppSettingsRow(
+      key: const ValueKey('assistant-settings-memory'),
+      title: '长期记忆',
+      description: '小伴记住的事与跨对话召回',
+      trailing: AppBadge(label: label, tone: tone),
+      onTap: hasMemoryStore ? _openMemory : null,
+    );
+  }
+
+  Widget _capabilitiesRow() {
+    final summary = ref.watch(assistantCapabilitiesSummaryProvider).valueOrNull;
+    final description = summary == null
+        ? 'MCP、Skills 与日历工具概览'
+        : 'MCP ${summary.connectedMcpCount > 0 ? '${summary.connectedMcpCount} 已连接' : '未连接'}'
+            ' · Skills ${summary.enabledSkillCount} 个'
+            ' · 日历${summary.calendarAvailable ? '可用' : '不可用'}';
+    final badge = summary == null
+        ? null
+        : summary.connectedMcpCount > 0 || summary.enabledSkillCount > 0
+            ? AppBadge(
+                label:
+                    '${summary.connectedMcpCount + summary.enabledSkillCount} 项扩展',
+                tone: AppBadgeTone.success,
+              )
+            : AppBadge(
+                label: summary.calendarAvailable ? '基础可用' : '待配置',
+                tone: AppBadgeTone.neutral,
+              );
+    return AppSettingsRow(
+      key: const ValueKey('assistant-settings-capabilities'),
+      title: '可用能力',
+      description: description,
+      trailing: badge,
+      onTap: _openCapabilities,
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final colors = context.appThemeSpec;
     final gap = colors.core.spacing;
     final name = ref.watch(assistantDisplayNameProvider);
+    final activeTasks = ref.watch(assistantActiveTaskSummaryProvider);
     final divider = Divider(height: 1, color: colors.divider);
     return SingleChildScrollView(
       padding: EdgeInsets.fromLTRB(gap.xl, 2, gap.xl, gap.md),
@@ -167,8 +263,23 @@ class _AssistantSettingsSheetState
           AppSettingsRow(
             key: const ValueKey('assistant-settings-tasks'),
             title: '已交办的任务',
+            trailing: _activeTasksBadge(activeTasks),
             onTap: _chooseTask,
           ),
+          divider,
+          Padding(
+            padding: EdgeInsets.only(top: gap.md, bottom: gap.xxs),
+            child: Text(
+              '能力与记忆',
+              style: context.uiText(
+                AppTextRole.micro,
+                color: colors.secondaryText,
+                weight: FontWeight.w600,
+              ),
+            ),
+          ),
+          _memoryRow(),
+          _capabilitiesRow(),
         ],
       ),
     );
