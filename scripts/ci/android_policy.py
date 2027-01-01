@@ -180,7 +180,10 @@ def check_manifest(elements, product, expected_version, *, config_split=False):
         raise ValueError('Wrong product label')
     if work_initializer == product.labs:
         raise ValueError('Unexpected WorkManager initialization for product')
-    expected = {'android.permission.' + permission for permission in product.manifest_permissions} | {dynamic}
+    expected = {
+        permission if '.' in permission else 'android.permission.' + permission
+        for permission in product.manifest_permissions
+    } | {dynamic}
     if permissions != expected:
         raise ValueError(f'Permission difference: {sorted(permissions ^ expected)}')
     expected = {(tag, key) for tag, values in component_specs.items() for key in values}

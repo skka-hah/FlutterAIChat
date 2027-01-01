@@ -63,7 +63,8 @@
       "SYSTEM_ALERT_WINDOW",
       "FOREGROUND_SERVICE",
       "FOREGROUND_SERVICE_SPECIAL_USE",
-      "QUERY_ALL_PACKAGES"
+      "QUERY_ALL_PACKAGES",
+      "com.android.alarm.permission.SET_ALARM"
     ],
     "components": {
       "service": {

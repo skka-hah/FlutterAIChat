@@ -25,7 +25,8 @@
     "package": "com.skka.ai_chat.labs",
     "target": "lib/main_labs.dart",
     "tests": [
-      "integration_test/dsh_android_test.dart"
+      "integration_test/dsh_android_test.dart",
+      "integration_test/labs_phone_emulator_test.dart"
     ]
   }
 }

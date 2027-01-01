@@ -13,6 +13,10 @@ from android_policy import (FLUTTER, POLICY, REQUIRED_FLUTTER_ASSETS, Product, c
                             check_manifest, check_names, check_payload, xmltree)
 
 
+def qualify_permission(permission):
+    return permission if '.' in permission else 'android.permission.' + permission
+
+
 def manifest(product):
     """Materialize the allowlist into typed aapt evidence for one variant."""
     values = [
@@ -21,7 +25,7 @@ def manifest(product):
         ('uses-permission', {'name': product.package + '.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION'}),
     ]
     for permission in product.manifest_permissions:
-        attrs = {'name': 'android.permission.' + permission}
+        attrs = {'name': qualify_permission(permission)}
         if permission == 'READ_EXTERNAL_STORAGE':
             attrs['maxSdkVersion'] = '32'
         values.append(('uses-permission', attrs))
@@ -185,7 +189,7 @@ class AndroidPolicyTests(unittest.TestCase):
 
             for permission in phone_permissions:
                 items = manifest(labs)
-                entry = next(item for item in items if item[1].get('name') == 'android.permission.' + permission)
+                entry = next(item for item in items if item[1].get('name') == qualify_permission(permission))
                 with self.subTest(channel=channel, missing_permission=permission), \
                         self.assertRaisesRegex(ValueError, 'Permission difference'):
                     check_manifest([item for item in items if item != entry], labs, ('2.0.3', '17'))
@@ -229,7 +233,7 @@ class AndroidPolicyTests(unittest.TestCase):
                     with self.subTest(channel=channel, tag=tag, leaked_permission=permission), \
                             self.assertRaisesRegex(ValueError, 'Permission difference'):
                         check_manifest(
-                            manifest(standard) + [(tag, {'name': 'android.permission.' + permission})],
+                            manifest(standard) + [(tag, {'name': qualify_permission(permission)})],
                             standard,
                             ('2.0.3', '17'),
                         )

@@ -169,7 +169,7 @@ object PhonePlanParser {
         val outer = rawStep as? Map<*, *>
             ?: return Result.failure(IllegalArgumentException("Step #$index must be an object."))
 
-        val explicitAction = ((outer["action"] ?: outer["type"] ?: outer["op"]) as? String)
+        val explicitAction = ((outer["do"] ?: outer["action"] ?: outer["type"] ?: outer["op"]) as? String)
             ?.trim()
             ?.lowercase(Locale.ROOT)
 

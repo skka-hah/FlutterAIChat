@@ -87,7 +87,14 @@ object SelectorMatcher {
         query: PhoneSelector.ByQuery,
     ): List<ScreenElement> {
         return elements.filter { el ->
-            val textOk = query.text == null || el.text.contains(query.text, ignoreCase = true)
+            val textOk = when {
+                query.text == null -> true
+                // Many Android icon buttons expose their label via contentDescription with empty text.
+                query.desc == null ->
+                    el.text.contains(query.text, ignoreCase = true) ||
+                        el.contentDesc.contains(query.text, ignoreCase = true)
+                else -> el.text.contains(query.text, ignoreCase = true)
+            }
             val descOk = query.desc == null || el.contentDesc.contains(query.desc, ignoreCase = true)
             val viewIdOk = query.viewId == null || matchesViewId(el.viewId, query.viewId)
             val roleOk = query.role == null || matchesRole(el.role, query.role)
@@ -100,8 +107,12 @@ object SelectorMatcher {
         query: PhoneSelector.ByQuery,
     ): List<ScreenElement> {
         if (query.text != null) {
-            val exact = matches.filter { it.text.trim().equals(query.text.trim(), ignoreCase = true) }
-            if (exact.size == 1) return exact
+            val exactText = matches.filter { it.text.trim().equals(query.text.trim(), ignoreCase = true) }
+            if (exactText.size == 1) return exactText
+            if (query.desc == null) {
+                val exactDesc = matches.filter { it.contentDesc.trim().equals(query.text.trim(), ignoreCase = true) }
+                if (exactDesc.size == 1) return exactDesc
+            }
         }
         if (query.desc != null) {
             val exact = matches.filter { it.contentDesc.trim().equals(query.desc.trim(), ignoreCase = true) }
