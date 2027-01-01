@@ -66,7 +66,7 @@ RemoteMcpManager ──► AppSettingsRepository (`mcp.remote_servers_json`)
 
 ### 3. 回合级授权与即时撤销
 
-- 本地 Agent 回合在 [start_app.dart](../../lib/bootstrap/start_app.dart) 启动时通过 `RemoteMcpManager.buildToolHandlers(ownerActive, ownerCancellation)` 构建当轮处理器；Web 端及无归属会话（`kIsWeb || owner == null || groupId <= 0`）不得暴露远程 MCP 工具，个人助手子任务工作组亦不得自动继承远程 MCP 工具。
+- 本地 Agent 回合在 [start_app.dart](../../lib/bootstrap/start_app.dart) 启动时通过 `RemoteMcpManager.buildToolHandlers(ownerActive, ownerCancellation)` 构建当轮处理器；Web 端及无归属会话（`kIsWeb || owner == null || groupId <= 0`）不得暴露远程 MCP 工具，个人助手子任务工作组仅允许通过 [assistant_worker_capabilities.dart](../../lib/services/assistant_worker_capabilities.dart) 暴露显式只读且非破坏性（`readOnlyHint == true && destructiveHint != true`）的远程 MCP 工具，不得继承未标注、写操作或破坏性远程工具。
 - 每个处理器绑定创建时的 `connectionRevision`、`generation` 与回合持有者状态。策略层（`ToolPolicyService.isDynamicToolAvailable`）与执行层（`RemoteMcpManager.callTool`）在调用前与返回前均必须再次校验 `isToolAuthorized(...)`。
 - 发生服务断开、删除、重新保存/编辑或禁用任一工具时，必须立即递增该服务的 `generation` 并关闭所有关联在途 `RemoteMcpClient`；等待用户确认的挂起调用在状态失效后恢复时必须被阻止（`tool_blocked` / `mcp_revoked`），不得触发远端请求。
 - 回合取消（`ownerCancellation`）必须同步关闭该回合发起的在途 MCP 客户端连接。

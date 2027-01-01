@@ -44,6 +44,13 @@ class RemoteMcpToolHandler extends ToolHandler {
   final bool Function()? _ownerActive;
   final Future<void>? _ownerCancellation;
 
+  /// Metadata descriptor advertised by the remote MCP server for this tool.
+  RemoteMcpToolDescriptor get descriptor => _descriptor;
+
+  /// Whether this remote tool is explicitly declared read-only and
+  /// non-destructive.
+  bool get isReadOnly => _descriptor.isReadOnly;
+
   /// Checks whether this server revision and tool remain enabled for this turn.
   Future<bool> isAvailable() async => _manager.isToolAuthorized(
         serverId: _serverId,

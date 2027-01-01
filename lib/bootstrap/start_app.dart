@@ -44,6 +44,7 @@ import 'package:ai_chat/services/agent_planner_service.dart';
 import 'package:ai_chat/services/answer_ui/host_answer_ui_engine.dart';
 import 'package:ai_chat/services/prompt/prompt_builder_service.dart';
 import 'package:ai_chat/services/agent_run_manager.dart';
+import 'package:ai_chat/services/assistant_worker_capabilities.dart';
 import 'package:ai_chat/services/chat_service.dart';
 import 'package:ai_chat/services/chat_trace_recorder.dart';
 import 'package:ai_chat/services/default_tool_adapters.dart';
@@ -72,8 +73,6 @@ import 'package:ai_chat/services/skills/github_skill_fetcher.dart';
 import 'package:ai_chat/services/skills/explicit_skill_invocation_parser.dart';
 import 'package:ai_chat/services/skills/github_skill_source_resolver.dart';
 import 'package:ai_chat/tools/adapters/tool_host_adapters.dart';
-import 'package:ai_chat/tools/core/tool_handler.dart';
-import 'package:ai_chat/tools/core/tool_runtime_registry.dart';
 import 'package:ai_chat/tools/default_tool_runtime_registry.dart';
 import 'package:ai_chat/tools/handlers/artifact_source_publisher.dart';
 import 'package:ai_chat/tools/handlers/assistant_task_tool_handlers.dart';
@@ -489,12 +488,9 @@ Future<AppRuntime> _initializeRuntime(
             ),
     );
     final runtimeRegistry = assistant?.isWorkerGroup(groupId) == true
-        ? ToolRuntimeRegistry(
-            handlers: const [
-              'web_search',
-              'fetch_webpage',
-              'ask_user_question',
-            ].map(chatRegistry.findHandler).whereType<ToolHandler>().toList(),
+        ? buildAssistantWorkerToolRegistry(
+            chatRegistry: chatRegistry,
+            remoteMcpHandlers: remoteMcpHandlers,
           )
         : chatRegistry;
     final toolPolicyService = ToolPolicyService(

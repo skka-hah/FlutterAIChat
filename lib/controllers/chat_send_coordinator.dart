@@ -1145,7 +1145,8 @@ class DefaultChatSendCoordinator implements ChatSendCoordinator {
       }
     }
     final userPrompt = <String>[if (prompt?.trim().isNotEmpty == true) prompt!];
-    if (_ref.read(assistantTaskServiceProvider)?.homeGroupId == run.groupId) {
+    final assistant = _ref.read(assistantTaskServiceProvider);
+    if (assistant?.homeGroupId == run.groupId) {
       var personality = '';
       try {
         final profile = await _ref
@@ -1161,6 +1162,7 @@ class DefaultChatSendCoordinator implements ChatSendCoordinator {
         displayName: _ref.read(assistantDisplayNameProvider),
       ));
     }
+    final isWorkerGroup = assistant?.isWorkerGroup(run.groupId) == true;
     return ChatConfig(
       systemPrompt: '',
       userSystemPrompt: userPrompt.join('\n\n'),
@@ -1168,12 +1170,19 @@ class DefaultChatSendCoordinator implements ChatSendCoordinator {
       sideRuntimeConfigOverride: sideRuntimeConfigOverride,
       sideModelUnavailable:
           runtimeConfig != null && sideRuntimeConfigOverride == null,
-      memory:
-          _ref.read(assistantTaskServiceProvider)?.isWorkerGroup(run.groupId) ==
-                  true
-              ? null
-              : createMemorySession(_ref, sideRuntimeConfigOverride,
-                  groupId: run.groupId),
+      memory: isWorkerGroup
+          ? createMemorySession(
+              _ref,
+              sideRuntimeConfigOverride,
+              groupId: run.groupId,
+              readOnly: true,
+              inheritedPauseGroupId: assistant?.homeGroupId,
+            )
+          : createMemorySession(
+              _ref,
+              sideRuntimeConfigOverride,
+              groupId: run.groupId,
+            ),
       run: run,
       onPlannerInterrupted: () async {
         await _ref

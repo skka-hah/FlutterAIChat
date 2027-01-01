@@ -534,4 +534,109 @@ void main() {
         '- [a](../outside.md)\n- [b](link.md)\n- [c](MEMORY.md)');
     expect(await store.list(), isEmpty);
   });
+
+  group('readOnly worker memory session', () {
+    final readOnlySessions = Provider(
+      (ref) => (int id, {int? homeGroupId}) => createMemorySession(
+            ref,
+            _sideConfig,
+            groupId: id,
+            readOnly: true,
+            inheritedPauseGroupId: homeGroupId,
+          ),
+    );
+
+    test(
+        'recalls saved topics when enabled and never saves or calls side model on complete',
+        () async {
+      await seed();
+      SharedPreferences.setMockInitialValues({});
+      final model = _SideModel(() async => '{"ignore":false,"ids":[0]}');
+      final container = providers(await SharedPreferences.getInstance(), model);
+      await container
+          .read(appSettingsRepositoryProvider)
+          .saveMemoryAccess(recall: true, save: true);
+
+      final session = container.read(readOnlySessions)(42, homeGroupId: 10)!;
+      expect(await session.canSave(), isFalse);
+      final recalled = await session.runtimeContext([event('晚餐吃什么？')]);
+      expect(recalled, contains('少放盐'));
+      expect(model.calls, 1);
+
+      await session.complete();
+      expect(model.calls, 1);
+      expect((await store.list()).map((topic) => topic.text), ['少放盐']);
+    });
+
+    test('returns null early when recall is disabled even if save is enabled',
+        () async {
+      await seed();
+      SharedPreferences.setMockInitialValues({});
+      final model = _SideModel(() async => '{"ignore":false,"ids":[0]}');
+      final container = providers(await SharedPreferences.getInstance(), model);
+      await container
+          .read(appSettingsRepositoryProvider)
+          .saveMemoryAccess(recall: false, save: true);
+
+      expect(container.read(readOnlySessions)(42, homeGroupId: 10), isNull);
+      expect(container.read(sessions)(42), isNotNull);
+      expect(model.calls, 0);
+    });
+
+    test('respects Read tool block and assistant home or worker memory pause',
+        () async {
+      await seed();
+      SharedPreferences.setMockInitialValues({});
+      final model = _SideModel(() async => '{"ignore":false,"ids":[0]}');
+      final container = providers(await SharedPreferences.getInstance(), model);
+      final settings = container.read(appSettingsRepositoryProvider);
+      await settings.saveMemoryAccess(recall: true, save: true);
+
+      // Pausing assistant home group prevents creating a worker memory session.
+      await container.read(memoryPausedProvider(10).notifier).setPaused(true);
+      expect(container.read(readOnlySessions)(42, homeGroupId: 10), isNull);
+
+      // Resuming assistant home allows creation; pausing worker itself blocks it.
+      await container.read(memoryPausedProvider(10).notifier).setPaused(false);
+      expect(container.read(readOnlySessions)(42, homeGroupId: 10), isNotNull);
+      await container.read(memoryPausedProvider(42).notifier).setPaused(true);
+      expect(container.read(readOnlySessions)(42, homeGroupId: 10), isNull);
+
+      // Blocking Read tool blocks recall even when unpaused.
+      await container.read(memoryPausedProvider(42).notifier).setPaused(false);
+      await settings.addBlockedToolName('Read');
+      final session = container.read(readOnlySessions)(42, homeGroupId: 10)!;
+      expect(await session.runtimeContext([event('晚餐吃什么？')]), isEmpty);
+      expect(model.calls, 0);
+    });
+
+    test('pausing assistant home invalidates an in-flight worker recall',
+        () async {
+      await seed();
+      SharedPreferences.setMockInitialValues({});
+      final began = Completer<void>();
+      final reply = Completer<String>();
+      final model = _SideModel(() {
+        began.complete();
+        return reply.future;
+      });
+      final container = providers(await SharedPreferences.getInstance(), model);
+      await container
+          .read(appSettingsRepositoryProvider)
+          .saveMemoryAccess(recall: true, save: true);
+
+      final session = container.read(readOnlySessions)(42, homeGroupId: 10)!;
+      final pending = session.runtimeContext([event('晚餐吃什么？')]);
+      await began.future;
+
+      final homePause = container.read(memoryPausedProvider(10).notifier);
+      await homePause.setPaused(true);
+      await homePause.setPaused(false);
+
+      reply.complete('{"ignore":false,"ids":[0]}');
+      expect(await pending, isEmpty);
+      expect(await session.runtimeContext([event('晚餐吃什么？')]), isEmpty);
+      expect(model.calls, 1);
+    });
+  });
 }

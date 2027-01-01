@@ -89,20 +89,40 @@ class MemoryPause extends StateNotifier<bool> {
 }
 
 /// Bind the side slot and the owning group, independent of the active screen.
-MemorySession? createMemorySession(Ref ref, LLMConfig? side,
-    {required int groupId}) {
+///
+/// When [readOnly] is `true`, the returned session may recall saved memory
+/// notes when recall is enabled, but `canSave` always returns `false` and no
+/// session is created when recall is disabled. When [inheritedPauseGroupId] is
+/// provided (for example, the assistant home group of a delegated worker),
+/// pausing either [groupId] or [inheritedPauseGroupId] disables the session.
+MemorySession? createMemorySession(
+  Ref ref,
+  LLMConfig? side, {
+  required int groupId,
+  bool readOnly = false,
+  int? inheritedPauseGroupId,
+}) {
   final style = side?.apiStyle;
   if (side == null || style == null) return null;
   final store = ref.read(memoryStoreProvider);
   if (store == null) return null;
   final settings = ref.read(appSettingsRepositoryProvider);
   final use = settings.useSavedMemory;
-  final save = settings.saveMemoryAutomatically;
+  final save = !readOnly && settings.saveMemoryAutomatically;
   final revocations = settings.memoryRevocations;
+  if (readOnly && !use) return null;
   if (!use && !save) return null;
-  final active =
-      ref.read(memoryPausedProvider(groupId).notifier)._bindExecution();
-  if (active == null) return null;
+  final pauseGroupIds = <int>{
+    groupId,
+    if (inheritedPauseGroupId != null) inheritedPauseGroupId,
+  };
+  final activeChecks = <bool Function()>[];
+  for (final id in pauseGroupIds) {
+    final bound = ref.read(memoryPausedProvider(id).notifier)._bindExecution();
+    if (bound == null) return null;
+    activeChecks.add(bound);
+  }
+  bool active() => activeChecks.every((check) => check());
   final llm = ref.read(chatServiceProvider).llm;
   return MemorySession(
     store: store,
@@ -112,13 +132,15 @@ MemorySession? createMemorySession(Ref ref, LLMConfig? side,
         !(await settings.getBlockedToolNames()).contains('Read') &&
         revocations.recall == settings.memoryRevocations.recall &&
         active(),
-    canSave: () async =>
-        save &&
-        settings.saveMemoryAutomatically &&
-        !(await settings.getBlockedToolNames())
-            .any((name) => const {'Read', 'Write'}.contains(name)) &&
-        revocations.save == settings.memoryRevocations.save &&
-        active(),
+    canSave: readOnly
+        ? () async => false
+        : () async =>
+            save &&
+            settings.saveMemoryAutomatically &&
+            !(await settings.getBlockedToolNames())
+                .any((name) => const {'Read', 'Write'}.contains(name)) &&
+            revocations.save == settings.memoryRevocations.save &&
+            active(),
     decide: (instruction, data) async {
       if (!active()) return '{}';
       final decision = await llm.planTurnDecision(
