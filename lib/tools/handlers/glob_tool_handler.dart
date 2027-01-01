@@ -86,6 +86,7 @@ class GlobToolHandler extends ToolHandler {
         pattern: context.arguments['pattern'] as String,
         pathValue: context.arguments['path'] as String?,
         cwd: context.cwd,
+        canReadPath: fileTools.readAccess(context.currentTurnEvents),
       );
       return ToolResult(
         toolName: 'Glob',

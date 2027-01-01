@@ -81,6 +81,14 @@ class SubmitModelRecommendationToolHandler extends ToolHandler {
               '依据具体用途排序并解释适用性。目录中每个精确模型 ID 只占一行。填写证据支持的角色，角色待核实的主流型号可保留空数组。'
               '省略未知能力，联网观察引用已读页面。',
         ),
+        supportedPlatforms: [
+          'android',
+          'ios',
+          'web',
+          'macos',
+          'windows',
+          'linux',
+        ],
         argumentSchema: _SubmissionSchema(
           required: ['recommendations', 'observations'],
           properties: {

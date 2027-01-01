@@ -50,6 +50,14 @@ class SkillToolHandler extends ToolHandler {
           english: _englishDescription,
           chinese: _chineseDescription,
         ),
+        supportedPlatforms: [
+          'android',
+          'ios',
+          'web',
+          'macos',
+          'windows',
+          'linux',
+        ],
         argumentSchema: ToolArgumentSchema(
           properties: {
             'skill': ToolArgumentProperty.string(

@@ -450,5 +450,86 @@ void main() {
       expect(access.executionDecision, ToolPolicyDecision.autoRun);
       expect(access.isVisibleToPlanner, isTrue);
     });
+
+    test(
+        'conservative mode auto-runs only low-risk concurrency-safe reads and interactions',
+        () async {
+      await service.saveExecutionMode(ToolExecutionMode.conservative);
+
+      const safeReadTool = ToolDefinition(
+        name: 'Read',
+        isConcurrencySafe: true,
+      );
+      const userQuestionTool = ToolDefinition(
+        name: 'ask_user_question',
+        runtimeKind: ToolRuntimeKind.userInteraction,
+      );
+      const nonConcurrencySafeGenerator = ToolDefinition(
+        name: 'create_application',
+        isConcurrencySafe: false,
+        requiresConfirmation: false,
+      );
+      const mutatingTool = ToolDefinition(
+        name: 'Write',
+        isConcurrencySafe: false,
+        requiresConfirmation: true,
+      );
+
+      expect(
+        await service.resolveExecutionMode(safeReadTool),
+        ToolPolicyDecision.autoRun,
+      );
+      expect(
+        await service.resolveExecutionMode(userQuestionTool),
+        ToolPolicyDecision.autoRun,
+      );
+      expect(
+        await service.resolveExecutionMode(nonConcurrencySafeGenerator),
+        ToolPolicyDecision.requireConfirmation,
+      );
+      expect(
+        await service.resolveExecutionMode(mutatingTool),
+        ToolPolicyDecision.requireConfirmation,
+      );
+
+      // Balanced mode still auto-runs non-confirmation tools like create_application.
+      await service.saveExecutionMode(ToolExecutionMode.balanced);
+      expect(
+        await service.resolveExecutionMode(nonConcurrencySafeGenerator),
+        ToolPolicyDecision.autoRun,
+      );
+      expect(
+        await service.resolveExecutionMode(mutatingTool),
+        ToolPolicyDecision.requireConfirmation,
+      );
+    });
+
+    test('phone_* tools auto-run unless blocked or explicitly approval-gated',
+        () async {
+      await service.saveExecutionMode(ToolExecutionMode.conservative);
+      const tapTool = ToolDefinition(
+        name: 'phone_tap',
+        requiresConfirmation: true,
+      );
+      expect(
+        await service.resolveExecutionMode(tapTool),
+        ToolPolicyDecision.autoRun,
+      );
+      await service.blockTool('phone_tap');
+      expect(
+        await service.resolveExecutionMode(tapTool),
+        ToolPolicyDecision.blocked,
+      );
+
+      const explicitPhoneTool = ToolDefinition(
+        name: 'phone_sensitive_action',
+        requiresExplicitApproval: true,
+      );
+      await service.saveExecutionMode(ToolExecutionMode.aggressive);
+      expect(
+        await service.resolveExecutionMode(explicitPhoneTool),
+        ToolPolicyDecision.requireConfirmation,
+      );
+    });
   });
 }

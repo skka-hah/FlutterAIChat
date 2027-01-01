@@ -58,7 +58,7 @@ description: FlutterAIChat 独立应用（create_application）平台的架构�
 
 ## Tiered Verification Harness
 
-按改动范围运行 [scripts/verify_application_platform.sh](../../scripts/verify_application_platform.sh)：
+按改动范围运行 [scripts/verify_application_platform.sh](../../../scripts/verify_application_platform.sh)：
 
 ```bash
 # 1. 离线必跑（契约同步 + 真实 Babel/Three Node 编译 + 复杂多文件/120Hz 基准 + analyze + 边界检查）

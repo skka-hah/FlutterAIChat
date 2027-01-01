@@ -285,6 +285,57 @@ void main() {
       expect(root.existsSync(), isFalse);
       expect(guard.hasSeen('/workspaces/ws_1/artifacts/tree'), isFalse);
     });
+
+    test('deletePath removes a symlink without deleting its target', () async {
+      final target =
+          File('${rootService.rootPath}/workspaces/ws_1/artifacts/real.txt');
+      await target.create(recursive: true);
+      await target.writeAsString('keep me');
+      final link = Link(
+        '${rootService.rootPath}/workspaces/ws_1/artifacts/alias.txt',
+      );
+      await link.create(target.path);
+
+      final outcome = await service.deletePath(
+        relativePath: 'workspaces/ws_1/artifacts/alias.txt',
+      );
+
+      expect(outcome.deletedType, 'link');
+      expect(outcome.deletedFileCount, 1);
+      expect(outcome.deletedDirectoryCount, 0);
+      expect(
+        FileSystemEntity.typeSync(link.path, followLinks: false),
+        FileSystemEntityType.notFound,
+      );
+      expect(target.existsSync(), isTrue);
+      expect(await target.readAsString(), 'keep me');
+    });
+
+    test('deletePath deletes binary and non-UTF8 files without failing',
+        () async {
+      final binaryFile =
+          File('${rootService.rootPath}/workspaces/ws_1/artifacts/image.bin');
+      await binaryFile.create(recursive: true);
+      await binaryFile.writeAsBytes(const [0x89, 0x50, 0x4E, 0x47, 0x00, 0xFF]);
+
+      final invalidUtf8File =
+          File('${rootService.rootPath}/workspaces/ws_1/artifacts/bad.txt');
+      await invalidUtf8File.writeAsBytes(const [0xFF, 0xFE, 0xC3, 0x28]);
+
+      final binaryOutcome = await service.deletePath(
+        relativePath: 'workspaces/ws_1/artifacts/image.bin',
+      );
+      expect(binaryOutcome.deletedType, 'file');
+      expect(binaryOutcome.oldContentPreview, isEmpty);
+      expect(binaryFile.existsSync(), isFalse);
+
+      final invalidUtf8Outcome = await service.deletePath(
+        relativePath: 'workspaces/ws_1/artifacts/bad.txt',
+      );
+      expect(invalidUtf8Outcome.deletedType, 'file');
+      expect(invalidUtf8Outcome.oldContentPreview, isEmpty);
+      expect(invalidUtf8File.existsSync(), isFalse);
+    });
   });
 }
 

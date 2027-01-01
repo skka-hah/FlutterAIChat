@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:path/path.dart' as path;
@@ -321,9 +322,35 @@ class FileToolWriteService {
           throw FileToolWriteException('file_not_found');
         }
 
+        if (entityType == FileSystemEntityType.link) {
+          final link = Link(fileSystemEntity.path);
+          _checkCancellation(isCancellationRequested);
+          await link.delete();
+          _sessionGuard.clearSeen(agentPath);
+          return FileToolWriteOutcome(
+            filePath: agentPath,
+            filePreviouslyExisted: true,
+            version: const FileToolVersionSnapshot(
+              modifiedAtMillis: 0,
+              sizeBytes: 0,
+            ),
+            oldLength: 0,
+            newLength: 0,
+            replacementCount: 0,
+            oldContentPreview: '',
+            newContentPreview: '',
+            contentPreviewTruncated: false,
+            postWriteData: const {},
+            deletedType: 'link',
+            deletedFileCount: 1,
+            deletedDirectoryCount: 0,
+            hadChildren: false,
+          );
+        }
+
         if (entityType == FileSystemEntityType.file) {
           final file = File(fileSystemEntity.path);
-          final originalContent = await file.readAsString();
+          final originalContent = await _tryReadTextPreview(file);
           _checkCancellation(isCancellationRequested);
           await file.delete();
           _sessionGuard.clearSeen(agentPath);
@@ -334,12 +361,15 @@ class FileToolWriteService {
               modifiedAtMillis: 0,
               sizeBytes: 0,
             ),
-            oldLength: originalContent.length,
+            oldLength: originalContent?.length ?? 0,
             newLength: 0,
             replacementCount: 0,
-            oldContentPreview: _previewContent(originalContent),
+            oldContentPreview: originalContent == null
+                ? ''
+                : _previewContent(originalContent),
             newContentPreview: '',
-            contentPreviewTruncated: _isPreviewTruncated(originalContent),
+            contentPreviewTruncated: originalContent != null &&
+                _isPreviewTruncated(originalContent),
             postWriteData: const {},
             deletedType: 'file',
             deletedFileCount: 1,
@@ -383,6 +413,22 @@ class FileToolWriteService {
           hadChildren: children.isNotEmpty,
         );
       });
+
+  Future<String?> _tryReadTextPreview(File file) async {
+    try {
+      final bytes = await file.readAsBytes();
+      for (final byte in bytes.take(512)) {
+        if (byte == 0) {
+          return null;
+        }
+      }
+      return utf8.decode(bytes);
+    } on FormatException {
+      return null;
+    } on FileSystemException {
+      return null;
+    }
+  }
 
   void _checkCancellation(bool Function()? isCancellationRequested) {
     if (isCancellationRequested?.call() == true) {

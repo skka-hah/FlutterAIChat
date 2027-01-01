@@ -65,5 +65,73 @@ void main() {
 
       await tempDirectory.delete(recursive: true);
     });
+
+    test('filters disabled and user-only skills via readAccess policy',
+        () async {
+      final tempDirectory =
+          await Directory.systemTemp.createTemp('ls-handler-skills-');
+      addTearDown(() async {
+        if (tempDirectory.existsSync()) {
+          await tempDirectory.delete(recursive: true);
+        }
+      });
+      final rootService = FileToolRootService(
+        rootDirectory: Directory('${tempDirectory.path}/agent'),
+      );
+      await rootService.ensureReady();
+      await File('${rootService.rootPath}/skills/installed/enabled/SKILL.md')
+          .create(recursive: true);
+      await File('${rootService.rootPath}/skills/installed/disabled/SKILL.md')
+          .create(recursive: true);
+      await File('${rootService.rootPath}/skills/installed/user-only/SKILL.md')
+          .create(recursive: true);
+
+      final adapters = ToolHostAdapters(
+        fileTools: FileToolHostAdapters(
+          rootService: rootService,
+          pathPolicy: FileToolPathPolicy(rootService: rootService),
+          sessionGuard: FileToolSessionGuard(),
+          budgetService: const FileToolBudgetService(),
+          readFormatter: const FileToolReadFormatter(),
+          discoveryService: FileToolDiscoveryService(
+            rootService: rootService,
+            pathPolicy: FileToolPathPolicy(rootService: rootService),
+          ),
+          modelReadableSkillDirectories: (_) async =>
+              const {'/skills/installed/enabled'},
+        ),
+      );
+      final handler = LsToolHandler();
+
+      final installedResult = await handler.execute(
+        ToolExecutionContext(
+          groupId: 1,
+          toolName: 'LS',
+          arguments: const {'path': '/skills/installed'},
+          history: const <ChatMessage>[],
+          now: DateTime(2026, 4, 13),
+          hostAdapters: adapters,
+        ),
+      );
+      expect(installedResult.status, ToolExecutionStatus.success);
+      expect(
+        (installedResult.data['entries'] as List)
+            .map((e) => (e as Map)['relativePath']),
+        ['/skills/installed/enabled'],
+      );
+
+      final disabledDirResult = await handler.execute(
+        ToolExecutionContext(
+          groupId: 1,
+          toolName: 'LS',
+          arguments: const {'path': '/skills/installed/disabled'},
+          history: const <ChatMessage>[],
+          now: DateTime(2026, 4, 13),
+          hostAdapters: adapters,
+        ),
+      );
+      expect(disabledDirResult.status, ToolExecutionStatus.success);
+      expect(disabledDirResult.data['entries'], isEmpty);
+    });
   });
 }

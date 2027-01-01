@@ -74,6 +74,7 @@ class LsToolHandler extends ToolHandler {
       final entries = await fileTools.discoveryService.list(
         pathValue: context.arguments['path'] as String,
         cwd: context.cwd,
+        canReadPath: fileTools.readAccess(context.currentTurnEvents),
       );
       return ToolResult(
         toolName: 'LS',

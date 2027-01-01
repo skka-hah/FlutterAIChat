@@ -37,6 +37,14 @@ class ImageSearchToolHandler extends ToolHandler {
               '为图文回答查找一个具体对象的现有照片。当看到实物有助于辨认、比较或选择时使用。搜索词聚焦画面主体，独立检索可并行。返回至多三张候选图的 photoId、描述和来源域名，供本轮正文或 HTML 使用。只选匹配的照片，没有合适的就省略。',
         ),
         isConcurrencySafe: true,
+        supportedPlatforms: [
+          'android',
+          'ios',
+          'web',
+          'macos',
+          'windows',
+          'linux',
+        ],
         parameters: {'query': 'string'},
         argumentSchema: ToolArgumentSchema(
           properties: {

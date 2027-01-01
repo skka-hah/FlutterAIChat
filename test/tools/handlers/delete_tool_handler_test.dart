@@ -249,6 +249,33 @@ void main() {
       expect(indexFile.existsSync(), isTrue);
     });
 
+    test('execute rejects memory root and index regardless of path case',
+        () async {
+      final indexFile = File('${rootService.rootPath}/memories/MEMORY.md');
+      await indexFile.create(recursive: true);
+
+      for (final rootCandidate in ['/Memories', '/MEMORIES', '/Memories/']) {
+        final result = await handler.execute(contextForDelete(rootCandidate));
+        expect(result.status, ToolExecutionStatus.failure,
+            reason: rootCandidate);
+        expect(result.errorMessage, 'cannot_delete_memory_root',
+            reason: rootCandidate);
+      }
+
+      for (final indexCandidate in [
+        '/memories/memory.md',
+        '/MEMORIES/Memory.MD',
+        '/Memories/MEMORY.md',
+      ]) {
+        final result = await handler.execute(contextForDelete(indexCandidate));
+        expect(result.status, ToolExecutionStatus.failure,
+            reason: indexCandidate);
+        expect(result.errorMessage, 'cannot_delete_memory_index',
+            reason: indexCandidate);
+      }
+      expect(indexFile.existsSync(), isTrue);
+    });
+
     test(
         'execute rejects deleting managed React companion module files and directories',
         () async {

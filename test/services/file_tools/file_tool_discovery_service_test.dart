@@ -183,5 +183,22 @@ void main() {
       expect(clipped, isNot(contains('head_limit reached')));
       expect(clipped, isNot(contains('matches: empty')));
     });
+
+    test('grep skips non-UTF8 files without aborting the search', () async {
+      await File('${rootService.rootPath}/memories/invalid_utf8.txt')
+          .writeAsBytes(const [0xFF, 0xFE, 0xC3, 0x28, 0x80]);
+
+      final result = await service.grep(
+        pattern: 'hello',
+        pathValue: 'memories',
+        cwd: '/',
+        outputMode: 'files_with_matches',
+      );
+
+      expect(
+        result['files'],
+        ['/memories/nested/today.md', '/memories/user.md'],
+      );
+    });
   });
 }

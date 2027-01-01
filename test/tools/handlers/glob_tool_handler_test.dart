@@ -68,5 +68,58 @@ void main() {
 
       await tempDirectory.delete(recursive: true);
     });
+
+    test('filters disabled and user-only skills via readAccess policy',
+        () async {
+      final tempDirectory =
+          await Directory.systemTemp.createTemp('glob-handler-skills-');
+      addTearDown(() async {
+        if (tempDirectory.existsSync()) {
+          await tempDirectory.delete(recursive: true);
+        }
+      });
+      final rootService = FileToolRootService(
+        rootDirectory: Directory('${tempDirectory.path}/agent'),
+      );
+      await rootService.ensureReady();
+      await File('${rootService.rootPath}/skills/installed/enabled/SKILL.md')
+          .create(recursive: true);
+      await File('${rootService.rootPath}/skills/installed/disabled/SKILL.md')
+          .create(recursive: true);
+      await File('${rootService.rootPath}/skills/installed/user-only/SKILL.md')
+          .create(recursive: true);
+
+      final handler = GlobToolHandler();
+      final result = await handler.execute(
+        ToolExecutionContext(
+          groupId: 1,
+          toolName: 'Glob',
+          arguments: const {'pattern': '**/*.md', 'path': '/skills'},
+          history: const <ChatMessage>[],
+          now: DateTime(2026, 4, 13),
+          hostAdapters: ToolHostAdapters(
+            fileTools: FileToolHostAdapters(
+              rootService: rootService,
+              pathPolicy: FileToolPathPolicy(rootService: rootService),
+              sessionGuard: FileToolSessionGuard(),
+              budgetService: const FileToolBudgetService(),
+              readFormatter: const FileToolReadFormatter(),
+              discoveryService: FileToolDiscoveryService(
+                rootService: rootService,
+                pathPolicy: FileToolPathPolicy(rootService: rootService),
+              ),
+              modelReadableSkillDirectories: (_) async =>
+                  const {'/skills/installed/enabled'},
+            ),
+          ),
+        ),
+      );
+
+      expect(result.status, ToolExecutionStatus.success);
+      expect(
+        result.data['matches'],
+        ['/skills/installed/enabled/SKILL.md'],
+      );
+    });
   });
 }

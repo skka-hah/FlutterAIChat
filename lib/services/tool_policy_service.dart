@@ -136,15 +136,33 @@ class ToolPolicyService {
 
     final mode = await getExecutionMode();
     final executionDecision = switch (mode) {
-      ToolExecutionMode.conservative => tool.requiresConfirmation
-          ? ToolPolicyDecision.requireConfirmation
-          : ToolPolicyDecision.autoRun,
+      ToolExecutionMode.conservative => _allowsAutoRunInConservativeMode(tool)
+          ? ToolPolicyDecision.autoRun
+          : ToolPolicyDecision.requireConfirmation,
       ToolExecutionMode.balanced => tool.requiresConfirmation
           ? ToolPolicyDecision.requireConfirmation
           : ToolPolicyDecision.autoRun,
       ToolExecutionMode.aggressive => ToolPolicyDecision.autoRun,
     };
     return _buildToolAccess(tool, executionDecision);
+  }
+
+  bool _allowsAutoRunInConservativeMode(ToolDefinition tool) {
+    if (tool.requiresConfirmation) {
+      return false;
+    }
+    if (tool.runtimeKind == ToolRuntimeKind.userInteraction) {
+      return true;
+    }
+    if (tool.isConcurrencySafe) {
+      return true;
+    }
+    // First-party skill actions that do not declare confirmation (such as
+    // create_personal_task) were already gated by turn-level skill activation.
+    if (tool.requiredPreinstalledSkillId != null) {
+      return true;
+    }
+    return false;
   }
 
   Future<ToolPolicyDecision> resolveExecutionMode(ToolDefinition tool) async {

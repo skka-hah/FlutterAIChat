@@ -39,6 +39,14 @@ class GenerateImageToolHandler extends ToolHandler {
               '当用户明确要求生成图片、插图、视觉素材、封面、视觉稿或其他图片输出时使用。默认使用配置的质量。用户明确要求高质量或印刷质量时可将 quality 设为 high。不要用于图片理解，也不要在用户只是询问如何生成图片时调用。',
         ),
         isConcurrencySafe: false,
+        supportedPlatforms: [
+          'android',
+          'ios',
+          'web',
+          'macos',
+          'windows',
+          'linux',
+        ],
         parameters: {
           'prompt': 'string',
           'size': 'string?',

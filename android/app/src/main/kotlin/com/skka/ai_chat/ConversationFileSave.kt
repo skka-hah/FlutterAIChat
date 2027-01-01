@@ -3,6 +3,7 @@ package com.skka.ai_chat
 import android.app.Activity
 import android.content.ContentResolver
 import android.content.ContentValues
+import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.provider.MediaStore
@@ -67,14 +68,27 @@ class ConversationFileSave(private val activity: Activity, messenger: BinaryMess
         val bytes = arguments["imageBytes"] as? ByteArray
         val name = arguments["fileName"] as? String
         val type = arguments["mimeType"] as? String
-        if ((path == null) == (bytes == null) || bytes?.isEmpty() == true ||
-            name.isNullOrBlank() || type?.startsWith("image/") != true) {
+        if ((path == null) == (bytes == null) ||
+            path?.isBlank() == true ||
+            bytes?.isEmpty() == true ||
+            name.isNullOrBlank() ||
+            type?.startsWith("image/") != true) {
             reply.error("invalid_image", null, null)
             return
         }
 
-        val resolver = activity.applicationContext.contentResolver
+        val appContext = activity.applicationContext
+        val resolver = appContext.contentResolver
         worker.execute {
+            val sourceFile = if (path != null) {
+                resolveAllowedSourceFile(appContext, path)
+            } else {
+                null
+            }
+            if (path != null && sourceFile == null) {
+                activity.runOnUiThread { reply.error("invalid_image_path", null, null) }
+                return@execute
+            }
             val result = try {
                 val values = ContentValues().apply {
                     put(MediaStore.Images.Media.DISPLAY_NAME, name)
@@ -85,7 +99,7 @@ class ConversationFileSave(private val activity: Activity, messenger: BinaryMess
                 try {
                     checkNotNull(resolver.openOutputStream(uri)).use { out ->
                         if (bytes != null) out.write(bytes)
-                        else File(checkNotNull(path)).inputStream().use { it.copyTo(out) }
+                        else checkNotNull(sourceFile).inputStream().use { it.copyTo(out) }
                     }
                     values.clear()
                     values.put(MediaStore.Images.Media.IS_PENDING, 0)
@@ -100,6 +114,36 @@ class ConversationFileSave(private val activity: Activity, messenger: BinaryMess
             }
             activity.runOnUiThread { reply.success(result) }
         }
+    }
+
+    /** Ensure native path exports only read regular files contained in app-private storage. */
+    private fun resolveAllowedSourceFile(context: Context, rawPath: String): File? {
+        val canonicalSource = try {
+            File(rawPath).canonicalFile
+        } catch (_: Exception) {
+            return null
+        }
+        if (!canonicalSource.isFile) return null
+        val allowedRoots = listOfNotNull(
+            context.filesDir,
+            context.noBackupFilesDir,
+            context.cacheDir,
+        )
+        val sourcePath = canonicalSource.path
+        val contained = allowedRoots.any { root ->
+            val canonicalRoot = try {
+                root.canonicalFile.path
+            } catch (_: Exception) {
+                return@any false
+            }
+            val prefix = if (canonicalRoot.endsWith(File.separator)) {
+                canonicalRoot
+            } else {
+                canonicalRoot + File.separator
+            }
+            sourcePath.startsWith(prefix)
+        }
+        return if (contained) canonicalSource else null
     }
 
     /** Handle the transient write grant returned by the system picker. */

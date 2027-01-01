@@ -36,6 +36,7 @@ class FileToolDiscoveryService {
     required String pathValue,
     required String cwd,
     List<String> ignore = const [],
+    Future<bool> Function(String)? canReadPath,
   }) async {
     final resolution = _requireDirectory(pathValue, cwd);
     final directory = Directory(resolution.absolutePath!);
@@ -45,6 +46,9 @@ class FileToolDiscoveryService {
         in directory.list(recursive: false, followLinks: false)) {
       final agentPath = _agentPathFor(entity.path);
       if (_matchesAnyGlob(agentPath, ignoreMatchers)) {
+        continue;
+      }
+      if (canReadPath != null && !await canReadPath(agentPath)) {
         continue;
       }
       final name = path.basename(entity.path);
@@ -68,6 +72,7 @@ class FileToolDiscoveryService {
     required String pattern,
     String? pathValue,
     required String cwd,
+    Future<bool> Function(String)? canReadPath,
   }) async {
     final resolution = _requireDirectory(pathValue, cwd);
     final directory = Directory(resolution.absolutePath!);
@@ -84,7 +89,11 @@ class FileToolDiscoveryService {
       if (!matcher.hasMatch(relativeFromBase)) {
         continue;
       }
-      matches.add(_joinAgentPath(baseRelativePath, relativeFromBase));
+      final agentPath = _joinAgentPath(baseRelativePath, relativeFromBase);
+      if (canReadPath != null && !await canReadPath(agentPath)) {
+        continue;
+      }
+      matches.add(agentPath);
     }
 
     matches.sort();
@@ -128,12 +137,21 @@ class FileToolDiscoveryService {
         continue;
       }
       final relativePath = _joinAgentPath(baseRelativePath, relativeFromBase);
-      if ((canReadPath != null && !await canReadPath(relativePath)) ||
-          await _isLikelyBinary(entity)) {
+      if (canReadPath != null && !await canReadPath(relativePath)) {
         continue;
       }
 
-      final text = await entity.readAsString();
+      final String text;
+      try {
+        if (await _isLikelyBinary(entity)) {
+          continue;
+        }
+        text = await entity.readAsString();
+      } on FileSystemException {
+        continue;
+      } on FormatException {
+        continue;
+      }
 
       if (outputMode == 'count') {
         final count = contentMatcher.allMatches(text).length;

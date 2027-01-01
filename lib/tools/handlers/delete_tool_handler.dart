@@ -246,15 +246,16 @@ class DeleteToolHandler extends ToolHandler {
   }
 
   bool _isMemoryPath(String agentPath) {
-    final normalized = _normalizeAgentPath(agentPath);
+    final normalized = _normalizeAgentPath(agentPath).toLowerCase();
     return normalized == '/memories' || normalized.startsWith('/memories/');
   }
 
   bool _isMemoryRoot(String agentPath) {
-    return _normalizeAgentPath(agentPath) == '/memories';
+    return _normalizeAgentPath(agentPath).toLowerCase() == '/memories';
   }
 
   bool _isMemoryIndex(String agentPath) {
-    return _normalizeAgentPath(agentPath) == '/memories/MEMORY.md';
+    return _normalizeAgentPath(agentPath).toLowerCase() ==
+        '/memories/memory.md';
   }
 }

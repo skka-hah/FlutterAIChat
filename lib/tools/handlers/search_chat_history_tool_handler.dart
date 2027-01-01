@@ -96,6 +96,14 @@ class SearchChatHistoryToolHandler extends ToolHandler {
         ),
         isConcurrencySafe: true,
         canReadAlongsideQuestion: true,
+        supportedPlatforms: [
+          'android',
+          'ios',
+          'web',
+          'macos',
+          'windows',
+          'linux',
+        ],
         parameters: {
           'query': 'string?',
           'queries': 'string[]?',

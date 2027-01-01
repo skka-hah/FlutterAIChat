@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:path/path.dart' as path;
 
 import 'agent_path.dart';
@@ -33,6 +35,11 @@ class FileToolPathPolicy {
           errorCode: 'path_outside_sandbox',
         );
       }
+      if (!_isWithinCanonicalRoot(absolutePath, rootPath)) {
+        return const FileToolPathResolution.invalid(
+          errorCode: 'path_outside_sandbox',
+        );
+      }
       return FileToolPathResolution.valid(
         agentPath: resolved.agentAbsolutePath,
         relativePath: resolved.relativePathFromRoot,
@@ -55,6 +62,19 @@ class FileToolPathPolicy {
       return const FileToolPathResolution.invalid(
           errorCode: 'skill_path_read_only');
     }
+    if (resolution.isValid && resolution.absolutePath != null) {
+      final canonicalTarget = _canonicalizePath(resolution.absolutePath!);
+      final canonicalSkills =
+          _canonicalizePath(_rootService.resolveHostPath('skills'));
+      if (canonicalTarget != null &&
+          canonicalSkills != null &&
+          (path.equals(canonicalTarget, canonicalSkills) ||
+              path.isWithin(canonicalSkills, canonicalTarget))) {
+        return const FileToolPathResolution.invalid(
+          errorCode: 'skill_path_read_only',
+        );
+      }
+    }
     return resolution;
   }
 
@@ -65,6 +85,78 @@ class FileToolPathPolicy {
   }) {
     final trimmed = rawPath?.trim() ?? '';
     return normalizeSandboxPath(trimmed.isEmpty ? '.' : trimmed, cwd: cwd);
+  }
+
+  bool _isWithinCanonicalRoot(String absolutePath, String rootPath) {
+    final canonicalRoot = _canonicalizePath(rootPath);
+    if (canonicalRoot == null) {
+      return false;
+    }
+    final canonicalTarget = _canonicalizePath(absolutePath);
+    if (canonicalTarget == null) {
+      return false;
+    }
+    return path.equals(canonicalTarget, canonicalRoot) ||
+        path.isWithin(canonicalRoot, canonicalTarget);
+  }
+
+  /// Resolves symlinks on the nearest existing ancestor/target so neither an
+  /// existing symlink nor a symlinked parent of a non-existent path can escape
+  /// the sandbox root.
+  String? _canonicalizePath(String hostPath, {int depth = 0}) {
+    if (depth > 16) {
+      return null;
+    }
+    var current = path.normalize(path.absolute(hostPath));
+    final trailingSegments = <String>[];
+
+    while (true) {
+      final entityType = FileSystemEntity.typeSync(current, followLinks: false);
+      if (entityType != FileSystemEntityType.notFound) {
+        String resolvedBase;
+        try {
+          final entity = entityType == FileSystemEntityType.directory
+              ? Directory(current)
+              : File(current);
+          resolvedBase = entity.resolveSymbolicLinksSync();
+        } on FileSystemException {
+          if (entityType != FileSystemEntityType.link) {
+            return null;
+          }
+          try {
+            final linkTarget = Link(current).targetSync();
+            final parent = path.dirname(current);
+            final candidate = path.isAbsolute(linkTarget)
+                ? linkTarget
+                : path.join(parent, linkTarget);
+            final resolvedLink =
+                _canonicalizePath(candidate, depth: depth + 1);
+            if (resolvedLink == null) {
+              return null;
+            }
+            resolvedBase = resolvedLink;
+          } on FileSystemException {
+            return null;
+          }
+        }
+        return trailingSegments.isEmpty
+            ? path.normalize(resolvedBase)
+            : path.normalize(
+                path.joinAll([resolvedBase, ...trailingSegments.reversed]),
+              );
+      }
+
+      final parent = path.dirname(current);
+      if (parent == current) {
+        return path.normalize(
+          trailingSegments.isEmpty
+              ? current
+              : path.joinAll([current, ...trailingSegments.reversed]),
+        );
+      }
+      trailingSegments.add(path.basename(current));
+      current = parent;
+    }
   }
 
   String? _sanitize(String rawPath) {

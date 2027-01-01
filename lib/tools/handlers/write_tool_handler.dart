@@ -181,7 +181,7 @@ class WriteToolHandler extends ToolHandler {
   }
 
   bool _isMemoryPath(String agentPath) {
-    final normalized = _normalizeAgentPath(agentPath);
+    final normalized = _normalizeAgentPath(agentPath).toLowerCase();
     return normalized == '/memories' || normalized.startsWith('/memories/');
   }
 

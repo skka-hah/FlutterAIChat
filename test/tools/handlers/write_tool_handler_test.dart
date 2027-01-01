@@ -182,6 +182,76 @@ void main() {
 
       await tempDirectory.delete(recursive: true);
     });
+
+    test('recognizes mixed-case memory paths without promoting workspace',
+        () async {
+      final tempDirectory = await Directory.systemTemp.createTemp(
+        'write-handler-memory-case-',
+      );
+      addTearDown(() async {
+        if (tempDirectory.existsSync()) {
+          await tempDirectory.delete(recursive: true);
+        }
+      });
+      final rootService = FileToolRootService(
+        rootDirectory: Directory('${tempDirectory.path}/agent'),
+      );
+      await rootService.ensureReady();
+      final sessionGuard = FileToolSessionGuard();
+      var workspacePromotionCalled = false;
+
+      final handler = WriteToolHandler();
+      final result = await handler.execute(
+        ToolExecutionContext(
+          groupId: 1,
+          toolName: 'Write',
+          arguments: const {
+            'file_path': '/Memories/MEMORY.md',
+            'content': '# Memory index',
+          },
+          history: const <ChatMessage>[],
+          now: DateTime(2026, 6, 19),
+          cwd: '/',
+          workspace: const ResolvedWorkspace(
+            workspaceId: '.default',
+            isDefault: true,
+            fileRoot: '/workspaces/.default',
+          ),
+          hostAdapters: ToolHostAdapters(
+            fileTools: _buildFileToolAdapters(
+              rootService: rootService,
+              sessionGuard: sessionGuard,
+            ),
+            workspace: WorkspaceToolHostAdapters(
+              resolveWorkspaceForGroup: (_) async => const ResolvedWorkspace(
+                workspaceId: '.default',
+                isDefault: true,
+                fileRoot: '/workspaces/.default',
+              ),
+              ensureWorkspaceForLongLivedOutput: (_) async {
+                workspacePromotionCalled = true;
+                return const WorkspaceTransitionResult(
+                  workspace: ResolvedWorkspace(
+                    workspaceId: 'ws_promoted',
+                    isDefault: false,
+                    fileRoot: '/workspaces/ws_promoted',
+                  ),
+                  workspaceChanged: true,
+                  reminderMessage: 'promoted',
+                );
+              },
+            ),
+          ),
+        ),
+      );
+
+      expect(result.status, ToolExecutionStatus.success);
+      expect(workspacePromotionCalled, isFalse);
+      expect(
+        File('${rootService.rootPath}/Memories/MEMORY.md').existsSync(),
+        isTrue,
+      );
+    });
   });
 }
 
