@@ -10,9 +10,11 @@ import 'package:markdown/markdown.dart' as md;
 import '../../models/chat/answer_math_block_syntax.dart';
 import '../../models/chat/answer_media.dart';
 import '../../models/chat/answer_ui_fence_syntax.dart';
+import '../../services/answer_ui/host_answer_ui_engine.dart';
+import '../../services/host/host_action_launcher.dart';
+import '../../services/location/geo_coord_transform.dart';
 import '../../theme/app_theme_context.dart';
 import '../../theme/app_typography.dart';
-import '../../services/answer_ui/host_answer_ui_engine.dart';
 import '../animations/action_mark.dart';
 import '../chat_blocks/answer_media_block.dart';
 import '../chat_blocks/artifact_block.dart';
@@ -20,6 +22,101 @@ import '../markdown/callout_block_syntax.dart';
 import '../markdown/reader_link.dart';
 
 export '../../models/chat/answer_ui_fence_syntax.dart';
+
+/// Reconciles cross-block visualization ownership for one answer so duplicate
+/// `EmbedVisualization(id)` calls never mount two `ArtifactBlock`s with the
+/// same `GlobalKey`, while line-number shifts during streaming release old
+/// block claims on unmount and immediately let the shifted slot re-claim.
+class AnswerUiVisualizationClaimRegistry extends ChangeNotifier {
+  final Map<String, ({String blockKey, String slotKey})> _claims =
+      <String, ({String blockKey, String slotKey})>{};
+  final Set<String> _mountedBlocks = <String>{};
+  bool _notifyScheduled = false;
+  bool _disposed = false;
+
+  void attachBlock(String blockKey) {
+    _mountedBlocks.add(blockKey);
+  }
+
+  /// Releases claims owned by [blockKey] and schedules a post-frame notification
+  /// so any waiting shifted slot can re-claim the visualization.
+  void releaseBlock(String blockKey, {bool notify = true}) {
+    _mountedBlocks.remove(blockKey);
+    var released = false;
+    _claims.removeWhere((_, claim) {
+      if (claim.blockKey == blockKey) {
+        released = true;
+        return true;
+      }
+      return false;
+    });
+    if (released && notify) {
+      _scheduleNotify();
+    }
+  }
+
+  /// Releases claims previously owned by [blockKey] that were not claimed in
+  /// [activeArtifactIds] during [blockKey]'s latest build pass.
+  void reconcileBlock(String blockKey, Set<String> activeArtifactIds) {
+    var released = false;
+    _claims.removeWhere((artifactId, claim) {
+      if (claim.blockKey == blockKey &&
+          !activeArtifactIds.contains(artifactId)) {
+        released = true;
+        return true;
+      }
+      return false;
+    });
+    if (released) {
+      _scheduleNotify();
+    }
+  }
+
+  bool tryClaim({
+    required String artifactId,
+    required String blockKey,
+    required String slotKey,
+    required Set<String> claimedInCurrentBuild,
+  }) {
+    // Reject duplicate embeds within the same block in the same build pass.
+    if (claimedInCurrentBuild.contains(artifactId)) {
+      return false;
+    }
+    final existing = _claims[artifactId];
+    if (existing != null &&
+        existing.blockKey != blockKey &&
+        _mountedBlocks.contains(existing.blockKey)) {
+      return false;
+    }
+    _claims[artifactId] = (blockKey: blockKey, slotKey: slotKey);
+    claimedInCurrentBuild.add(artifactId);
+    return true;
+  }
+
+  void clear() {
+    _claims.clear();
+    _mountedBlocks.clear();
+  }
+
+  void _scheduleNotify() {
+    if (_disposed || _notifyScheduled || !hasListeners) return;
+    _notifyScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _notifyScheduled = false;
+      if (!_disposed) {
+        notifyListeners();
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    _claims.clear();
+    _mountedBlocks.clear();
+    super.dispose();
+  }
+}
 
 /// Carries streaming phase, stable answer identity, and explicit draft callback
 /// into Markdown subtrees without breaking [MarkdownBody] caching.
@@ -31,6 +128,7 @@ class AnswerUiPhase extends InheritedWidget {
     this.engine,
     this.sessionStore,
     this.visualizationClaims,
+    this.visualizationClaimRegistry,
     this.onInsertDraft,
     required super.child,
   });
@@ -40,6 +138,7 @@ class AnswerUiPhase extends InheritedWidget {
   final AnswerUiEngine? engine;
   final AnswerUiSessionStore? sessionStore;
   final Map<String, String>? visualizationClaims;
+  final AnswerUiVisualizationClaimRegistry? visualizationClaimRegistry;
   final ValueChanged<String>? onInsertDraft;
 
   @override
@@ -49,6 +148,7 @@ class AnswerUiPhase extends InheritedWidget {
       engine != oldWidget.engine ||
       sessionStore != oldWidget.sessionStore ||
       visualizationClaims != oldWidget.visualizationClaims ||
+      visualizationClaimRegistry != oldWidget.visualizationClaimRegistry ||
       onInsertDraft != oldWidget.onInsertDraft;
 }
 
@@ -103,7 +203,7 @@ class AnswerUiMarkdownBuilder extends MarkdownElementBuilder {
   }
 }
 
-class _AnswerUiSlot extends StatelessWidget {
+class _AnswerUiSlot extends StatefulWidget {
   const _AnswerUiSlot({
     super.key,
     required this.absoluteLine,
@@ -120,30 +220,88 @@ class _AnswerUiSlot extends StatelessWidget {
   final Widget Function(BuildContext context, String text) markdown;
 
   @override
+  State<_AnswerUiSlot> createState() => _AnswerUiSlotState();
+}
+
+class _AnswerUiSlotState extends State<_AnswerUiSlot> {
+  AnswerUiVisualizationClaimRegistry? _registry;
+  String? _registeredBlockKey;
+  bool _hasBlockedVisualization = false;
+
+  void _handleRegistryChanged() {
+    if (mounted && _hasBlockedVisualization) {
+      setState(() {});
+    }
+  }
+
+  void _syncRegistration(
+    AnswerUiVisualizationClaimRegistry? registry,
+    String blockKey,
+  ) {
+    if (identical(_registry, registry) && _registeredBlockKey == blockKey) {
+      registry?.attachBlock(blockKey);
+      return;
+    }
+    if (_registry != null && _registeredBlockKey != null) {
+      _registry!.releaseBlock(_registeredBlockKey!);
+    }
+    if (!identical(_registry, registry)) {
+      _registry?.removeListener(_handleRegistryChanged);
+      _registry = registry;
+      _registry?.addListener(_handleRegistryChanged);
+    }
+    _registeredBlockKey = blockKey;
+    _registry?.attachBlock(blockKey);
+  }
+
+  @override
+  void dispose() {
+    _registry?.removeListener(_handleRegistryChanged);
+    if (_registry != null && _registeredBlockKey != null) {
+      _registry!.releaseBlock(_registeredBlockKey!);
+    }
+    _registry = null;
+    _registeredBlockKey = null;
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
     final phase = context.dependOnInheritedWidgetOfExactType<AnswerUiPhase>();
     final mediaScope =
         context.dependOnInheritedWidgetOfExactType<AnswerMediaScope>();
-    final isStreaming = (phase?.streaming ?? false) && !fenceClosed;
-    final activeEngine = phase?.engine ?? engine;
-    final blockKey = '${phase?.answerId ?? ''}:$absoluteLine';
+    final isStreaming = (phase?.streaming ?? false) && !widget.fenceClosed;
+    final activeEngine = phase?.engine ?? widget.engine;
+    final blockKey = '${phase?.answerId ?? ''}:${widget.absoluteLine}';
+    final registry = phase?.visualizationClaimRegistry;
+    _syncRegistration(registry, blockKey);
+
+    final claimedInThisBuild = <String>{};
+    _hasBlockedVisualization = false;
+
+    final built = activeEngine.buildBlock(
+      blockKey: blockKey,
+      source: widget.source,
+      streaming: isStreaming,
+      host: AnswerUiHostServices(
+        media: HostAnswerUiMediaPort(
+          mediaScope?.byId ?? const {},
+          claimedVisualizations: phase?.visualizationClaims,
+          claimRegistry: registry,
+          ownerBlockKey: blockKey,
+          claimedInCurrentBuild: claimedInThisBuild,
+          onVisualizationBlocked: () => _hasBlockedVisualization = true,
+        ),
+        actions: HostAnswerUiActionPort(onInsertDraft: phase?.onInsertDraft),
+        markdownBuilder: widget.markdown,
+        sessionStore: phase?.sessionStore,
+      ),
+    );
+    registry?.reconcileBlock(blockKey, claimedInThisBuild);
 
     return AnswerUiTheme(
       data: answerUiThemeFromAppSpec(context),
-      child: activeEngine.buildBlock(
-        blockKey: blockKey,
-        source: source,
-        streaming: isStreaming,
-        host: AnswerUiHostServices(
-          media: HostAnswerUiMediaPort(
-            mediaScope?.byId ?? const {},
-            claimedVisualizations: phase?.visualizationClaims,
-          ),
-          actions: HostAnswerUiActionPort(onInsertDraft: phase?.onInsertDraft),
-          markdownBuilder: markdown,
-          sessionStore: phase?.sessionStore,
-        ),
-      ),
+      child: built,
     );
   }
 }
@@ -159,10 +317,22 @@ class HostAnswerUiMediaPort implements AnswerUiMediaPort {
   HostAnswerUiMediaPort(
     this._mediaById, {
     Map<String, String>? claimedVisualizations,
-  }) : _claimedVisualizations = claimedVisualizations ?? <String, String>{};
+    AnswerUiVisualizationClaimRegistry? claimRegistry,
+    String? ownerBlockKey,
+    Set<String>? claimedInCurrentBuild,
+    VoidCallback? onVisualizationBlocked,
+  })  : _claimedVisualizations = claimedVisualizations ?? <String, String>{},
+        _claimRegistry = claimRegistry,
+        _ownerBlockKey = ownerBlockKey,
+        _claimedInCurrentBuild = claimedInCurrentBuild ?? <String>{},
+        _onVisualizationBlocked = onVisualizationBlocked;
 
   final Map<String, ResolvedAnswerMedia> _mediaById;
   final Map<String, String> _claimedVisualizations;
+  final AnswerUiVisualizationClaimRegistry? _claimRegistry;
+  final String? _ownerBlockKey;
+  final Set<String> _claimedInCurrentBuild;
+  final VoidCallback? _onVisualizationBlocked;
 
   @override
   AnswerUiPhotoAsset? resolvePhoto(String photoId) {
@@ -186,11 +356,26 @@ class HostAnswerUiMediaPort implements AnswerUiMediaPort {
     final item = _mediaById[artifactId];
     if (item is! ResolvedAnswerVisualization) return null;
     final effectiveOwner = slotKey ?? artifactId;
-    final existingOwner = _claimedVisualizations[artifactId];
-    if (existingOwner != null && existingOwner != effectiveOwner) {
-      return null;
+    final registry = _claimRegistry;
+    final blockKey = _ownerBlockKey;
+    if (registry != null && blockKey != null) {
+      final claimed = registry.tryClaim(
+        artifactId: artifactId,
+        blockKey: blockKey,
+        slotKey: effectiveOwner,
+        claimedInCurrentBuild: _claimedInCurrentBuild,
+      );
+      if (!claimed) {
+        _onVisualizationBlocked?.call();
+        return null;
+      }
+    } else {
+      final existingOwner = _claimedVisualizations[artifactId];
+      if (existingOwner != null && existingOwner != effectiveOwner) {
+        return null;
+      }
+      _claimedVisualizations[artifactId] = effectiveOwner;
     }
-    _claimedVisualizations[artifactId] = effectiveOwner;
     return AnswerUiVisualizationAsset(
       id: artifactId,
       title: item.projection.title,
@@ -204,9 +389,13 @@ class HostAnswerUiMediaPort implements AnswerUiMediaPort {
 
 /// Port 5: Handles explicit user actions from Answer UI blocks safely.
 class HostAnswerUiActionPort implements AnswerUiActionPort {
-  const HostAnswerUiActionPort({this.onInsertDraft});
+  HostAnswerUiActionPort({
+    this.onInsertDraft,
+    HostActionLauncher? actionLauncher,
+  }) : _actionLauncher = actionLauncher ?? HostActionLauncher();
 
   final ValueChanged<String>? onInsertDraft;
+  final HostActionLauncher _actionLauncher;
 
   @override
   void handleAction(BuildContext context, AnswerUiHostAction action) {
@@ -227,8 +416,212 @@ class HostAnswerUiActionPort implements AnswerUiActionPort {
         }
       case AnswerUiOpenLinkAction(:final uri):
         openReaderLink(context, uri);
+      case AnswerUiOpenMapAction():
+        _launchExternal(
+          context,
+          _actionLauncher.openMapNavigation(
+            label: action.name,
+            address: action.address.isNotEmpty
+                ? action.address
+                : action.place?.address,
+            coordinate: action.hasVerifiedCoordinates
+                ? GeoCoordinate(
+                    latitude: action.effectiveLat!,
+                    longitude: action.effectiveLng!,
+                    coordSystem:
+                        _mapCoordSystem(action.effectiveCoordSystem),
+                  )
+                : null,
+            mode: _mapNavigationMode(action.mode),
+          ),
+        );
+      case AnswerUiOpenPlaceAction():
+        final hasVerified = action.place != null
+            ? (action.place!.verified && action.place!.hasValidCoordinates)
+            : (action.lat != null &&
+                action.lng != null &&
+                action.lat!.isFinite &&
+                action.lng!.isFinite);
+        final lat =
+            action.place?.verified == true ? action.place!.lat : action.lat;
+        final lng =
+            action.place?.verified == true ? action.place!.lng : action.lng;
+        final coordSystem = action.place?.verified == true
+            ? action.place!.coordSystem
+            : action.coordSystem;
+        _launchExternal(
+          context,
+          _actionLauncher.openMapPlace(
+            label: action.name,
+            address: action.address.isNotEmpty
+                ? action.address
+                : action.place?.address,
+            coordinate: hasVerified && lat != null && lng != null
+                ? GeoCoordinate(
+                    latitude: lat,
+                    longitude: lng,
+                    coordSystem: _mapCoordSystem(coordSystem),
+                  )
+                : null,
+          ),
+        );
+      case AnswerUiHostExternalAction(:final kind, :final payload):
+        _handleExternalAction(context, kind, payload);
     }
   }
+
+  void _handleExternalAction(
+    BuildContext context,
+    AnswerUiExternalActionKind kind,
+    Map<String, Object?> payload,
+  ) {
+    String? str(String key) {
+      final value = payload[key];
+      if (value is String && value.trim().isNotEmpty) return value.trim();
+      return null;
+    }
+
+    int? integer(String key) {
+      final value = payload[key];
+      if (value is int) return value;
+      if (value is num && value.isFinite) return value.round();
+      if (value is String) return int.tryParse(value.trim());
+      return null;
+    }
+
+    switch (kind) {
+      case AnswerUiExternalActionKind.tel:
+        final phone = str('phone') ?? str('number') ?? str('tel') ?? '';
+        _launchExternal(context, _actionLauncher.openPhoneDialer(phone));
+      case AnswerUiExternalActionKind.mailto:
+        final to = str('to') ?? str('email') ?? '';
+        _launchExternal(
+          context,
+          _actionLauncher.openEmailComposer(
+            to: to,
+            subject: str('subject'),
+            body: str('body'),
+          ),
+        );
+      case AnswerUiExternalActionKind.sms:
+        final phone = str('phone') ?? str('number') ?? str('to') ?? '';
+        _launchExternal(
+          context,
+          _actionLauncher.openSmsComposer(phone: phone, body: str('body')),
+        );
+      case AnswerUiExternalActionKind.timer:
+        final seconds = integer('seconds') ??
+            integer('durationSeconds') ??
+            ((integer('minutes') ?? 0) * 60);
+        _launchExternal(
+          context,
+          _actionLauncher.setCountdownTimer(
+            seconds: seconds,
+            label: str('label') ?? str('title'),
+          ),
+        );
+      case AnswerUiExternalActionKind.calendarIcs:
+        final title = str('title') ?? '';
+        final rawStart = str('startAt') ?? str('start');
+        final startAt = rawStart == null ? null : DateTime.tryParse(rawStart);
+        if (title.isEmpty || startAt == null) {
+          _showActionFeedback(context, '日程参数不完整，无法导出');
+          return;
+        }
+        final rawEnd = str('endAt') ?? str('end');
+        final endAt = rawEnd == null ? null : DateTime.tryParse(rawEnd);
+        _launchExternal(
+          context,
+          _actionLauncher.shareIcsEvents(
+            [
+              IcsCalendarEvent(
+                title: title,
+                startAt: startAt,
+                endAt: endAt,
+                location: str('location'),
+                description: str('description') ?? str('notes'),
+                allDay: payload['allDay'] == true,
+              ),
+            ],
+            subject: title,
+          ),
+        );
+      case AnswerUiExternalActionKind.mapNavigation:
+        final label = str('name') ?? str('label') ?? str('query') ?? '';
+        _launchExternal(
+          context,
+          _actionLauncher.openMapNavigation(
+            label: label,
+            address: str('address'),
+            query: str('query'),
+            mode: _parseNavigationMode(str('mode')),
+          ),
+        );
+    }
+  }
+
+  void _launchExternal(
+    BuildContext context,
+    Future<HostActionResult> future,
+  ) {
+    future.then((result) {
+      if (!context.mounted) return;
+      if (result.isLaunched || result.status == HostActionStatus.cancelled) {
+        return;
+      }
+      final message = result.userMessage?.trim();
+      _showActionFeedback(
+        context,
+        message != null && message.isNotEmpty
+            ? message
+            : switch (result.status) {
+                HostActionStatus.unsupported => '当前设备暂不支持此系统操作',
+                HostActionStatus.invalidInput => '操作参数无效，无法启动',
+                _ => '未能打开目标应用，请稍后重试',
+              },
+      );
+    }).catchError((_) {
+      if (!context.mounted) return;
+      _showActionFeedback(context, '未能打开目标应用，请稍后重试');
+    });
+  }
+
+  void _showActionFeedback(BuildContext context, String message) {
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(message),
+          behavior: SnackBarBehavior.floating,
+          duration: const Duration(milliseconds: 1800),
+        ),
+      );
+  }
+
+  static GeoCoordSystem _mapCoordSystem(AnswerUiCoordSystem system) =>
+      switch (system) {
+        AnswerUiCoordSystem.wgs84 => GeoCoordSystem.wgs84,
+        AnswerUiCoordSystem.gcj02 => GeoCoordSystem.gcj02,
+        AnswerUiCoordSystem.bd09 => GeoCoordSystem.bd09,
+      };
+
+  static MapNavigationMode _mapNavigationMode(AnswerUiNavigationMode mode) =>
+      switch (mode) {
+        AnswerUiNavigationMode.auto => MapNavigationMode.auto,
+        AnswerUiNavigationMode.driving => MapNavigationMode.driving,
+        AnswerUiNavigationMode.walking => MapNavigationMode.walking,
+        AnswerUiNavigationMode.transit => MapNavigationMode.transit,
+        AnswerUiNavigationMode.cycling => MapNavigationMode.cycling,
+      };
+
+  static MapNavigationMode _parseNavigationMode(String? raw) =>
+      switch (raw?.toLowerCase()) {
+        'driving' || 'drive' || 'car' => MapNavigationMode.driving,
+        'walking' || 'walk' => MapNavigationMode.walking,
+        'transit' || 'bus' || 'subway' => MapNavigationMode.transit,
+        'cycling' || 'bike' || 'ride' => MapNavigationMode.cycling,
+        _ => MapNavigationMode.auto,
+      };
 
   void _copyText(BuildContext context, String text) {
     Clipboard.setData(ClipboardData(text: text)).then((_) {

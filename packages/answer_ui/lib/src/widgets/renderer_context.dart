@@ -25,9 +25,13 @@ class AnswerUiRenderContext {
   final String blockKey;
 
   /// Dispatches a DSL action locally (`@Set`/`@Toggle`) or forwards explicit
-  /// host actions (`@Copy`/`@Draft`) to [AnswerUiActionPort].
+  /// host actions (`@Copy`/`@Draft`/`@Navigate`/`@OpenPlace`/external actions)
+  /// to [AnswerUiActionPort].
   void dispatchAction(BuildContext context, UiResolvedAction action) {
-    final hostAction = session.dispatchAction(action);
+    final hostAction = session.dispatchAction(
+      action,
+      geoResolver: host.geoResolver,
+    );
     if (hostAction != null) {
       host.actions?.handleAction(context, hostAction);
     }

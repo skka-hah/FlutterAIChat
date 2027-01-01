@@ -115,8 +115,28 @@ class AnswerUiSession extends ChangeNotifier {
   }
 
   /// Executes a built-in action expression; returns an optional host action
-  /// when the action should be forwarded to the host app (`@Copy`, `@Draft`).
-  AnswerUiHostAction? dispatchAction(UiResolvedAction action) {
+  /// when the action should be forwarded to the host app (`@Copy`, `@Draft`,
+  /// `@Navigate`, `@OpenPlace`, `@Call`, `@Email`, `@Sms`, `@Timer`, `@CalendarIcs`).
+  AnswerUiHostAction? dispatchAction(
+    UiResolvedAction action, {
+    AnswerUiGeoResolver? geoResolver,
+  }) {
+    String? readStr(String key, [int? posIndex]) {
+      final named = action.namedArgs[key];
+      if (named != null) {
+        final s = named.toString().trim();
+        if (s.isNotEmpty) return s;
+      }
+      if (posIndex != null && posIndex < action.positionalArgs.length) {
+        final raw = action.positionalArgs[posIndex];
+        if (raw != null) {
+          final s = raw.toString().trim();
+          if (s.isNotEmpty) return s;
+        }
+      }
+      return null;
+    }
+
     switch (action.name) {
       case 'Set':
         if (action.positionalArgs.length >= 2 &&
@@ -133,18 +153,191 @@ class AnswerUiSession extends ChangeNotifier {
         }
         return null;
       case 'Copy':
-        final text = action.positionalArgs.isNotEmpty
-            ? (action.positionalArgs.first?.toString() ?? '')
-            : '';
-        return text.trim().isEmpty ? null : AnswerUiCopyAction(text);
+        final text = readStr('text', 0) ?? '';
+        return text.isEmpty ? null : AnswerUiCopyAction(text);
       case 'Draft':
-        final text = action.positionalArgs.isNotEmpty
-            ? (action.positionalArgs.first?.toString() ?? '')
-            : '';
-        return text.trim().isEmpty ? null : AnswerUiInsertDraftAction(text);
+        final text = readStr('text', 0) ?? '';
+        return text.isEmpty ? null : AnswerUiInsertDraftAction(text);
+      case 'Navigate':
+        return _buildOpenMapAction(action, geoResolver: geoResolver);
+      case 'OpenPlace':
+        return _buildOpenPlaceAction(action, geoResolver: geoResolver);
+      case 'Call':
+      case 'Dial':
+        final phone = readStr('phoneNumber') ??
+            readStr('phone') ??
+            readStr('number', 0);
+        if (phone == null) return null;
+        return AnswerUiHostExternalAction.sanitized(
+          kind: AnswerUiExternalActionKind.tel,
+          payload: <String, Object?>{'phoneNumber': phone},
+        );
+      case 'Email':
+      case 'Mailto':
+        final to = readStr('to', 0) ?? readStr('email');
+        if (to == null) return null;
+        return AnswerUiHostExternalAction.sanitized(
+          kind: AnswerUiExternalActionKind.mailto,
+          payload: <String, Object?>{
+            'to': to,
+            'subject': readStr('subject', 1),
+            'body': readStr('body', 2),
+          },
+        );
+      case 'Sms':
+        final phone = readStr('phoneNumber') ??
+            readStr('phone') ??
+            readStr('number', 0);
+        if (phone == null) return null;
+        return AnswerUiHostExternalAction.sanitized(
+          kind: AnswerUiExternalActionKind.sms,
+          payload: <String, Object?>{
+            'phoneNumber': phone,
+            'body': readStr('body', 1),
+          },
+        );
+      case 'Timer':
+        final rawDur = action.namedArgs['durationSeconds'] ??
+            action.namedArgs['seconds'] ??
+            (action.positionalArgs.isNotEmpty
+                ? action.positionalArgs[0]
+                : null);
+        final durNum = rawDur is num
+            ? rawDur
+            : (rawDur is String ? num.tryParse(rawDur.trim()) : null);
+        if (durNum == null || !durNum.isFinite || durNum <= 0) return null;
+        return AnswerUiHostExternalAction.sanitized(
+          kind: AnswerUiExternalActionKind.timer,
+          payload: <String, Object?>{
+            'durationSeconds': durNum.round(),
+            'label': readStr('label', 1),
+          },
+        );
+      case 'CalendarIcs':
+        final title = readStr('title', 0);
+        final startAt = readStr('startAt', 1);
+        if (title == null || startAt == null) return null;
+        return AnswerUiHostExternalAction.sanitized(
+          kind: AnswerUiExternalActionKind.calendarIcs,
+          payload: <String, Object?>{
+            'title': title,
+            'startAt': startAt,
+            'endAt': readStr('endAt', 2),
+            'location': readStr('location', 3),
+            'notes': readStr('notes', 4),
+          },
+        );
       default:
         return null;
     }
+  }
+
+  AnswerUiOpenMapAction? _buildOpenMapAction(
+    UiResolvedAction action, {
+    AnswerUiGeoResolver? geoResolver,
+  }) {
+    String? namedStr(String key) {
+      final v = action.namedArgs[key]?.toString().trim();
+      return (v == null || v.isEmpty) ? null : v;
+    }
+
+    final pos0 = action.positionalArgs.isNotEmpty
+        ? action.positionalArgs[0]?.toString().trim()
+        : null;
+    final pos1 = action.positionalArgs.length > 1
+        ? action.positionalArgs[1]?.toString().trim()
+        : null;
+
+    final explicitPlaceId = namedStr('placeId') ?? namedStr('place');
+    final explicitName = namedStr('name') ?? namedStr('label');
+    final explicitAddress = namedStr('address') ?? '';
+    final mode = AnswerUiNavigationMode.parse(namedStr('mode') ?? pos1);
+
+    final candidateId = explicitPlaceId ??
+        ((pos0 != null && pos0.isNotEmpty) ? pos0 : null);
+    final resolved =
+        candidateId != null ? geoResolver?.resolvePlace(candidateId) : null;
+
+    if (resolved != null) {
+      final verifiedCoords = resolved.verified && resolved.hasValidCoordinates;
+      return AnswerUiOpenMapAction(
+        name: explicitName ?? resolved.name,
+        placeId: resolved.id,
+        address: explicitAddress.isNotEmpty ? explicitAddress : resolved.address,
+        lat: verifiedCoords ? resolved.lat : null,
+        lng: verifiedCoords ? resolved.lng : null,
+        coordSystem: resolved.coordSystem,
+        mode: mode,
+        place: resolved,
+      );
+    }
+
+    // Never trust unverified raw lat/lng supplied directly in untrusted DSL.
+    final fallbackName = explicitName ??
+        ((pos0 != null && pos0.isNotEmpty) ? pos0 : explicitPlaceId) ??
+        '';
+    if (fallbackName.isEmpty) return null;
+
+    final looksLikePlaceId =
+        explicitPlaceId != null || fallbackName.startsWith('pl_');
+    return AnswerUiOpenMapAction(
+      name: fallbackName,
+      placeId: explicitPlaceId ?? (looksLikePlaceId ? fallbackName : null),
+      address: explicitAddress,
+      mode: mode,
+    );
+  }
+
+  AnswerUiOpenPlaceAction? _buildOpenPlaceAction(
+    UiResolvedAction action, {
+    AnswerUiGeoResolver? geoResolver,
+  }) {
+    String? namedStr(String key) {
+      final v = action.namedArgs[key]?.toString().trim();
+      return (v == null || v.isEmpty) ? null : v;
+    }
+
+    final pos0 = action.positionalArgs.isNotEmpty
+        ? action.positionalArgs[0]?.toString().trim()
+        : null;
+    final pos1 = action.positionalArgs.length > 1
+        ? action.positionalArgs[1]?.toString().trim()
+        : null;
+
+    final explicitPlaceId = namedStr('placeId') ?? namedStr('place');
+    final explicitName = namedStr('name') ?? namedStr('label');
+    final explicitAddress = namedStr('address') ?? pos1 ?? '';
+
+    final candidateId = explicitPlaceId ??
+        ((pos0 != null && pos0.isNotEmpty) ? pos0 : null);
+    final resolved =
+        candidateId != null ? geoResolver?.resolvePlace(candidateId) : null;
+
+    if (resolved != null) {
+      final verifiedCoords = resolved.verified && resolved.hasValidCoordinates;
+      return AnswerUiOpenPlaceAction(
+        name: explicitName ?? resolved.name,
+        placeId: resolved.id,
+        address: explicitAddress.isNotEmpty ? explicitAddress : resolved.address,
+        lat: verifiedCoords ? resolved.lat : null,
+        lng: verifiedCoords ? resolved.lng : null,
+        coordSystem: resolved.coordSystem,
+        place: resolved,
+      );
+    }
+
+    final fallbackName = explicitName ??
+        ((pos0 != null && pos0.isNotEmpty) ? pos0 : explicitPlaceId) ??
+        '';
+    if (fallbackName.isEmpty) return null;
+
+    final looksLikePlaceId =
+        explicitPlaceId != null || fallbackName.startsWith('pl_');
+    return AnswerUiOpenPlaceAction(
+      name: fallbackName,
+      placeId: explicitPlaceId ?? (looksLikePlaceId ? fallbackName : null),
+      address: explicitAddress,
+    );
   }
 
   void _recompute({bool notify = true}) {

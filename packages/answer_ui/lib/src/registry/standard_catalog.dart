@@ -17,6 +17,7 @@ abstract final class UiStyleTokens {
   static const alignments = <String>['start', 'center', 'end', 'stretch'];
   static const photoAspects = <String>['16:9', '4:3', '1:1', '3:4'];
   static const buttonVariants = <String>['primary', 'secondary', 'quiet'];
+  static const mapHeights = <String>['compact', 'standard', 'tall'];
 }
 
 /// Built-in catalog combining Layer A semantic components, Layer B composable
@@ -639,6 +640,60 @@ final UiComponentCatalog standardAnswerUiCatalog = UiComponentCatalog(const [
     ],
   ),
 
+  // ── Layer A: Maps & Places ──────────────────────────────────────────────
+  UiComponentSpec(
+    name: 'MapView',
+    tier: UiComponentTier.semantic,
+    category: 'geo',
+    summaryEn:
+        'Interactive multi-place and route map with offline vector canvas and ordered stop fallback',
+    summaryZh: '交互式多地点与分日路线地图视图（支持离线矢量画布与站点列表降级）',
+    props: [
+      UiPropSpec(
+        name: 'places',
+        kind: UiPropKind.list,
+        required: true,
+        hint: '[placeId|{id?,title?,day?,tag?,address?,note?},...]',
+      ),
+      UiPropSpec(
+        name: 'routes',
+        kind: UiPropKind.list,
+        hint: '[routeId|{id?,label?,day?,mode?,stops?},...]',
+      ),
+      UiPropSpec(name: 'day', kind: UiPropKind.anyScalar),
+      UiPropSpec(name: 'selected', kind: UiPropKind.stateBinding),
+      UiPropSpec(name: 'title', kind: UiPropKind.string),
+      UiPropSpec(
+        name: 'height',
+        kind: UiPropKind.enumValue,
+        allowedValues: UiStyleTokens.mapHeights,
+        defaultValue: 'standard',
+      ),
+    ],
+  ),
+  UiComponentSpec(
+    name: 'PlaceCard',
+    tier: UiComponentTier.semantic,
+    category: 'geo',
+    summaryEn:
+        'Place detail card with verified placeId/photoId binding and explicit navigation actions',
+    summaryZh: '地点实体卡片（支持本轮 placeId/photoId 绑定与一键导航动作）',
+    props: [
+      UiPropSpec(name: 'title', kind: UiPropKind.string, required: true),
+      UiPropSpec(name: 'place', kind: UiPropKind.string, hint: 'placeId'),
+      UiPropSpec(name: 'address', kind: UiPropKind.string),
+      UiPropSpec(name: 'category', kind: UiPropKind.string),
+      UiPropSpec(
+        name: 'meta',
+        kind: UiPropKind.list,
+        hint: '[[k,v],...]',
+      ),
+      UiPropSpec(name: 'photo', kind: UiPropKind.string, hint: 'photoId'),
+      UiPropSpec(name: 'summary', kind: UiPropKind.string),
+      UiPropSpec(name: 'actions', kind: UiPropKind.nodeList),
+    ],
+  ),
+
   // ── Layer A: Interactive Controls ────────────────────────────────────────
   UiComponentSpec(
     name: 'Slider',
@@ -725,8 +780,9 @@ final UiComponentCatalog standardAnswerUiCatalog = UiComponentCatalog(const [
     name: 'ActionButton',
     tier: UiComponentTier.semantic,
     category: 'controls',
-    summaryEn: 'Explicit button invoking @Set, @Toggle, @Copy, or @Draft',
-    summaryZh: '触发 @Set/@Toggle/@Copy/@Draft 的显式按钮',
+    summaryEn:
+        'Explicit button invoking @Set, @Toggle, @Copy, @Draft, @Navigate, or @OpenPlace',
+    summaryZh: '触发 @Set/@Toggle/@Copy/@Draft/@Navigate/@OpenPlace 的显式按钮',
     props: [
       UiPropSpec(name: 'label', kind: UiPropKind.string, required: true),
       UiPropSpec(name: 'action', kind: UiPropKind.action, required: true),

@@ -131,6 +131,11 @@ class _ShowcaseActionPort implements AnswerUiActionPort {
       AnswerUiInsertDraftAction(:final text) => 'DRAFT: $text',
       AnswerUiOpenPhotoAction(:final photo) => 'PHOTO: ${photo.id}',
       AnswerUiOpenLinkAction(:final uri) => 'LINK: $uri',
+      AnswerUiOpenMapAction(:final name, :final mode) =>
+        'NAVIGATE(${mode.name}): $name',
+      AnswerUiOpenPlaceAction(:final name) => 'OPEN_PLACE: $name',
+      AnswerUiHostExternalAction(:final kind, :final payload) =>
+        'EXTERNAL(${kind.name}): $payload',
     };
     onLog(msg);
   }

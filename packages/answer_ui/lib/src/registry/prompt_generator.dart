@@ -45,6 +45,7 @@ class UiPromptGenerator {
             'comparison': '对比与表格',
             'action': '行动与学习',
             'charts': '图表与关系',
+            'geo': '地图与地点',
             'controls': '交互控件',
             'layout': '可组合原语（布局）',
             'content': '可组合原语（内容）',
@@ -55,6 +56,7 @@ class UiPromptGenerator {
             'comparison': 'Comparison & Tables',
             'action': 'Action & Learning',
             'charts': 'Charts & Diagrams',
+            'geo': 'Maps & Places',
             'controls': 'Interactive Controls',
             'layout': 'Composable Primitives (Layout)',
             'content': 'Composable Primitives (Content)',
@@ -66,6 +68,7 @@ class UiPromptGenerator {
       'comparison',
       'action',
       'charts',
+      'geo',
       'controls',
       'layout',
       'content',
@@ -190,8 +193,8 @@ $policy
 - 避免套娃：`Timeline`、`Checklist`、`Flowchart`、`BarChart`/`LineChart`/`DonutChart`、`DataTable` 可直接作为 `root`，无需外层再包一层 `Card`。
 - 每行一条赋值：`id = Component(...)` 或 `\$var = 初值`。必须定义 `root = ...` 作为入口；允许前向引用（先写 `root` 结构，再逐行定义子节点，客户端边生成边渐进渲染）。
 - $argRule
-- 响应式与安全运算：控件绑定 `\$var`（务必在块首声明 `\$var = 初值`）；支持 `+ - * / % == != < <= > >= && || !`、三元 `a ? b : c`、安全函数 `round`/`floor`/`ceil`/`abs`/`min`/`max`/`pow`/`clamp`/`sum`/`avg`/`count`/`fixed`/`percent`、列表循环 `@Each(list, "item", Template)`，以及按钮动作 `@Set(\$var, v)`、`@Toggle(\$var)`、`@Copy(text)`、`@Draft(text)`。
-- 媒体与安全：照片仅允许引用本轮工具返回的精确 `photoId`；禁止任意 URL、脚本和未列出的样式颜色。需要超出默认组件的版面时，可自由组合 `Box`/`Stack`/`Row`/`Grid`/`Title`/`Text`/`Badge`/`Photo` 与语义 token（`surface`/`tone`/`padding`/`gap`/`radius`）。
+- 响应式与安全运算：控件绑定 `\$var`（务必在块首声明 `\$var = 初值`）；支持 `+ - * / % == != < <= > >= && || !`、三元 `a ? b : c`、安全函数 `round`/`floor`/`ceil`/`abs`/`min`/`max`/`pow`/`clamp`/`sum`/`avg`/`count`/`fixed`/`percent`、列表循环 `@Each(list, "item", Template)`，以及按钮动作 `@Set(\$var, v)`、`@Toggle(\$var)`、`@Copy(text)`、`@Draft(text)`、`@Navigate(target, mode?)`、`@OpenPlace(target)`。
+- 媒体、地理与安全：照片仅允许引用本轮工具返回的精确 `photoId`；当本轮工具返回 `placeId`/`routeId` 时，`MapView`/`PlaceCard`/`@Navigate` 必须引用对应 ID，严禁编造经纬度或不存在的 `placeId`（无实时地图数据时仅传地名与地址）；禁止任意 URL、脚本和未列出的样式颜色。需要超出默认组件的版面时，可自由组合 `Box`/`Stack`/`Row`/`Grid`/`Title`/`Text`/`Badge`/`Photo` 与语义 token（`surface`/`tone`/`padding`/`gap`/`radius`）。
 
 可用组件目录：
 $signatures
@@ -221,8 +224,8 @@ Editorial fusion & syntax rules:
 - Avoid redundant nesting: `Timeline`, `Checklist`, `Flowchart`, `BarChart`/`LineChart`/`DonutChart`, and `DataTable` can be `root` directly without wrapping them inside an extra `Card`.
 - One assignment per line: `id = Component(...)` or `\$var = initialValue`. Define `root = ...` as the entry point; forward references are supported (write `root` first, then define children line by line for progressive streaming).
 - $argRule
-- Local reactivity & safe expressions: bind controls to `\$var` (declare `\$var = initial` at the top of the block); supported expressions include `+ - * / % == != < <= > >= && || !`, ternary `a ? b : c`, pure helpers `round`/`floor`/`ceil`/`abs`/`min`/`max`/`pow`/`clamp`/`sum`/`avg`/`count`/`fixed`/`percent`, `@Each(list, "item", Template)`, and explicit button actions `@Set(\$var, v)`, `@Toggle(\$var)`, `@Copy(text)`, `@Draft(text)`.
-- Media & safety: photos must use an exact `photoId` returned by tools in this turn; omit arbitrary URLs, scripts, and raw CSS colors. Compose `Box`/`Stack`/`Row`/`Grid`/`Title`/`Text`/`Badge`/`Photo` with semantic tokens (`surface`/`tone`/`padding`/`gap`/`radius`) whenever a custom layout communicates better.
+- Local reactivity & safe expressions: bind controls to `\$var` (declare `\$var = initial` at the top of the block); supported expressions include `+ - * / % == != < <= > >= && || !`, ternary `a ? b : c`, pure helpers `round`/`floor`/`ceil`/`abs`/`min`/`max`/`pow`/`clamp`/`sum`/`avg`/`count`/`fixed`/`percent`, `@Each(list, "item", Template)`, and explicit button actions `@Set(\$var, v)`, `@Toggle(\$var)`, `@Copy(text)`, `@Draft(text)`, `@Navigate(target, mode?)`, `@OpenPlace(target)`.
+- Media, geo & safety: photos must use an exact `photoId` returned by tools in this turn; when turn tools return verified `placeId`/`routeId` references, pass them to `MapView`/`PlaceCard`/`@Navigate` and never fabricate coordinates or `placeId`s (use place name + address when unverified). Omit arbitrary URLs, scripts, and raw CSS colors. Compose `Box`/`Stack`/`Row`/`Grid`/`Title`/`Text`/`Badge`/`Photo` with semantic tokens (`surface`/`tone`/`padding`/`gap`/`radius`) whenever a custom layout communicates better.
 
 Component catalog:
 $signatures

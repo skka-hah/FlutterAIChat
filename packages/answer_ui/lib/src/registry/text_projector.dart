@@ -16,7 +16,11 @@ class UiTextProjector {
   final UiStreamingParser parser;
   final AnswerUiStrings strings;
 
-  String projectSource(String source, {AnswerUiPhotoResolver? media}) {
+  String projectSource(
+    String source, {
+    AnswerUiPhotoResolver? media,
+    AnswerUiGeoResolver? geo,
+  }) {
     final program = parser.parse(source, streaming: false);
     final evaluator = UiEvaluator(catalog: catalog);
     final initialState = evaluator.evaluateInitialStates(program);
@@ -26,16 +30,22 @@ class UiTextProjector {
       streaming: false,
     );
     if (tree.root == null) return strings.unavailableBlock;
-    return projectNode(tree.root!, state: initialState, media: media);
+    return projectNode(
+      tree.root!,
+      state: initialState,
+      media: media,
+      geo: geo,
+    );
   }
 
   String projectNode(
     UiResolvedNode node, {
     Map<String, Object?> state = const <String, Object?>{},
     AnswerUiPhotoResolver? media,
+    AnswerUiGeoResolver? geo,
   }) {
     final lines = <String>[];
-    _collect(node, state, media, lines);
+    _collect(node, state, media, geo, lines);
     return lines.where((l) => l.trim().isNotEmpty).join('\n');
   }
 
@@ -43,6 +53,7 @@ class UiTextProjector {
     UiResolvedNode node,
     Map<String, Object?> state,
     AnswerUiPhotoResolver? media,
+    AnswerUiGeoResolver? geo,
     List<String> out,
   ) {
     switch (node) {
@@ -172,6 +183,10 @@ class UiTextProjector {
                 }
               }
             }
+          case 'MapView':
+            _projectMapView(props, geo, out);
+          case 'PlaceCard':
+            _projectPlaceCard(props, geo, out);
           case 'Accordion':
             final items = props['items'];
             if (items is List) {
@@ -180,7 +195,7 @@ class UiTextProjector {
                   out.add(entry[0].toString());
                   final body = entry[1];
                   if (body is UiResolvedNode) {
-                    _collect(body, state, media, out);
+                    _collect(body, state, media, geo, out);
                   } else {
                     out.add(body.toString());
                   }
@@ -191,7 +206,7 @@ class UiTextProjector {
             final labels = props['labels'] is List ? props['labels'] as List : const [];
             for (var i = 0; i < children.length; i++) {
               if (i < labels.length) out.add(labels[i].toString());
-              _collect(children[i], state, media, out);
+              _collect(children[i], state, media, geo, out);
             }
           case 'Quiz':
             out.add(str('question'));
@@ -271,16 +286,201 @@ class UiTextProjector {
             if (title.isNotEmpty) out.add(title);
             if (subtitle.isNotEmpty) out.add(subtitle);
             for (final child in children) {
-              _collect(child, state, media, out);
+              _collect(child, state, media, geo, out);
             }
           case 'EmbedVisualization':
             final caption = str('caption');
             if (caption.isNotEmpty) out.add(caption);
           default:
             for (final child in children) {
-              _collect(child, state, media, out);
+              _collect(child, state, media, geo, out);
             }
         }
+    }
+  }
+
+  void _projectMapView(
+    Map<String, Object?> props,
+    AnswerUiGeoResolver? geo,
+    List<String> out,
+  ) {
+    final title = (props['title']?.toString() ?? '').trim();
+    if (title.isNotEmpty) out.add(title);
+
+    final sources = <String>{};
+
+    final rawRoutes = props['routes'];
+    if (rawRoutes is List) {
+      var routeCount = 0;
+      for (final entry in rawRoutes) {
+        if (routeCount >= 8) break;
+        AnswerUiRouteAsset? resolved;
+        String label = '';
+        String modeRaw = '';
+        if (entry is String && entry.trim().isNotEmpty) {
+          resolved = geo?.resolveRoute(entry.trim());
+          label = resolved?.label ?? '';
+        } else if (entry is Map) {
+          final id = (entry['id'] ?? entry['routeId'])?.toString().trim() ?? '';
+          if (id.isNotEmpty) resolved = geo?.resolveRoute(id);
+          label = (entry['label'] ?? entry['title'] ?? resolved?.label ?? '')
+              .toString()
+              .trim();
+          modeRaw = (entry['mode'] ?? '').toString().trim();
+        }
+        if (resolved != null && resolved.sourceLabel.trim().isNotEmpty) {
+          sources.add(resolved.sourceLabel.trim());
+        }
+        final mode = modeRaw.isNotEmpty
+            ? AnswerUiNavigationMode.parse(modeRaw)
+            : (resolved?.mode ?? AnswerUiNavigationMode.auto);
+        final details = <String>[
+          if (strings.formatNavMode(mode).isNotEmpty)
+            strings.formatNavMode(mode),
+          if (strings.formatDistance(resolved?.distanceMeters).isNotEmpty)
+            strings.formatDistance(resolved?.distanceMeters),
+          if (strings.formatDuration(resolved?.durationSeconds).isNotEmpty)
+            strings.formatDuration(resolved?.durationSeconds),
+        ];
+        if (label.isNotEmpty || details.isNotEmpty) {
+          final heading = label.isNotEmpty ? label : details.first;
+          final detailSuffix =
+              details.isEmpty ? '' : '（${details.join(' · ')}）';
+          out.add('${strings.mapRoutePrefix}$heading$detailSuffix');
+          routeCount++;
+        }
+      }
+    }
+
+    final rawPlaces = props['places'];
+    if (rawPlaces is List) {
+      var idx = 0;
+      for (final entry in rawPlaces) {
+        if (idx >= 30) break;
+        AnswerUiPlaceAsset? resolved;
+        String name = '';
+        String day = '';
+        String address = '';
+        String openHours = '';
+        String note = '';
+
+        if (entry is String && entry.trim().isNotEmpty) {
+          final trimmed = entry.trim();
+          resolved = geo?.resolvePlace(trimmed);
+          name = resolved?.name ?? trimmed;
+          day = resolved?.day ?? '';
+          address = resolved?.address ?? '';
+          openHours = resolved?.openHours ?? '';
+          note = resolved?.note ?? '';
+        } else if (entry is Map) {
+          final id = (entry['id'] ?? entry['placeId'] ?? entry['place'])
+                  ?.toString()
+                  .trim() ??
+              '';
+          if (id.isNotEmpty) resolved = geo?.resolvePlace(id);
+          final inlineName =
+              (entry['title'] ?? entry['name'] ?? entry['label'] ?? '')
+                  .toString()
+                  .trim();
+          name = inlineName.isNotEmpty
+              ? inlineName
+              : (resolved?.name ?? '');
+          day = (entry['day'] ?? resolved?.day ?? '').toString().trim();
+          final inlineAddress = (entry['address'] ?? '').toString().trim();
+          address = (resolved?.verified == true && resolved!.address.isNotEmpty)
+              ? resolved.address
+              : inlineAddress;
+          openHours =
+              (entry['openHours'] ?? resolved?.openHours ?? '').toString().trim();
+          note = (entry['note'] ?? resolved?.note ?? '').toString().trim();
+        }
+        if (resolved != null && resolved.sourceLabel.trim().isNotEmpty) {
+          sources.add(resolved.sourceLabel.trim());
+        }
+        if (name.isEmpty) continue;
+        idx++;
+        final dayPart = day.isNotEmpty ? '（$day）' : '';
+        final extras = <String>[
+          if (address.isNotEmpty) address,
+          if (openHours.isNotEmpty) '${strings.mapHoursPrefix}$openHours',
+          if (note.isNotEmpty) note,
+        ];
+        final extraPart = extras.isEmpty
+            ? ''
+            : (dayPart.isNotEmpty
+                ? '· ${extras.join(' · ')}'
+                : ' · ${extras.join(' · ')}');
+        out.add('$idx. $name$dayPart$extraPart');
+      }
+    }
+
+    if (sources.isNotEmpty) {
+      out.add('${strings.placeSourcePrefix}${sources.join(' / ')}');
+    }
+  }
+
+  void _projectPlaceCard(
+    Map<String, Object?> props,
+    AnswerUiGeoResolver? geo,
+    List<String> out,
+  ) {
+    final placeId = (props['place']?.toString() ?? '').trim();
+    final resolved = placeId.isNotEmpty ? geo?.resolvePlace(placeId) : null;
+
+    final inlineTitle = (props['title']?.toString() ?? '').trim();
+    final title = inlineTitle.isNotEmpty ? inlineTitle : (resolved?.name ?? '');
+    final inlineCategory = (props['category']?.toString() ?? '').trim();
+    final category = inlineCategory.isNotEmpty
+        ? inlineCategory
+        : [
+            if ((resolved?.category ?? '').isNotEmpty) resolved!.category,
+            if ((resolved?.rating ?? '').isNotEmpty) resolved!.rating,
+          ].join(' · ');
+
+    if (title.isNotEmpty) {
+      out.add(category.isEmpty ? title : '$title [$category]');
+    }
+
+    final inlineAddress = (props['address']?.toString() ?? '').trim();
+    final address = (resolved?.verified == true && resolved!.address.isNotEmpty)
+        ? resolved.address
+        : inlineAddress;
+    if (address.isNotEmpty) {
+      out.add('${strings.mapAddressPrefix}$address');
+    }
+
+    final meta = props['meta'];
+    var hasHoursInMeta = false;
+    if (meta is List) {
+      var count = 0;
+      for (final pair in meta) {
+        if (count >= 4) break;
+        if (pair is List && pair.length >= 2) {
+          final k = pair[0].toString().trim();
+          final v = _formatScalar(pair[1]);
+          if (k.isNotEmpty) {
+            if (k.contains('营业') || k.toLowerCase().contains('hour')) {
+              hasHoursInMeta = true;
+            }
+            out.add('- $k：$v');
+            count++;
+          }
+        }
+      }
+    }
+    if (!hasHoursInMeta && (resolved?.openHours ?? '').trim().isNotEmpty) {
+      out.add('${strings.mapHoursPrefix}${resolved!.openHours.trim()}');
+    }
+
+    final summary = (props['summary']?.toString() ?? '').trim();
+    if (summary.isNotEmpty) {
+      out.add(summary);
+    } else if ((resolved?.note ?? '').trim().isNotEmpty) {
+      out.add(resolved!.note.trim());
+    }
+
+    if (resolved != null && resolved.sourceLabel.trim().isNotEmpty) {
+      out.add('${strings.placeSourcePrefix}${resolved.sourceLabel.trim()}');
     }
   }
 

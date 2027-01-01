@@ -181,6 +181,70 @@ root = Stack([
       expect(port2.resolveVisualization('chart-1', slotKey: 'ans:12:root.0'), isNull);
     });
 
+    test(
+        'AnswerUiVisualizationClaimRegistry blocks duplicates while allowing re-claim after line shift',
+        () {
+      final registry = AnswerUiVisualizationClaimRegistry();
+      addTearDown(registry.dispose);
+      final now = DateTime(2026, 12, 31);
+      final mediaById = <String, ResolvedAnswerMedia>{
+        'chart-1': ResolvedAnswerVisualization(
+          logicalId: 'viz:chart-1',
+          projection: ArtifactTurnProjection(
+            turnId: 't1',
+            artifactId: 'chart-1',
+            sourcePath: '/workspaces/.default/artifacts/chart-1.html',
+            title: '波形图',
+            type: ArtifactType.html,
+            source: '<div>wave</div>',
+            createdAt: now,
+            updatedAt: now,
+          ),
+        ),
+      };
+
+      // Block at line 4 claims chart-1; duplicate in same build is rejected.
+      registry.attachBlock('ans:4');
+      final build4 = <String>{};
+      final port4 = HostAnswerUiMediaPort(
+        mediaById,
+        claimRegistry: registry,
+        ownerBlockKey: 'ans:4',
+        claimedInCurrentBuild: build4,
+      );
+      expect(port4.resolveVisualization('chart-1', slotKey: 'ans:4:root.0'),
+          isNotNull);
+      expect(port4.resolveVisualization('chart-1', slotKey: 'ans:4:root.1'),
+          isNull);
+
+      // Another mounted block at line 12 cannot steal chart-1 while ans:4 is live.
+      registry.attachBlock('ans:12');
+      var blocked = false;
+      final port12 = HostAnswerUiMediaPort(
+        mediaById,
+        claimRegistry: registry,
+        ownerBlockKey: 'ans:12',
+        claimedInCurrentBuild: <String>{},
+        onVisualizationBlocked: () => blocked = true,
+      );
+      expect(port12.resolveVisualization('chart-1', slotKey: 'ans:12:root.0'),
+          isNull);
+      expect(blocked, isTrue);
+
+      // When ans:4 unmounts after a streaming line shift, ans:12 can re-claim.
+      registry.releaseBlock('ans:4', notify: false);
+      final port12Retry = HostAnswerUiMediaPort(
+        mediaById,
+        claimRegistry: registry,
+        ownerBlockKey: 'ans:12',
+        claimedInCurrentBuild: <String>{},
+      );
+      expect(
+        port12Retry.resolveVisualization('chart-1', slotKey: 'ans:12:root.0'),
+        isNotNull,
+      );
+    });
+
     testWidgets('sealed streaming chunks pick up onOpenLocalLink once streaming ends',
         (tester) async {
       final openedLinks = <String>[];

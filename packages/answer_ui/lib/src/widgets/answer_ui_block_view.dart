@@ -121,7 +121,11 @@ class _AnswerUiBlockViewState extends State<AnswerUiBlockView> {
           final fallback = UiTextProjector(
             catalog: widget.catalog,
             strings: theme.strings,
-          ).projectSource(widget.source, media: widget.host.media);
+          ).projectSource(
+            widget.source,
+            media: widget.host.media,
+            geo: widget.host.geoResolver,
+          );
           return Padding(
             padding: EdgeInsets.symmetric(vertical: theme.spacingXs),
             child: Text(

@@ -133,7 +133,8 @@ class _FinalResponseBlockState extends ConsumerState<FinalResponseBlock>
   bool _hasReportedFirstVisible = false;
   bool _isCopied = false;
   final AnswerUiSessionStore _answerUiSessions = AnswerUiSessionStore();
-  final Map<String, String> _visualizationClaims = <String, String>{};
+  final AnswerUiVisualizationClaimRegistry _visualizationClaimRegistry =
+      AnswerUiVisualizationClaimRegistry();
   Timer? _copiedResetTimer;
 
   @override
@@ -151,7 +152,7 @@ class _FinalResponseBlockState extends ConsumerState<FinalResponseBlock>
       _pendingVisibility = true;
     }
     if (oldWidget.markdownCacheKey != widget.markdownCacheKey) {
-      _visualizationClaims.clear();
+      _visualizationClaimRegistry.clear();
     }
     if (oldWidget.text != widget.text || !oldWidget.isStreaming) {
       _pendingVisibility = true;
@@ -162,6 +163,7 @@ class _FinalResponseBlockState extends ConsumerState<FinalResponseBlock>
   @override
   void dispose() {
     _answerUiSessions.dispose();
+    _visualizationClaimRegistry.dispose();
     _stopWaiting();
     _copiedResetTimer?.cancel();
     super.dispose();
@@ -408,7 +410,7 @@ class _FinalResponseBlockState extends ConsumerState<FinalResponseBlock>
           answerId: widget.markdownCacheKey ?? 'final:${widget.title.trim()}',
           engine: _resolveEngine(watch: true),
           sessionStore: _answerUiSessions,
-          visualizationClaims: _visualizationClaims,
+          visualizationClaimRegistry: _visualizationClaimRegistry,
           onInsertDraft: widget.onInsertDraft,
           child: AnswerMediaScope(
             byLine: widget.isError

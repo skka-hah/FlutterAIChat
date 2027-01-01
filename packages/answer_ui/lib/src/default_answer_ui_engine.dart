@@ -53,8 +53,12 @@ class DefaultAnswerUiEngine implements AnswerUiEngine {
       _promptGenerator.generate(locale: locale, density: density);
 
   @override
-  String projectReadableText(String source, {AnswerUiPhotoResolver? media}) =>
-      _textProjector.projectSource(source, media: media);
+  String projectReadableText(
+    String source, {
+    AnswerUiPhotoResolver? media,
+    AnswerUiGeoResolver? geo,
+  }) =>
+      _textProjector.projectSource(source, media: media, geo: geo);
 
   @override
   Widget buildBlock({
