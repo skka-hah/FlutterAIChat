@@ -3,6 +3,20 @@
 /// remains intact for replay.
 String toolArgumentsForLog(String name, Map<String, dynamic> arguments) {
   final trimmedName = name.trim();
+  if (trimmedName == 'call_tool') {
+    final targetName = arguments['name'];
+    final targetArgs = arguments['arguments'];
+    if (targetName is String && targetName.trim().isNotEmpty) {
+      final resolvedArgs = targetArgs is Map<String, dynamic>
+          ? targetArgs
+          : targetArgs is Map
+              ? Map<String, dynamic>.from(targetArgs)
+              : const <String, dynamic>{};
+      return 'call_tool(name=${targetName.trim()}, '
+          'args=${toolArgumentsForLog(targetName, resolvedArgs)})';
+    }
+    return '(invalid call_tool arguments)';
+  }
   if (trimmedName == 'create_skill' ||
       trimmedName == 'create_personal_task' ||
       trimmedName == 'delegate_assistant_task' ||

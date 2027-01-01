@@ -1,6 +1,7 @@
 import '../services/application/capabilities.dart';
 import '../services/calendar/calendar_reader_service.dart';
 import '../services/tool_executor.dart';
+import '../services/tool_policy_service.dart';
 import '../services/image_generation_config_resolver.dart';
 import '../services/skills/skill_runtime_service.dart';
 import '../repositories/app_settings_repository.dart';
@@ -10,6 +11,7 @@ import 'core/tool_runtime_registry.dart';
 import 'handlers/artifact_source_publisher.dart';
 import 'handlers/ask_user_question_tool_handler.dart';
 import 'handlers/assistant_task_tool_handlers.dart';
+import 'handlers/call_tool_handler.dart';
 import 'handlers/create_application_guideline_tool_handler.dart';
 import 'handlers/create_application_tool_handler.dart';
 import 'handlers/create_calendar_event_tool_handler.dart';
@@ -35,6 +37,7 @@ import 'handlers/remote_mcp_tool_handler.dart';
 import 'handlers/search_chat_history_tool_handler.dart';
 import 'handlers/share_result_tool_handler.dart';
 import 'handlers/skill_tool_handler.dart';
+import 'handlers/tool_search_tool_handler.dart';
 import 'handlers/update_assistant_personality_tool_handler.dart';
 import 'handlers/web_search_tool_handler.dart';
 import 'handlers/write_tool_handler.dart';
@@ -64,6 +67,9 @@ ToolRuntimeRegistry buildDefaultToolRuntimeRegistry({
   UpdateAssistantPersonalityToolHandler? updateAssistantPersonalityHandler,
   CreateSkillToolHandler? createSkillHandler,
   List<ToolHandler> extraHandlers = const <ToolHandler>[],
+  bool enableDeferredToolDiscovery = false,
+  ToolPolicyService? toolPolicyService,
+  String Function()? runtimePlatformProvider,
 }) {
   // Omit both handlers at the registry boundary so a stale call also cannot
   // execute without a supported host, a policy source and local storage.
@@ -89,7 +95,18 @@ ToolRuntimeRegistry buildDefaultToolRuntimeRegistry({
             options: options,
           ));
 
+  late final ToolRuntimeRegistry registry;
   final builtInHandlers = [
+    if (enableDeferredToolDiscovery) ...[
+      ToolSearchToolHandler(
+        registryProvider: () => registry,
+        toolPolicyServiceProvider: () => toolPolicyService,
+        platformProvider: runtimePlatformProvider,
+      ),
+      CallToolHandler(
+        platformProvider: runtimePlatformProvider,
+      ),
+    ],
     if (delegateReadonlyHandler != null) delegateReadonlyHandler,
     if (deepWikiStructureHandler != null) deepWikiStructureHandler,
     if (createPersonalTaskHandler != null) createPersonalTaskHandler,
@@ -263,13 +280,14 @@ ToolRuntimeRegistry buildDefaultToolRuntimeRegistry({
     for (final handler in extraHandlers)
       if (reservedNames.add(handler.definition.name)) handler,
   ];
-  return ToolRuntimeRegistry(
+  registry = ToolRuntimeRegistry(
     handlers: [
       ...builtInHandlers,
       ...safeRemoteMcpHandlers,
       ...safeExtraHandlers,
     ],
   );
+  return registry;
 }
 
 String? _resolveOptionalString(String? value) {

@@ -13,6 +13,9 @@ typedef RuntimePlatformContextProvider = List<String> Function();
 typedef RuntimeSkillCatalogProvider = Future<List<SkillCatalogEntry>>
     Function();
 typedef RuntimeWorkspaceIdResolver = Future<String?> Function(int? groupId);
+typedef RuntimeDeferredToolSummaryProvider = Future<String?> Function(
+  int? groupId,
+);
 
 class RuntimeUserContextService {
   RuntimeUserContextService({
@@ -21,6 +24,7 @@ class RuntimeUserContextService {
     RuntimePlatformContextProvider? platformContextProvider,
     RuntimeSkillCatalogProvider? skillCatalogProvider,
     RuntimeWorkspaceIdResolver? workspaceIdResolver,
+    RuntimeDeferredToolSummaryProvider? deferredToolSummaryProvider,
     WorkspaceBindingService? workspaceBindingService,
     SkillContextFormatter skillContextFormatter = const SkillContextFormatter(),
   })  : _nowProvider = nowProvider ?? DateTime.now,
@@ -31,6 +35,8 @@ class RuntimeUserContextService {
             skillCatalogProvider ?? _defaultSkillCatalogProvider,
         _workspaceIdResolver =
             workspaceIdResolver ?? _defaultWorkspaceIdResolver,
+        _deferredToolSummaryProvider = deferredToolSummaryProvider ??
+            _defaultDeferredToolSummaryProvider,
         _workspaceBindingService =
             workspaceBindingService ?? WorkspaceBindingService(),
         _skillContextFormatter = skillContextFormatter;
@@ -40,8 +46,26 @@ class RuntimeUserContextService {
   final RuntimePlatformContextProvider _platformContextProvider;
   final RuntimeSkillCatalogProvider _skillCatalogProvider;
   final RuntimeWorkspaceIdResolver _workspaceIdResolver;
+  final RuntimeDeferredToolSummaryProvider _deferredToolSummaryProvider;
   final WorkspaceBindingService _workspaceBindingService;
   final SkillContextFormatter _skillContextFormatter;
+
+  /// Returns a derived service bound to a turn-scoped deferred-tool summary
+  /// callback without mutating the shared provider instance.
+  RuntimeUserContextService withDeferredToolSummaryProvider(
+    RuntimeDeferredToolSummaryProvider? deferredToolSummaryProvider,
+  ) {
+    return RuntimeUserContextService(
+      nowProvider: _nowProvider,
+      agentsMdProvider: _agentsMdProvider,
+      platformContextProvider: _platformContextProvider,
+      skillCatalogProvider: _skillCatalogProvider,
+      workspaceIdResolver: _workspaceIdResolver,
+      deferredToolSummaryProvider: deferredToolSummaryProvider,
+      workspaceBindingService: _workspaceBindingService,
+      skillContextFormatter: _skillContextFormatter,
+    );
+  }
 
   /// Samples the device clock for one ephemeral planner context.
   Future<RuntimeUserContextSnapshot> buildSnapshot({
@@ -54,6 +78,8 @@ class RuntimeUserContextService {
     final resolvedWorkspace =
         _workspaceBindingService.resolveWorkspaceId(workspaceId);
     final agentsMd = (await _agentsMdProvider()).trim();
+    final deferredSummary =
+        (await _deferredToolSummaryProvider(groupId))?.trim();
     final localTime = _formatIsoDateTime(_nowProvider());
     return RuntimeUserContextSnapshot(
       currentDateText: switch (locale) {
@@ -71,6 +97,10 @@ class RuntimeUserContextService {
             'File root: ${resolvedWorkspace.fileRoot}',
         if (platformSections.isNotEmpty)
           '# runtimePlatform\n${platformSections.join('\n')}',
+        if (deferredSummary != null && deferredSummary.isNotEmpty)
+          deferredSummary.startsWith('# deferredTools')
+              ? deferredSummary
+              : '# deferredTools\n$deferredSummary',
       ],
     );
   }
@@ -89,6 +119,12 @@ class RuntimeUserContextService {
   }
 
   static Future<String?> _defaultWorkspaceIdResolver(int? groupId) async {
+    return null;
+  }
+
+  static Future<String?> _defaultDeferredToolSummaryProvider(
+    int? groupId,
+  ) async {
     return null;
   }
 

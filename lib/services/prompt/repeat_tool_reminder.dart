@@ -68,10 +68,14 @@ int _consecutiveAttempts(List<ChatEvent> events) {
         final receipt = receipts.remove(id);
         final name = data?['toolName'];
         final args = data?['arguments'];
+        final unwrappedMatchesReceipt = name == 'call_tool' &&
+            args is Map &&
+            args['name'] is String &&
+            (args['name'] as String).trim() == receipt?['toolName'];
         if (receipt == null ||
             name is! String ||
             name.trim().isEmpty ||
-            name != receipt['toolName'] ||
+            (name != receipt['toolName'] && !unwrappedMatchesReceipt) ||
             args is! Map<String, dynamic> ||
             data?['stepId'] != receipt['stepId']) {
           return count;

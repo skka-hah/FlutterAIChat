@@ -1,3 +1,4 @@
+import '../models/agent/model_tool_call.dart';
 import '../models/agent/model_turn_decision.dart';
 import '../models/chat_event.dart';
 import '../models/chat_turn.dart';
@@ -97,6 +98,24 @@ class ToolFailureGuard {
   bool pauses(String name) =>
       (_failedRounds[name.trim()] ?? 0) >= _failureLimit;
 
+  String _effectiveToolName(ModelToolCall call) {
+    final direct = call.toolName.trim();
+    if (direct == 'call_tool') {
+      final target = call.arguments['name'];
+      if (target is String && target.trim().isNotEmpty) {
+        return target.trim();
+      }
+    }
+    return direct;
+  }
+
+  bool _pausesCall(ModelToolCall call) {
+    final direct = call.toolName.trim();
+    if (pauses(direct)) return true;
+    final effective = _effectiveToolName(call);
+    return effective != direct && pauses(effective);
+  }
+
   /// Only host-owned counts and the correction state cross compaction.
   Map<String, dynamic> toContinuation() => {
         if (_failedRounds.isNotEmpty) 'failedRounds': _failedRounds,
@@ -106,10 +125,14 @@ class ToolFailureGuard {
   /// Closes stale proposals without dispatching them. Give the model one
   /// correction if all its proposed work was paused, then surface the failure.
   ModelTurnDecision enforce(ModelTurnDecision decision) {
-    if (!decision.toolCalls.any((call) => pauses(call.toolName))) {
+    if (!decision.toolCalls.any(_pausesCall)) {
       return decision;
     }
-    final paused = decision.toolCalls.map((call) => call.toolName).where(pauses);
+    final paused = decision.toolCalls
+        .where(_pausesCall)
+        .map((call) => pauses(call.toolName)
+            ? call.toolName.trim()
+            : _effectiveToolName(call));
     for (final name in paused.toSet()) {
       Logger.trace('ToolFailureGuard', 'tool.paused', data: {
         'toolName': name,
@@ -119,10 +142,10 @@ class ToolFailureGuard {
     final skipped = [
       ...decision.skippedToolCalls,
       for (final call in decision.toolCalls)
-        if (pauses(call.toolName)) (call: call, reason: skipReason),
+        if (_pausesCall(call)) (call: call, reason: skipReason),
     ]..sort((a, b) => a.call.sequence.compareTo(b.call.sequence));
     final retained = decision.toolCalls
-        .where((call) => !pauses(call.toolName))
+        .where((call) => !_pausesCall(call))
         .map(TurnDelivery.withoutDeliveryFlag)
         .toList();
     if (retained.isEmpty && _refused) {

@@ -48,6 +48,20 @@ class DeepWikiStructureToolHandler extends ToolHandler {
             LocalizedToolText(english: _english, chinese: _chinese),
         supportedPlatforms: ['android', 'ios', 'macos', 'windows', 'linux'],
         isConcurrencySafe: true,
+        deferLoading: true,
+        deferredCategory: 'research',
+        searchKeywords: [
+          'deepwiki',
+          'github',
+          'repository',
+          'repo',
+          'docs',
+          'documentation',
+          'outline',
+          '仓库',
+          '文档',
+          '目录',
+        ],
         argumentSchema: ToolArgumentSchema(properties: {
           'repository': ToolArgumentProperty.string(
               description: 'One public GitHub repository in owner/repo form.'),
