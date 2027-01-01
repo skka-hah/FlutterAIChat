@@ -1,6 +1,5 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
-import 'package:photo_manager/photo_manager.dart';
 
 import '../../models/chat/chat_attachment.dart';
 import '../conversation_file_save.dart';
@@ -65,22 +64,8 @@ class ChatAttachmentGallerySaveService {
         errorCode: 'missing_file',
       );
     }
-    if (platform == TargetPlatform.iOS) {
-      try {
-        final bytes = imageBytes ?? await sourceFile!.readAsBytes();
-        await PhotoManager.editor
-            .saveImage(bytes, filename: attachment.fileName);
-        return const AttachmentGallerySaveResult(
-            isSuccess: true, message: '已保存到系统相册');
-      } on Exception {
-        return const AttachmentGallerySaveResult(
-            isSuccess: false,
-            message: '保存失败，请检查照片权限',
-            errorCode: 'gallery_save_failed');
-      }
-    }
-    // Android inserts directly into MediaStore without fetching an album or
-    // reading back an asset. Exactly one source is sent to the native writer.
+    // Android writes via MediaStore and iOS writes via PHPhotoLibrary(.addOnly)
+    // without requesting photo-library read access. Exactly one source is sent.
     final result = await _launchIntent(
       HostIntentRequest(
         action: 'save_image_to_gallery',
@@ -130,6 +115,15 @@ class ChatAttachmentGallerySaveService {
       );
     }
 
+    if (result.message == 'photo_add_permission_denied' ||
+        result.message == 'permission_denied') {
+      return const AttachmentGallerySaveResult(
+        isSuccess: false,
+        message: '未获得照片写入权限，请在系统设置中允许添加到相册',
+        errorCode: 'permission_denied',
+      );
+    }
+
     return AttachmentGallerySaveResult(
       isSuccess: false,
       message: '保存到系统相册失败',
@@ -157,6 +151,19 @@ Future<HostIntentResult> _defaultGalleryHostIntentLauncher(
     return HostIntentResult(
       status: status,
       message: response?['message'] as String?,
+    );
+  } on MissingPluginException {
+    return const HostIntentResult(
+      status: HostIntentStatus.unavailable,
+      message: 'missing_host_bridge',
+    );
+  } on PlatformException catch (error) {
+    final message = error.code.isNotEmpty
+        ? error.code
+        : (error.message ?? 'intent_failed');
+    return HostIntentResult(
+      status: HostIntentStatus.failed,
+      message: message,
     );
   } catch (_) {
     return const HostIntentResult(

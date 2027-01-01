@@ -73,6 +73,7 @@ class CreateReminderToolHandler extends ToolHandler {
           },
           required: ['title', 'dueAt'],
         ),
+        supportedPlatforms: ['android', 'ios'],
         requiresConfirmation: true,
       );
 

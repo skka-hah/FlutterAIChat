@@ -55,6 +55,7 @@ class ShareResultToolHandler extends ToolHandler {
           },
           required: ['text'],
         ),
+        supportedPlatforms: ['android', 'ios'],
         requiresConfirmation: true,
       );
 

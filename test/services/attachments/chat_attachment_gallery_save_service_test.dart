@@ -136,24 +136,29 @@ void main() {
       }
     });
 
-    test('iOS asks only for add access for generated and saved images',
+    test('iOS saves generated and workspace images through unified host_tools channel',
         () async {
       final file = rootService.resolveFile('workspaces/.default/demo.png');
       await file.parent.create(recursive: true);
       await file.writeAsBytes([1, 2, 3, 4]);
-      final calls = <String>[];
+      final calls = <MethodCall>[];
       messenger.setMockMethodCallHandler(photos, (call) async {
-        calls.add(call.method);
-        expect(call.arguments['onlyAddPermission'], isTrue);
-        expect(call.arguments['image'], [1, 2, 3, 4]);
-        return {'id': 'abc', 'type': 1, 'width': 1, 'height': 1};
+        fail('Unexpected photo_manager call on iOS: ${call.method}');
+      });
+      messenger.setMockMethodCallHandler(host, (call) async {
+        calls.add(call);
+        return {'status': 'launched', 'message': 'image_saved'};
       });
       final service = ChatAttachmentGallerySaveService(
         hostFileResolver: resolver,
         platformOverride: TargetPlatform.iOS,
       );
-      for (final attachment in [
-        generated,
+
+      final generatedResult = await service.saveToGallery(generated);
+      expect(generatedResult.isSuccess, isTrue);
+      expect(generatedResult.message, '已保存到系统相册');
+
+      final fileResult = await service.saveToGallery(
         ChatAttachment.image(
           localId: 'file',
           fileName: 'demo.png',
@@ -161,10 +166,84 @@ void main() {
           localPath: '/workspaces/.default/demo.png',
           status: ChatAttachmentStatus.ready,
         ),
-      ]) {
-        expect((await service.saveToGallery(attachment)).isSuccess, isTrue);
-      }
-      expect(calls, ['saveImage', 'saveImage']);
+      );
+      expect(fileResult.isSuccess, isTrue);
+      expect(fileResult.message, '已保存到系统相册');
+
+      expect(calls, hasLength(2));
+      expect(calls[0].method, 'launchHostIntent');
+      expect(calls[0].arguments, {
+        'action': 'save_image_to_gallery',
+        'arguments': {
+          'imageBytes': [1, 2, 3, 4],
+          'fileName': 'image.png',
+          'mimeType': 'image/png',
+        },
+      });
+      expect(calls[1].method, 'launchHostIntent');
+      expect(calls[1].arguments, {
+        'action': 'save_image_to_gallery',
+        'arguments': {
+          'sourcePath': file.path,
+          'fileName': 'demo.png',
+          'mimeType': 'image/png',
+        },
+      });
+    });
+
+    test('iOS maps photo_add_permission_denied to permission_denied error',
+        () async {
+      messenger.setMockMethodCallHandler(host, (call) async {
+        return {
+          'status': 'failed',
+          'message': 'photo_add_permission_denied',
+        };
+      });
+      final service = ChatAttachmentGallerySaveService(
+        hostFileResolver: resolver,
+        platformOverride: TargetPlatform.iOS,
+      );
+
+      final result = await service.saveToGallery(generated);
+
+      expect(result.isSuccess, isFalse);
+      expect(result.errorCode, 'permission_denied');
+      expect(result.message, '未获得照片写入权限，请在系统设置中允许添加到相册');
+    });
+
+    test('maps gallery save failure and PlatformException cleanly', () async {
+      messenger.setMockMethodCallHandler(host, (call) async {
+        return {'status': 'failed', 'message': 'gallery_save_failed'};
+      });
+      final service = ChatAttachmentGallerySaveService(
+        hostFileResolver: resolver,
+        platformOverride: TargetPlatform.iOS,
+      );
+
+      final failed = await service.saveToGallery(generated);
+      expect(failed.isSuccess, isFalse);
+      expect(failed.errorCode, 'gallery_save_failed');
+      expect(failed.message, '保存到系统相册失败');
+
+      messenger.setMockMethodCallHandler(host, (call) async {
+        throw PlatformException(code: 'invalid_image');
+      });
+      final invalid = await service.saveToGallery(generated);
+      expect(invalid.isSuccess, isFalse);
+      expect(invalid.errorCode, 'invalid_image');
+    });
+
+    test('rejects unsupported desktop platform before touching host bridge',
+        () async {
+      final service = ChatAttachmentGallerySaveService(
+        hostFileResolver: resolver,
+        platformOverride: TargetPlatform.macOS,
+        launchIntent: (_) async => fail('Should not invoke host intent'),
+      );
+
+      final result = await service.saveToGallery(generated);
+      expect(result.isSuccess, isFalse);
+      expect(result.errorCode, 'unsupported_platform');
     });
 
     test('returns missing file failure when attachment file is absent',
