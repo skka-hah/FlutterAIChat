@@ -6,7 +6,8 @@ import 'package:crypto/crypto.dart';
 enum RemoteMcpAuthMode {
   none,
   bearer,
-  customHeader;
+  customHeader,
+  queryParam;
 
   static RemoteMcpAuthMode fromName(Object? raw) {
     if (raw is String) {
@@ -139,6 +140,7 @@ class RemoteMcpServerConfig {
     required this.endpointUrl,
     this.authMode = RemoteMcpAuthMode.none,
     this.authHeaderName,
+    this.authQueryParamName,
     this.authSecret,
     this.connected = false,
     this.connectionRevision,
@@ -151,6 +153,7 @@ class RemoteMcpServerConfig {
   final String endpointUrl;
   final RemoteMcpAuthMode authMode;
   final String? authHeaderName;
+  final String? authQueryParamName;
   final String? authSecret;
   final bool connected;
   final String? connectionRevision;
@@ -168,7 +171,19 @@ class RemoteMcpServerConfig {
     'transfer-encoding',
   };
 
+  static const Set<String> _sensitiveQueryParamNames = {
+    'key',
+    'ak',
+    'apikey',
+    'api_key',
+    'token',
+    'access_token',
+    'secret',
+    'auth',
+  };
+
   static final RegExp _headerNamePattern = RegExp(r'^[A-Za-z0-9-]+$');
+  static final RegExp _queryParamNamePattern = RegExp(r'^[A-Za-z0-9_.-]{1,32}$');
   static final RegExp _slugStripPattern = RegExp(r'[^a-z0-9_]+');
 
   /// Whether this server has an active saved connection revision.
@@ -190,13 +205,35 @@ class RemoteMcpServerConfig {
 
   /// Extracts a safe origin-only preview (`scheme://host[:port]`) for a URL.
   static String originPreviewForUrl(String rawUrl) {
-    final uri = Uri.tryParse(rawUrl.trim());
+    final trimmed = rawUrl.trim();
+    final uri = Uri.tryParse(trimmed);
     if (uri == null || !uri.hasScheme || uri.host.isEmpty) {
-      return rawUrl.trim();
+      return trimmed.split(RegExp(r'[?#]')).first;
     }
     final host = uri.host.contains(':') ? '[${uri.host}]' : uri.host;
     final port = uri.hasPort ? ':${uri.port}' : '';
     return '${uri.scheme.toLowerCase()}://$host$port';
+  }
+
+  /// Safe human-readable summary of the authentication mode without exposing
+  /// any credential or query string.
+  String get authSummary {
+    switch (authMode) {
+      case RemoteMcpAuthMode.none:
+        return '无认证';
+      case RemoteMcpAuthMode.bearer:
+        return 'Bearer Token（已安全隐藏）';
+      case RemoteMcpAuthMode.customHeader:
+        final header = authHeaderName?.trim() ?? '';
+        return header.isEmpty
+            ? '自定义请求头（已安全隐藏）'
+            : '自定义请求头 $header（已安全隐藏）';
+      case RemoteMcpAuthMode.queryParam:
+        final param = authQueryParamName?.trim() ?? '';
+        return param.isEmpty
+            ? '查询参数（已安全隐藏）'
+            : '查询参数 $param（已安全隐藏）';
+    }
   }
 
   /// Builds outgoing HTTP auth headers without mutating config state.
@@ -210,7 +247,24 @@ class RemoteMcpServerConfig {
               false)
           ? {authHeaderName!.trim(): secret}
           : const <String, String>{},
+      RemoteMcpAuthMode.queryParam => const <String, String>{},
     };
+  }
+
+  /// Builds outgoing HTTP auth query parameters without mutating config state.
+  Map<String, String> buildAuthQueryParams() {
+    if (authMode != RemoteMcpAuthMode.queryParam) {
+      return const <String, String>{};
+    }
+    final paramName = authQueryParamName?.trim() ?? '';
+    final secret = authSecret?.trim() ?? '';
+    if (paramName.isEmpty ||
+        secret.isEmpty ||
+        validateAuthQueryParamName(paramName) != null ||
+        validateAuthSecret(secret) != null) {
+      return const <String, String>{};
+    }
+    return <String, String>{paramName: secret};
   }
 
   /// Deterministic, provider-safe runtime tool name (`^[a-z0-9_-]{1,64}$`).
@@ -228,7 +282,11 @@ class RemoteMcpServerConfig {
   }
 
   /// Validates a user-entered remote Streamable HTTP endpoint URL.
-  static String? validateEndpointUrl(String raw) {
+  static String? validateEndpointUrl(
+    String raw, {
+    RemoteMcpAuthMode? authMode,
+    String? authQueryParamName,
+  }) {
     final trimmed = raw.trim();
     if (trimmed.isEmpty) {
       return '请输入远程 MCP 服务地址。';
@@ -242,6 +300,17 @@ class RemoteMcpServerConfig {
     }
     if (uri.hasFragment) {
       return '服务地址不能包含 # 片段。';
+    }
+    if (authMode == RemoteMcpAuthMode.queryParam && uri.hasQuery) {
+      final normalizedParam = authQueryParamName?.trim().toLowerCase();
+      for (final key in uri.queryParametersAll.keys) {
+        final normalizedKey = key.trim().toLowerCase();
+        if (normalizedKey.isEmpty) continue;
+        if (normalizedKey == normalizedParam ||
+            _sensitiveQueryParamNames.contains(normalizedKey)) {
+          return '请不要在服务地址中直接携带密钥参数，请将密钥填在下方认证输入框。';
+        }
+      }
     }
     final scheme = uri.scheme.toLowerCase();
     final host = uri.host.toLowerCase();
@@ -262,6 +331,18 @@ class RemoteMcpServerConfig {
     }
     if (_reservedHeaderNames.contains(trimmed.toLowerCase())) {
       return '该请求头由协议保留，不能用作自定义认证头。';
+    }
+    return null;
+  }
+
+  /// Validates a query-parameter authentication key name (`^[A-Za-z0-9_.-]{1,32}$`).
+  static String? validateAuthQueryParamName(String raw) {
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty) {
+      return '请输入查询参数名（例如 key 或 ak）。';
+    }
+    if (!_queryParamNamePattern.hasMatch(trimmed)) {
+      return '查询参数名只能包含 1–32 位字母、数字、下划线、点或连字符。';
     }
     return null;
   }
@@ -288,6 +369,8 @@ class RemoteMcpServerConfig {
     RemoteMcpAuthMode? authMode,
     String? authHeaderName,
     bool clearAuthHeaderName = false,
+    String? authQueryParamName,
+    bool clearAuthQueryParamName = false,
     String? authSecret,
     bool clearAuthSecret = false,
     bool? connected,
@@ -305,6 +388,9 @@ class RemoteMcpServerConfig {
       authHeaderName: clearAuthHeaderName
           ? null
           : (authHeaderName ?? this.authHeaderName),
+      authQueryParamName: clearAuthQueryParamName
+          ? null
+          : (authQueryParamName ?? this.authQueryParamName),
       authSecret: clearAuthSecret ? null : (authSecret ?? this.authSecret),
       connected: connected ?? this.connected,
       connectionRevision: clearConnectionRevision
@@ -324,6 +410,8 @@ class RemoteMcpServerConfig {
         'authMode': authMode.name,
         if (authHeaderName != null && authHeaderName!.trim().isNotEmpty)
           'authHeaderName': authHeaderName,
+        if (authQueryParamName != null && authQueryParamName!.trim().isNotEmpty)
+          'authQueryParamName': authQueryParamName,
         if (authSecret != null && authSecret!.trim().isNotEmpty)
           'authSecret': authSecret,
         'connected': connected,
@@ -356,6 +444,7 @@ class RemoteMcpServerConfig {
             .toList(growable: false)
         : const <RemoteMcpToolDescriptor>[];
     final rawHeaderName = raw['authHeaderName'];
+    final rawQueryParamName = raw['authQueryParamName'];
     final rawSecret = raw['authSecret'];
     final rawRevision = raw['connectionRevision'];
     final rawVerifiedAt = raw['lastVerifiedAt'];
@@ -367,6 +456,10 @@ class RemoteMcpServerConfig {
       authHeaderName:
           rawHeaderName is String && rawHeaderName.trim().isNotEmpty
               ? rawHeaderName.trim()
+              : null,
+      authQueryParamName:
+          rawQueryParamName is String && rawQueryParamName.trim().isNotEmpty
+              ? rawQueryParamName.trim()
               : null,
       authSecret: rawSecret is String && rawSecret.trim().isNotEmpty
           ? rawSecret

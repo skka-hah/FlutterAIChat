@@ -14,15 +14,33 @@ typedef RemoteMcpClientFactory = RemoteMcpClient Function({
   required Map<String, String> authHeaders,
 });
 
+typedef RemoteMcpClientConfigFactory = RemoteMcpClient Function({
+  required Uri endpoint,
+  required Map<String, String> authHeaders,
+  required Map<String, String> authQueryParams,
+});
+
 /// Manages user-configured remote Streamable HTTP MCP servers, connection
 /// revisions, in-flight cancellation, and dynamic tool handler creation.
 class RemoteMcpManager extends ChangeNotifier {
   RemoteMcpManager({
     required AppSettingsRepository settings,
     RemoteMcpClientFactory? createClient,
+    RemoteMcpClientConfigFactory? createClientWithAuth,
     DateTime Function()? nowProvider,
   })  : _settings = settings,
-        _createClient = createClient ?? _defaultClientFactory,
+        _createClient = createClientWithAuth ??
+            (createClient != null
+                ? ({
+                    required Uri endpoint,
+                    required Map<String, String> authHeaders,
+                    required Map<String, String> authQueryParams,
+                  }) =>
+                    createClient(
+                      endpoint: endpoint,
+                      authHeaders: authHeaders,
+                    )
+                : _defaultClientFactory),
         _now = nowProvider ?? DateTime.now {
     _servers = List<RemoteMcpServerConfig>.unmodifiable(
       _settings.getRemoteMcpServersSync(),
@@ -32,8 +50,13 @@ class RemoteMcpManager extends ChangeNotifier {
   static RemoteMcpClient _defaultClientFactory({
     required Uri endpoint,
     required Map<String, String> authHeaders,
+    required Map<String, String> authQueryParams,
   }) =>
-      RemoteMcpClient(endpoint: endpoint, authHeaders: authHeaders);
+      RemoteMcpClient(
+        endpoint: endpoint,
+        authHeaders: authHeaders,
+        authQueryParams: authQueryParams,
+      );
 
   static const _revoked = RemoteMcpException(
     'mcp_revoked',
@@ -41,7 +64,7 @@ class RemoteMcpManager extends ChangeNotifier {
   );
 
   final AppSettingsRepository _settings;
-  final RemoteMcpClientFactory _createClient;
+  final RemoteMcpClientConfigFactory _createClient;
   final DateTime Function() _now;
   final _writes = SerialOperations();
   final _generations = <String, int>{};
@@ -144,6 +167,7 @@ class RemoteMcpManager extends ChangeNotifier {
     required String endpointUrl,
     required RemoteMcpAuthMode authMode,
     String? authHeaderName,
+    String? authQueryParamName,
     String? authSecret,
     bool keepExistingSecret = false,
   }) async {
@@ -151,10 +175,6 @@ class RemoteMcpManager extends ChangeNotifier {
     final trimmedName = name.trim();
     if (trimmedName.isEmpty) {
       throw const RemoteMcpException('mcp_invalid_name', '请输入服务名称。');
-    }
-    final urlError = RemoteMcpServerConfig.validateEndpointUrl(endpointUrl);
-    if (urlError != null) {
-      throw RemoteMcpException('mcp_invalid_url', urlError);
     }
     String? resolvedHeaderName;
     if (authMode == RemoteMcpAuthMode.customHeader) {
@@ -164,6 +184,24 @@ class RemoteMcpManager extends ChangeNotifier {
         throw RemoteMcpException('mcp_invalid_header', headerError);
       }
       resolvedHeaderName = authHeaderName!.trim();
+    }
+    String? resolvedQueryParamName;
+    if (authMode == RemoteMcpAuthMode.queryParam) {
+      final queryParamError = RemoteMcpServerConfig.validateAuthQueryParamName(
+        authQueryParamName ?? '',
+      );
+      if (queryParamError != null) {
+        throw RemoteMcpException('mcp_invalid_query_param', queryParamError);
+      }
+      resolvedQueryParamName = authQueryParamName!.trim();
+    }
+    final urlError = RemoteMcpServerConfig.validateEndpointUrl(
+      endpointUrl,
+      authMode: authMode,
+      authQueryParamName: resolvedQueryParamName,
+    );
+    if (urlError != null) {
+      throw RemoteMcpException('mcp_invalid_url', urlError);
     }
 
     final existing = existingId == null ? null : findServer(existingId);
@@ -196,6 +234,7 @@ class RemoteMcpManager extends ChangeNotifier {
       endpointUrl: endpointUrl.trim(),
       authMode: authMode,
       authHeaderName: resolvedHeaderName,
+      authQueryParamName: resolvedQueryParamName,
       authSecret: resolvedSecret,
       connected: false,
       discoveredTools: existing?.discoveredTools ?? const [],
@@ -207,6 +246,7 @@ class RemoteMcpManager extends ChangeNotifier {
     final client = _createClient(
       endpoint: Uri.parse(candidate.endpointUrl),
       authHeaders: candidate.buildAuthHeaders(),
+      authQueryParams: candidate.buildAuthQueryParams(),
     );
     final tracked = _trackClient(serverId, client);
     bool active() => !_disposed && generationFor(serverId) == generation;
@@ -258,6 +298,7 @@ class RemoteMcpManager extends ChangeNotifier {
       endpointUrl: existing.endpointUrl,
       authMode: existing.authMode,
       authHeaderName: existing.authHeaderName,
+      authQueryParamName: existing.authQueryParamName,
       keepExistingSecret: true,
     );
   }
@@ -361,6 +402,7 @@ class RemoteMcpManager extends ChangeNotifier {
     final client = _createClient(
       endpoint: Uri.parse(server.endpointUrl),
       authHeaders: server.buildAuthHeaders(),
+      authQueryParams: server.buildAuthQueryParams(),
     );
     final tracked = _trackClient(
       serverId,

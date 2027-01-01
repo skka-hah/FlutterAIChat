@@ -35,10 +35,12 @@ class RemoteMcpClient {
   RemoteMcpClient({
     required Uri endpoint,
     Map<String, String> authHeaders = const <String, String>{},
+    Map<String, String> authQueryParams = const <String, String>{},
     http.Client? client,
     Duration requestTimeout = const Duration(seconds: 30),
   })  : _endpoint = endpoint,
         _authHeaders = Map<String, String>.unmodifiable(authHeaders),
+        _authQueryParams = Map<String, String>.unmodifiable(authQueryParams),
         _client = client ?? http.Client(),
         _requestTimeout = requestTimeout;
 
@@ -52,11 +54,16 @@ class RemoteMcpClient {
 
   final Uri _endpoint;
   final Map<String, String> _authHeaders;
+  final Map<String, String> _authQueryParams;
   final http.Client _client;
   final Duration _requestTimeout;
   final _operations = <_RemoteMcpOperation>{};
   var _nextId = 0;
   var _closed = false;
+
+  @override
+  String toString() =>
+      'RemoteMcpClient(origin: ${RemoteMcpServerConfig.originPreviewForUrl(_endpoint.toString())})';
 
   /// Negotiates the MCP session and discovers available tools via `tools/list`.
   Future<List<RemoteMcpToolDescriptor>> discoverTools({
@@ -379,7 +386,7 @@ class RemoteMcpClient {
     try {
       final request = http.AbortableRequest(
         'DELETE',
-        _endpoint,
+        _buildRequestUri(),
         abortTrigger: Future.any<void>([operation.aborted, abort.future]),
       )
         ..followRedirects = false
@@ -397,6 +404,34 @@ class RemoteMcpClient {
     }
   }
 
+  /// Constructs a single-request URI with query-parameter credentials attached.
+  /// Never mutates [_endpoint] and never exposes secrets in exception messages.
+  Uri _buildRequestUri() {
+    if (_authQueryParams.isEmpty) return _endpoint;
+    final merged = <String, List<String>>{};
+    _endpoint.queryParametersAll.forEach((key, values) {
+      merged[key] = List<String>.from(values);
+    });
+    for (final entry in _authQueryParams.entries) {
+      final key = entry.key.trim();
+      final secret = entry.value.trim();
+      if (RemoteMcpServerConfig.validateAuthQueryParamName(key) != null) {
+        throw const RemoteMcpException(
+          'mcp_invalid_query_param',
+          'The authentication query parameter name is invalid.',
+        );
+      }
+      if (RemoteMcpServerConfig.validateAuthSecret(secret) != null) {
+        throw const RemoteMcpException(
+          'mcp_invalid_secret',
+          'The authentication secret is invalid.',
+        );
+      }
+      merged[key] = <String>[secret];
+    }
+    return _endpoint.replace(queryParameters: merged);
+  }
+
   Map<String, String> _mcpHeaders({_McpSession? session}) => {
         ..._authHeaders,
         'Accept': 'application/json, text/event-stream',
@@ -412,10 +447,13 @@ class RemoteMcpClient {
     Map<String, Object?>? body,
   }) async {
     await operation.requireActive();
-    final request =
-        http.AbortableRequest(method, _endpoint, abortTrigger: operation.aborted)
-          ..followRedirects = false
-          ..headers.addAll(headers);
+    final request = http.AbortableRequest(
+      method,
+      _buildRequestUri(),
+      abortTrigger: operation.aborted,
+    )
+      ..followRedirects = false
+      ..headers.addAll(headers);
     if (body != null) request.body = jsonEncode(body);
     final response = await _client.send(request);
     try {
@@ -518,7 +556,7 @@ class RemoteMcpClient {
       throw _protocolError;
     }
     if (envelope['error'] case {'code': int _, 'message': final String msg}) {
-      final safeMessage = _boundString(msg.trim(), 240);
+      final safeMessage = _boundString(_redactSecrets(msg.trim()), 240);
       throw RemoteMcpException(
         'mcp_remote_error',
         safeMessage.isEmpty
@@ -529,6 +567,29 @@ class RemoteMcpClient {
     final result = envelope['result'];
     if (result is! Map<String, dynamic>) throw _protocolError;
     return result;
+  }
+
+  String _redactSecrets(String message) {
+    var sanitized = message;
+    for (final rawSecret in [
+      ..._authQueryParams.values,
+      ..._authHeaders.values,
+    ]) {
+      final secret = rawSecret.trim();
+      if (secret.isEmpty) continue;
+      sanitized = sanitized.replaceAll(secret, '[REDACTED]');
+      final encoded = Uri.encodeQueryComponent(secret);
+      if (encoded != secret) {
+        sanitized = sanitized.replaceAll(encoded, '[REDACTED]');
+      }
+      if (secret.startsWith('Bearer ')) {
+        final token = secret.substring('Bearer '.length).trim();
+        if (token.isNotEmpty) {
+          sanitized = sanitized.replaceAll(token, '[REDACTED]');
+        }
+      }
+    }
+    return sanitized;
   }
 
   static String _boundString(String value, int maxRunes) {

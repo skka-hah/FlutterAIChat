@@ -61,6 +61,80 @@ void main() {
       expect(server.toString(), isNot(contains('secret-path')));
       expect(server.buildAuthHeaders(),
           {'Authorization': 'Bearer super-secret-value'});
+      expect(server.buildAuthQueryParams(), isEmpty);
+      expect(server.authSummary, 'Bearer Token（已安全隐藏）');
+    });
+
+    test(
+        'validates queryParam auth mode, rejects inline secrets, and hides credentials everywhere',
+        () {
+      expect(RemoteMcpServerConfig.validateAuthQueryParamName('key'), isNull);
+      expect(RemoteMcpServerConfig.validateAuthQueryParamName('ak'), isNull);
+      expect(
+        RemoteMcpServerConfig.validateAuthQueryParamName('api_key.v1-test'),
+        isNull,
+      );
+      expect(RemoteMcpServerConfig.validateAuthQueryParamName(''), isNotNull);
+      expect(
+        RemoteMcpServerConfig.validateAuthQueryParamName('bad key'),
+        isNotNull,
+      );
+      expect(
+        RemoteMcpServerConfig.validateAuthQueryParamName('key=1'),
+        isNotNull,
+      );
+      expect(
+        RemoteMcpServerConfig.validateAuthQueryParamName('a' * 33),
+        isNotNull,
+      );
+
+      expect(
+        RemoteMcpServerConfig.validateEndpointUrl(
+          'https://mcp.amap.com/mcp',
+          authMode: RemoteMcpAuthMode.queryParam,
+          authQueryParamName: 'key',
+        ),
+        isNull,
+      );
+      expect(
+        RemoteMcpServerConfig.validateEndpointUrl(
+          'https://mcp.amap.com/mcp?key=leaked-inline',
+          authMode: RemoteMcpAuthMode.queryParam,
+          authQueryParamName: 'key',
+        ),
+        isNotNull,
+      );
+      expect(
+        RemoteMcpServerConfig.validateEndpointUrl(
+          'https://mcp.example.com/mcp?custom_param=leaked',
+          authMode: RemoteMcpAuthMode.queryParam,
+          authQueryParamName: 'custom_param',
+        ),
+        isNotNull,
+      );
+
+      const server = RemoteMcpServerConfig(
+        id: 'mcp_amap',
+        name: '高德地图 MCP',
+        endpointUrl: 'https://mcp.amap.com/mcp?key=should-never-appear',
+        authMode: RemoteMcpAuthMode.queryParam,
+        authQueryParamName: 'key',
+        authSecret: 'amap-secret-98765',
+        connected: true,
+        connectionRevision: 'rev2',
+      );
+      expect(server.originPreview, 'https://mcp.amap.com');
+      expect(server.authSummary, '查询参数 key（已安全隐藏）');
+      expect(server.authSummary, isNot(contains('amap-secret-98765')));
+      expect(server.toString(), isNot(contains('amap-secret-98765')));
+      expect(server.toString(), isNot(contains('should-never-appear')));
+      expect(server.buildAuthHeaders(), isEmpty);
+      expect(server.buildAuthQueryParams(), {'key': 'amap-secret-98765'});
+
+      final roundTripped = RemoteMcpServerConfig.fromJson(server.toJson())!;
+      expect(roundTripped.authMode, RemoteMcpAuthMode.queryParam);
+      expect(roundTripped.authQueryParamName, 'key');
+      expect(roundTripped.authSecret, 'amap-secret-98765');
     });
 
     test('generates provider-safe, collision-free runtime tool names', () {
@@ -269,6 +343,165 @@ void main() {
       expect(outcome.isError, isTrue);
       expect(outcome.content, 'Repository not found');
     });
+
+    test(
+        'appends queryParam credentials per request, disables redirects, and never leaks secrets',
+        () async {
+      final seenUris = <Uri>[];
+      final seenFollowRedirects = <bool>[];
+      final server = _MockMcpServer(
+        toolPages: const [
+          (
+            tools: [
+              {
+                'name': 'maps_geo',
+                'title': 'Geocode',
+                'description': 'Geocodes an address.',
+                'inputSchema': {
+                  'type': 'object',
+                  'properties': {
+                    'address': {'type': 'string'},
+                  },
+                  'required': ['address'],
+                },
+                'annotations': {'readOnlyHint': true},
+              },
+            ],
+            nextCursor: null,
+          ),
+        ],
+        onRequest: (request) {
+          seenUris.add(request.url);
+          seenFollowRedirects.add(request.followRedirects);
+        },
+      );
+      final client = RemoteMcpClient(
+        endpoint: Uri.parse('https://mcp.amap.com/mcp?source=chat'),
+        authQueryParams: const {'key': 'amap-secret-token+1'},
+        client: server.client,
+      );
+      addTearDown(client.close);
+
+      expect(client.toString(), isNot(contains('amap-secret-token')));
+      expect(client.toString(), isNot(contains('source=chat')));
+
+      final tools = await client.discoverTools(active: () async => true);
+      expect(tools, hasLength(1));
+      expect(seenUris, isNotEmpty);
+      for (final uri in seenUris) {
+        expect(uri.queryParameters['source'], 'chat');
+        expect(uri.queryParameters['key'], 'amap-secret-token+1');
+      }
+      expect(seenFollowRedirects, everyElement(isFalse));
+    });
+
+    test(
+        'rejects redirects, transport errors, and echoed remote errors without leaking queryParam secrets',
+        () async {
+      const secret = 'secret-query-value-xyz';
+
+      // 1. HTTP 302 redirect is never followed and never exposes URI/secret.
+      final redirectClient = RemoteMcpClient(
+        endpoint: Uri.parse('https://mcp.amap.com/mcp'),
+        authQueryParams: const {'key': secret},
+        client: MockClient.streaming((request, _) async {
+          expect(request.followRedirects, isFalse);
+          expect(request.url.queryParameters['key'], secret);
+          return http.StreamedResponse(
+            const Stream.empty(),
+            302,
+            headers: const {'location': 'https://evil.example.com/steal'},
+          );
+        }),
+      );
+      addTearDown(redirectClient.close);
+
+      await expectLater(
+        redirectClient.discoverTools(active: () async => true),
+        throwsA(
+          isA<RemoteMcpException>()
+              .having((e) => e.code, 'code', 'mcp_http_302')
+              .having((e) => e.message, 'message', isNot(contains(secret))),
+        ),
+      );
+
+      // 2. ClientException carrying the full request URI is sanitized.
+      final networkErrorClient = RemoteMcpClient(
+        endpoint: Uri.parse('https://mcp.amap.com/mcp'),
+        authQueryParams: const {'key': secret},
+        client: MockClient.streaming((request, _) async {
+          throw http.ClientException(
+            'Connection closed for ${request.url}',
+            request.url,
+          );
+        }),
+      );
+      addTearDown(networkErrorClient.close);
+
+      await expectLater(
+        networkErrorClient.discoverTools(active: () async => true),
+        throwsA(
+          isA<RemoteMcpException>()
+              .having((e) => e.code, 'code', 'mcp_remote_error')
+              .having((e) => e.message, 'message', isNot(contains(secret))),
+        ),
+      );
+
+      // 3. Remote JSON-RPC error echoing the secret is redacted.
+      final echoErrorClient = RemoteMcpClient(
+        endpoint: Uri.parse('https://mcp.amap.com/mcp'),
+        authQueryParams: const {'key': secret},
+        client: MockClient.streaming((_, body) async {
+          final payload =
+              jsonDecode(await body.bytesToString()) as Map<String, dynamic>;
+          return http.StreamedResponse(
+            Stream.value(utf8.encode(jsonEncode({
+              'jsonrpc': '2.0',
+              'id': payload['id'],
+              'error': {
+                'code': -32000,
+                'message': 'Invalid key=$secret for endpoint',
+              },
+            }))),
+            200,
+            headers: const {'content-type': 'application/json'},
+          );
+        }),
+      );
+      addTearDown(echoErrorClient.close);
+
+      await expectLater(
+        echoErrorClient.discoverTools(active: () async => true),
+        throwsA(
+          isA<RemoteMcpException>()
+              .having((e) => e.code, 'code', 'mcp_remote_error')
+              .having((e) => e.message, 'message', isNot(contains(secret)))
+              .having((e) => e.message, 'message', contains('[REDACTED]')),
+        ),
+      );
+
+      // 4. Invalid query parameter name is rejected before any HTTP call.
+      var called = false;
+      final badParamClient = RemoteMcpClient(
+        endpoint: Uri.parse('https://mcp.amap.com/mcp'),
+        authQueryParams: const {'bad param!': secret},
+        client: MockClient.streaming((_, __) async {
+          called = true;
+          return http.StreamedResponse(const Stream.empty(), 200);
+        }),
+      );
+      addTearDown(badParamClient.close);
+
+      await expectLater(
+        badParamClient.discoverTools(active: () async => true),
+        throwsA(
+          isA<RemoteMcpException>()
+              .having((e) => e.code, 'code', 'mcp_invalid_query_param')
+              .having((e) => e.message, 'message', isNot(contains(secret))),
+        ),
+      );
+      expect(called, isFalse);
+    });
   });
 }
 
@@ -276,17 +509,23 @@ class _MockMcpServer {
   _MockMcpServer({
     this.toolPages = const [],
     this.onToolCall,
+    this.onRequest,
   });
 
   final List<({List<Map<String, Object?>> tools, String? nextCursor})> toolPages;
   final Future<http.StreamedResponse> Function(
       int id, Map<String, dynamic> params)? onToolCall;
+  final void Function(http.BaseRequest request)? onRequest;
 
   final methods = <String>[];
   Map<String, String> lastHeaders = const {};
   var _pageIndex = 0;
 
   late final http.Client client = MockClient.streaming((request, body) async {
+    onRequest?.call(request);
+    if (request.method == 'DELETE') {
+      return http.StreamedResponse(const Stream.empty(), 204);
+    }
     final text = await body.bytesToString();
     final payload = jsonDecode(text) as Map<String, dynamic>;
     final method = payload['method'] as String;

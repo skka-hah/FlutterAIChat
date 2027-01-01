@@ -544,20 +544,149 @@ void main() {
     );
     expect(updated.runtimeToolNameFor('ping'), isNot(equals(oldToolName)));
   });
+
+  test(
+      'supports queryParam auth end-to-end across save, refresh, and tool calls without leaking secret',
+      () async {
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await SharedPreferences.getInstance();
+    final settings =
+        AppSettingsRepository(prefs, localDefaultsLoader: () async => null);
+    final seenUris = <Uri>[];
+    final seenHeaders = <Map<String, String>>[];
+    final serverMock = _StubRemoteMcpBackend(
+      tools: const [
+        {
+          'name': 'maps_text_search',
+          'title': 'POI Search',
+          'inputSchema': {
+            'type': 'object',
+            'properties': {
+              'keywords': {'type': 'string'},
+            },
+            'required': ['keywords'],
+          },
+          'annotations': {'readOnlyHint': true},
+        },
+      ],
+      callHandler: (name, args) async => 'Found POI for ${args['keywords']}',
+      onRequest: (request) {
+        seenUris.add(request.url);
+        seenHeaders.add(Map<String, String>.from(request.headers));
+      },
+    );
+    final manager = RemoteMcpManager(
+      settings: settings,
+      createClientWithAuth: ({
+        required endpoint,
+        required authHeaders,
+        required authQueryParams,
+      }) =>
+          RemoteMcpClient(
+        endpoint: endpoint,
+        authHeaders: authHeaders,
+        authQueryParams: authQueryParams,
+        client: serverMock.client,
+      ),
+    );
+    addTearDown(manager.dispose);
+
+    // Rejects invalid query parameter name before making any request.
+    await expectLater(
+      manager.saveAndConnectServer(
+        name: '高德地图 MCP',
+        endpointUrl: 'https://mcp.amap.com/mcp',
+        authMode: RemoteMcpAuthMode.queryParam,
+        authQueryParamName: 'bad key!',
+        authSecret: 'amap-test-key',
+      ),
+      throwsA(isA<RemoteMcpException>()
+          .having((e) => e.code, 'code', 'mcp_invalid_query_param')),
+    );
+    expect(seenUris, isEmpty);
+
+    // Rejects secret embedded directly in endpointUrl.
+    await expectLater(
+      manager.saveAndConnectServer(
+        name: '高德地图 MCP',
+        endpointUrl: 'https://mcp.amap.com/mcp?key=inline-secret',
+        authMode: RemoteMcpAuthMode.queryParam,
+        authQueryParamName: 'key',
+        authSecret: 'amap-test-key',
+      ),
+      throwsA(isA<RemoteMcpException>()
+          .having((e) => e.code, 'code', 'mcp_invalid_url')),
+    );
+    expect(seenUris, isEmpty);
+
+    final saved = await manager.saveAndConnectServer(
+      name: '高德地图 MCP',
+      endpointUrl: 'https://mcp.amap.com/mcp',
+      authMode: RemoteMcpAuthMode.queryParam,
+      authQueryParamName: 'key',
+      authSecret: 'amap-test-key',
+    );
+    expect(saved.isConnected, isTrue);
+    expect(saved.authMode, RemoteMcpAuthMode.queryParam);
+    expect(saved.authQueryParamName, 'key');
+    expect(saved.endpointUrl, 'https://mcp.amap.com/mcp');
+    expect(saved.originPreview, 'https://mcp.amap.com');
+    expect(saved.authSummary, '查询参数 key（已安全隐藏）');
+    expect(saved.toString(), isNot(contains('amap-test-key')));
+
+    final additionalConfig = await settings.getAdditionalConfig();
+    expect(jsonEncode(additionalConfig), isNot(contains('amap-test-key')));
+
+    expect(seenUris, isNotEmpty);
+    for (final uri in seenUris) {
+      expect(uri.queryParameters['key'], 'amap-test-key');
+    }
+    for (final headers in seenHeaders) {
+      expect(headers.keys.map((k) => k.toLowerCase()),
+          isNot(contains('authorization')));
+    }
+
+    // Reconnecting preserves authQueryParamName and stored secret.
+    seenUris.clear();
+    final refreshed = await manager.connectServer(saved.id);
+    expect(refreshed.authQueryParamName, 'key');
+    expect(seenUris, isNotEmpty);
+    expect(seenUris.first.queryParameters['key'], 'amap-test-key');
+
+    // Tool call attaches queryParam credential per request.
+    seenUris.clear();
+    final outcome = await manager.callTool(
+      serverId: refreshed.id,
+      remoteToolName: 'maps_text_search',
+      arguments: const {'keywords': '西湖'},
+      expectedRevision: refreshed.connectionRevision!,
+      expectedGeneration: manager.generationFor(refreshed.id),
+    );
+    expect(outcome.isError, isFalse);
+    expect(outcome.content, 'Found POI for 西湖');
+    expect(seenUris, isNotEmpty);
+    expect(seenUris.first.queryParameters['key'], 'amap-test-key');
+  });
 }
 
 class _StubRemoteMcpBackend {
   _StubRemoteMcpBackend({
     required this.tools,
     this.callHandler,
+    this.onRequest,
   });
 
   final List<Map<String, Object?>> tools;
   final Future<String> Function(String name, Map<String, dynamic> args)?
       callHandler;
+  final void Function(http.BaseRequest request)? onRequest;
   final calledTools = <String>[];
 
   late final http.Client client = MockClient.streaming((request, body) async {
+    onRequest?.call(request);
+    if (request.method == 'DELETE') {
+      return http.StreamedResponse(const Stream.empty(), 204);
+    }
     final payload =
         jsonDecode(await body.bytesToString()) as Map<String, dynamic>;
     final method = payload['method'] as String;

@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../../models/mcp/remote_mcp_server.dart';
+import '../../services/mcp/curated_mcp_presets.dart';
 import '../../services/mcp/remote_mcp_client.dart';
 import '../../services/mcp/remote_mcp_manager.dart';
 import '../../theme/app_control_style.dart';
@@ -14,6 +15,7 @@ import '../shared/app_choice_group.dart';
 import '../shared/app_fields.dart';
 import '../shared/app_page_scaffold.dart';
 import '../shared/app_section_group.dart';
+import '../shared/app_surface.dart';
 
 /// Nested form page for adding or editing a remote Streamable HTTP MCP server.
 class RemoteMcpServerFormPage extends StatefulWidget {
@@ -21,10 +23,12 @@ class RemoteMcpServerFormPage extends StatefulWidget {
     super.key,
     required this.manager,
     this.existing,
+    this.preset,
   });
 
   final RemoteMcpManager manager;
   final RemoteMcpServerConfig? existing;
+  final CuratedMcpPreset? preset;
 
   @override
   State<RemoteMcpServerFormPage> createState() =>
@@ -36,6 +40,7 @@ class _RemoteMcpServerFormPageState extends State<RemoteMcpServerFormPage> {
   late final TextEditingController _nameController;
   late final TextEditingController _urlController;
   late final TextEditingController _headerNameController;
+  late final TextEditingController _queryParamNameController;
   late final TextEditingController _secretController;
 
   late RemoteMcpAuthMode _authMode;
@@ -45,20 +50,36 @@ class _RemoteMcpServerFormPageState extends State<RemoteMcpServerFormPage> {
 
   bool get _isEditing => widget.existing != null;
 
+  CuratedMcpPreset? get _effectivePreset =>
+      widget.preset ??
+      (widget.existing != null
+          ? CuratedMcpPresets.matchServer(widget.existing!)
+          : null);
+
   @override
   void initState() {
     super.initState();
     final existing = widget.existing;
-    _nameController = TextEditingController(text: existing?.name ?? '');
-    _urlController = TextEditingController(text: existing?.endpointUrl ?? '');
-    _headerNameController =
-        TextEditingController(text: existing?.authHeaderName ?? '');
+    final preset = widget.preset;
+    _nameController = TextEditingController(
+      text: existing?.name ?? preset?.name ?? '',
+    );
+    _urlController = TextEditingController(
+      text: existing?.endpointUrl ?? preset?.endpointUrl ?? '',
+    );
+    _headerNameController = TextEditingController(
+      text: existing?.authHeaderName ?? preset?.authHeaderName ?? '',
+    );
+    _queryParamNameController = TextEditingController(
+      text: existing?.authQueryParamName ?? preset?.authQueryParamName ?? '',
+    );
     _secretController = TextEditingController();
-    _authMode = existing?.authMode ?? RemoteMcpAuthMode.none;
+    _authMode = existing?.authMode ?? preset?.authMode ?? RemoteMcpAuthMode.none;
     for (final controller in [
       _nameController,
       _urlController,
       _headerNameController,
+      _queryParamNameController,
       _secretController,
     ]) {
       controller.addListener(_onDraftChanged);
@@ -84,6 +105,7 @@ class _RemoteMcpServerFormPageState extends State<RemoteMcpServerFormPage> {
       _nameController,
       _urlController,
       _headerNameController,
+      _queryParamNameController,
       _secretController,
     ]) {
       controller.removeListener(_onDraftChanged);
@@ -91,6 +113,7 @@ class _RemoteMcpServerFormPageState extends State<RemoteMcpServerFormPage> {
     _nameController.dispose();
     _urlController.dispose();
     _headerNameController.dispose();
+    _queryParamNameController.dispose();
     _secretController.dispose();
     super.dispose();
   }
@@ -98,11 +121,14 @@ class _RemoteMcpServerFormPageState extends State<RemoteMcpServerFormPage> {
   bool get _hasUnsavedChanges {
     final existing = widget.existing;
     if (existing == null) {
-      return _nameController.text.trim().isNotEmpty ||
-          _urlController.text.trim().isNotEmpty ||
-          _headerNameController.text.trim().isNotEmpty ||
+      final preset = widget.preset;
+      return _nameController.text.trim() != (preset?.name ?? '') ||
+          _urlController.text.trim() != (preset?.endpointUrl ?? '') ||
+          _headerNameController.text.trim() != (preset?.authHeaderName ?? '') ||
+          _queryParamNameController.text.trim() !=
+              (preset?.authQueryParamName ?? '') ||
           _secretController.text.trim().isNotEmpty ||
-          _authMode != RemoteMcpAuthMode.none;
+          _authMode != (preset?.authMode ?? RemoteMcpAuthMode.none);
     }
     return _nameController.text.trim() != existing.name ||
         _urlController.text.trim() != existing.endpointUrl ||
@@ -110,6 +136,9 @@ class _RemoteMcpServerFormPageState extends State<RemoteMcpServerFormPage> {
         (_authMode == RemoteMcpAuthMode.customHeader &&
             _headerNameController.text.trim() !=
                 (existing.authHeaderName ?? '')) ||
+        (_authMode == RemoteMcpAuthMode.queryParam &&
+            _queryParamNameController.text.trim() !=
+                (existing.authQueryParamName ?? '')) ||
         _secretController.text.trim().isNotEmpty;
   }
 
@@ -152,6 +181,9 @@ class _RemoteMcpServerFormPageState extends State<RemoteMcpServerFormPage> {
         authHeaderName: _authMode == RemoteMcpAuthMode.customHeader
             ? _headerNameController.text
             : null,
+        authQueryParamName: _authMode == RemoteMcpAuthMode.queryParam
+            ? _queryParamNameController.text
+            : null,
         authSecret:
             _authMode == RemoteMcpAuthMode.none ? null : _secretController.text,
         keepExistingSecret: _canKeepStoredSecret,
@@ -171,24 +203,38 @@ class _RemoteMcpServerFormPageState extends State<RemoteMcpServerFormPage> {
   }
 
   String _localizedError(RemoteMcpException error) => switch (error.code) {
-        'mcp_auth_failed' => '认证失败（HTTP 401/403），请检查令牌或请求头配置。',
+        'mcp_auth_failed' => '认证失败（HTTP 401/403），请检查令牌或密钥配置。',
         'mcp_timeout' => '连接超时，请确认服务可达并支持 Streamable HTTP。',
         'mcp_protocol_error' => '服务端返回了不支持的 MCP 协议响应。',
         'mcp_response_too_large' => '服务端返回的工具目录体积超出限制。',
         'mcp_invalid_name' ||
         'mcp_invalid_url' ||
         'mcp_invalid_header' ||
+        'mcp_invalid_query_param' ||
         'mcp_invalid_secret' ||
         'mcp_missing_secret' =>
           error.message,
         _ => '未能连接该 MCP 服务（${error.code}），请稍后重试。',
       };
 
+  String _secretFieldLabel(CuratedMcpPreset? preset) {
+    if (preset != null && preset.authMode == _authMode) {
+      return preset.secretLabel;
+    }
+    return switch (_authMode) {
+      RemoteMcpAuthMode.none => '认证密钥',
+      RemoteMcpAuthMode.bearer => 'Bearer 令牌',
+      RemoteMcpAuthMode.customHeader => '自定义请求头密钥',
+      RemoteMcpAuthMode.queryParam => '查询参数密钥（Query Key）',
+    };
+  }
+
   @override
   Widget build(BuildContext context) {
     final spec = context.appThemeSpec;
     final spacing = spec.core.spacing;
     final keepStoredSecret = _canKeepStoredSecret;
+    final preset = _effectivePreset;
 
     return PopScope(
       canPop: _allowPop || (!_hasUnsavedChanges && !_submitting),
@@ -197,13 +243,50 @@ class _RemoteMcpServerFormPageState extends State<RemoteMcpServerFormPage> {
         unawaited(_confirmDiscard());
       },
       child: AppPageScaffold(
-        title: _isEditing ? '编辑 MCP 服务' : '添加远程 MCP 服务',
+        title: _isEditing
+            ? '编辑 MCP 服务'
+            : (widget.preset != null
+                ? '配置 ${widget.preset!.name}'
+                : '添加远程 MCP 服务'),
         headerStyle: AppPageHeaderStyle.nested,
         body: Form(
           key: _formKey,
           child: ListView(
             padding: EdgeInsets.only(bottom: spacing.xl),
             children: [
+              if (preset != null) ...[
+                AppSurface(
+                  key: ValueKey('mcp-form-preset-hint-${preset.id}'),
+                  role: AppSurfaceRole.figure,
+                  padding: EdgeInsets.all(spacing.md),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    spacing: spacing.xs,
+                    children: [
+                      Wrap(
+                        spacing: spacing.xs,
+                        runSpacing: spacing.xxs,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          Text(
+                            preset.providerLabel,
+                            style: context.uiText(AppTextRole.rowTitle),
+                          ),
+                          AppBadge(label: preset.freeTierNote),
+                        ],
+                      ),
+                      Text(
+                        preset.setupHint,
+                        style: context.uiText(
+                          AppTextRole.caption,
+                          color: spec.secondaryText,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                SizedBox(height: spacing.lg),
+              ],
               AppSectionGroup(
                 title: '连接信息',
                 summary: '支持 MCP Streamable HTTP 端点，保存时会自动握手并发现可用工具。',
@@ -233,7 +316,13 @@ class _RemoteMcpServerFormPageState extends State<RemoteMcpServerFormPage> {
                       textInputAction: TextInputAction.next,
                       validator: (value) =>
                           RemoteMcpServerConfig.validateEndpointUrl(
-                              value ?? ''),
+                        value ?? '',
+                        authMode: _authMode,
+                        authQueryParamName:
+                            _authMode == RemoteMcpAuthMode.queryParam
+                                ? _queryParamNameController.text
+                                : null,
+                      ),
                     ),
                   ],
                 ),
@@ -241,7 +330,7 @@ class _RemoteMcpServerFormPageState extends State<RemoteMcpServerFormPage> {
               SizedBox(height: spacing.lg),
               AppSectionGroup(
                 title: '认证方式',
-                summary: '认证凭据仅保存在本机并仅发往对应 MCP 端点，不会提交给语言模型。',
+                summary: '认证凭据仅保存在本机并仅发往对应 MCP 端点，不会提交给语言模型，编辑时也不回显明文。',
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   spacing: spacing.md,
@@ -252,6 +341,7 @@ class _RemoteMcpServerFormPageState extends State<RemoteMcpServerFormPage> {
                         RemoteMcpAuthMode.none: '无认证',
                         RemoteMcpAuthMode.bearer: 'Bearer',
                         RemoteMcpAuthMode.customHeader: '自定义头',
+                        RemoteMcpAuthMode.queryParam: '查询参数',
                       },
                       onChanged: _submitting
                           ? null
@@ -272,12 +362,31 @@ class _RemoteMcpServerFormPageState extends State<RemoteMcpServerFormPage> {
                             RemoteMcpServerConfig.validateAuthHeaderName(
                                 value ?? ''),
                       ),
+                    if (_authMode == RemoteMcpAuthMode.queryParam) ...[
+                      AppTextInputField(
+                        inputKey: const ValueKey('mcp-form-query-param-name'),
+                        label: '查询参数名（Query Key）',
+                        hintText: preset?.authQueryParamName ?? '例如 key 或 ak',
+                        controller: _queryParamNameController,
+                        enabled: !_submitting,
+                        textInputAction: TextInputAction.next,
+                        validator: (value) =>
+                            RemoteMcpServerConfig.validateAuthQueryParamName(
+                          value ?? '',
+                        ),
+                      ),
+                      Text(
+                        '密钥仅在单次发起请求时作为查询参数附带，服务地址中无需也不能拼接密钥。',
+                        style: context.uiText(
+                          AppTextRole.caption,
+                          color: spec.secondaryText,
+                        ),
+                      ),
+                    ],
                     if (_authMode != RemoteMcpAuthMode.none)
                       AppTextInputField(
                         inputKey: const ValueKey('mcp-form-secret'),
-                        label: _authMode == RemoteMcpAuthMode.bearer
-                            ? 'Bearer Token'
-                            : '请求头密钥',
+                        label: _secretFieldLabel(preset),
                         hintText: keepStoredSecret
                             ? '留空则保留已保存的密钥'
                             : '输入访问令牌或密钥',

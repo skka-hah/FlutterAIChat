@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../models/mcp/remote_mcp_server.dart';
+import '../../services/mcp/curated_mcp_presets.dart';
 import '../../services/mcp/remote_mcp_client.dart';
 import '../../services/mcp/remote_mcp_manager.dart';
 import '../../theme/app_control_style.dart';
@@ -38,11 +39,14 @@ class McpCatalogPanel extends StatelessWidget {
   final Future<void> Function() onDisconnectDeepWiki;
   final RemoteMcpManager remoteMcpManager;
 
-  void _openAddServer(BuildContext context) {
+  void _openAddServer(BuildContext context, {CuratedMcpPreset? preset}) {
     if (ModalRoute.of(context)?.isCurrent != true) return;
     unawaited(Navigator.of(context).push<RemoteMcpServerConfig>(
       MaterialPageRoute(
-        builder: (_) => RemoteMcpServerFormPage(manager: remoteMcpManager),
+        builder: (_) => RemoteMcpServerFormPage(
+          manager: remoteMcpManager,
+          preset: preset,
+        ),
       ),
     ));
   }
@@ -81,10 +85,56 @@ class McpCatalogPanel extends StatelessWidget {
             AppSectionGroup(
               title: '精选服务',
               framed: false,
-              child: DeepWikiCatalogCard(
-                loadConnected: loadDeepWikiConnected,
-                onConnect: onConnectDeepWiki,
-                onDisconnect: onDisconnectDeepWiki,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                spacing: spacing.sm,
+                children: [
+                  DeepWikiCatalogCard(
+                    loadConnected: loadDeepWikiConnected,
+                    onConnect: onConnectDeepWiki,
+                    onDisconnect: onDisconnectDeepWiki,
+                  ),
+                  AppSurface(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        for (var i = 0;
+                            i < CuratedMcpPresets.all.length;
+                            i++) ...[
+                          if (i > 0)
+                            Divider(
+                              height: 1,
+                              thickness: 1,
+                              color: spec.divider,
+                            ),
+                          Builder(
+                            builder: (context) {
+                              final preset = CuratedMcpPresets.all[i];
+                              final configured =
+                                  CuratedMcpPresets.findConfiguredServer(
+                                preset,
+                                servers,
+                              );
+                              return _CuratedPresetRow(
+                                preset: preset,
+                                configured: configured,
+                                busy: configured != null &&
+                                    remoteMcpManager.isBusy(configured.id),
+                                onTap: () {
+                                  if (configured != null) {
+                                    _openServerDetail(context, configured.id);
+                                  } else {
+                                    _openAddServer(context, preset: preset);
+                                  }
+                                },
+                              );
+                            },
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                ],
               ),
             ),
             SizedBox(height: spacing.lg),
@@ -158,6 +208,94 @@ class McpCatalogPanel extends StatelessWidget {
           ],
         );
       },
+    );
+  }
+}
+
+class _CuratedPresetRow extends StatelessWidget {
+  const _CuratedPresetRow({
+    required this.preset,
+    required this.configured,
+    required this.busy,
+    required this.onTap,
+  });
+
+  final CuratedMcpPreset preset;
+  final RemoteMcpServerConfig? configured;
+  final bool busy;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final server = configured;
+    final Widget status;
+    if (busy) {
+      status = const AppStatusIndicator(
+        phase: AppStatusPhase.running,
+        label: '同步中',
+      );
+    } else if (server != null && server.isConnected) {
+      status = const AppBadge(label: '已连接', tone: AppBadgeTone.success);
+    } else if (server != null) {
+      status = const AppBadge(label: '已配置');
+    } else {
+      status = const AppBadge(label: '未配置');
+    }
+
+    final description = server != null
+        ? (server.isConnected
+            ? '${server.originPreview} · 已启用 ${server.enabledTools.length}/${server.discoveredTools.length} 个工具'
+            : '${server.originPreview} · 未连接，点击管理配置')
+        : '${preset.subtitle}${preset.freeTierNote}。';
+
+    return AppItem(
+      key: ValueKey('curated-mcp-preset-${preset.id}'),
+      onTap: onTap,
+      leading: _CuratedPresetEmblem(
+        iconName: preset.iconName,
+        connected: server?.isConnected == true,
+      ),
+      title: preset.name,
+      status: status,
+      description: description,
+    );
+  }
+}
+
+class _CuratedPresetEmblem extends StatelessWidget {
+  const _CuratedPresetEmblem({
+    required this.iconName,
+    required this.connected,
+  });
+
+  final String iconName;
+  final bool connected;
+
+  IconData get _icon => switch (iconName) {
+        'map_pin' => LucideIcons.mapPin,
+        'compass' => LucideIcons.compass,
+        _ => LucideIcons.map,
+      };
+
+  @override
+  Widget build(BuildContext context) {
+    final spec = context.appThemeSpec;
+    final color = connected ? spec.workflowSuccess : spec.semantic.state.info;
+    return SizedBox.square(
+      dimension: 44,
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          color: Color.alphaBlend(color.withValues(alpha: .09), spec.paper),
+          borderRadius: BorderRadius.circular(spec.core.radius.lg),
+        ),
+        child: Center(
+          child: AppIcon(
+            _icon,
+            size: AppIconSize.lg,
+            color: color,
+          ),
+        ),
+      ),
     );
   }
 }
@@ -254,6 +392,7 @@ class _RemoteMcpServerDetailPageState
         builder: (_) => RemoteMcpServerFormPage(
           manager: widget.manager,
           existing: server,
+          preset: CuratedMcpPresets.matchServer(server),
         ),
       ),
     ));
@@ -285,12 +424,7 @@ class _RemoteMcpServerDetailPageState
     }
   }
 
-  String _authSummary(RemoteMcpServerConfig server) => switch (server.authMode) {
-        RemoteMcpAuthMode.none => '无认证',
-        RemoteMcpAuthMode.bearer => 'Bearer Token（已安全隐藏）',
-        RemoteMcpAuthMode.customHeader =>
-          '自定义请求头 ${server.authHeaderName ?? ''}（已安全隐藏）',
-      };
+  String _authSummary(RemoteMcpServerConfig server) => server.authSummary;
 
   String _toolPermissionLabel(RemoteMcpToolDescriptor tool) {
     if (tool.isReadOnly) return '只读';

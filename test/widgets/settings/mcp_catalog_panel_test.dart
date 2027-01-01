@@ -1,6 +1,8 @@
 import 'dart:convert';
 
+import 'package:ai_chat/models/mcp/remote_mcp_server.dart';
 import 'package:ai_chat/repositories/app_settings_repository.dart';
+import 'package:ai_chat/services/mcp/curated_mcp_presets.dart';
 import 'package:ai_chat/services/mcp/remote_mcp_client.dart';
 import 'package:ai_chat/services/mcp/remote_mcp_manager.dart';
 import 'package:ai_chat/theme/app_theme.dart';
@@ -140,10 +142,146 @@ void main() {
     expect(find.byKey(const ValueKey('mcp-add-server-empty-button')),
         findsOneWidget);
   });
+
+  testWidgets(
+      'prefills curated map preset form with queryParam auth and routes configured preset directly to detail',
+      (tester) async {
+    await tester.binding.setSurfaceSize(const Size(390, 844));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await SharedPreferences.getInstance();
+    final settings =
+        AppSettingsRepository(prefs, localDefaultsLoader: () async => null);
+    final methods = <String>[];
+    final seenUris = <Uri>[];
+    final manager = RemoteMcpManager(
+      settings: settings,
+      createClientWithAuth: ({
+        required endpoint,
+        required authHeaders,
+        required authQueryParams,
+      }) =>
+          RemoteMcpClient(
+        endpoint: endpoint,
+        authHeaders: authHeaders,
+        authQueryParams: authQueryParams,
+        client: _stubMcpHttpClient(methods, onRequest: (req) {
+          seenUris.add(req.url);
+        }),
+      ),
+    );
+    addTearDown(manager.dispose);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.light(),
+        home: Scaffold(
+          body: McpCatalogPanel(
+            loadDeepWikiConnected: () async => false,
+            onConnectDeepWiki: () async {},
+            onDisconnectDeepWiki: () async {},
+            remoteMcpManager: manager,
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // Curated section shows DeepWiki alongside Amap and Baidu Map presets.
+    expect(find.byKey(const ValueKey('deep-wiki-entry')), findsOneWidget);
+    final amapEntry = find.byKey(const ValueKey('curated-mcp-preset-amap_mcp'));
+    final baiduEntry =
+        find.byKey(const ValueKey('curated-mcp-preset-baidu_map_mcp'));
+    expect(amapEntry, findsOneWidget);
+    expect(baiduEntry, findsOneWidget);
+    expect(find.text('未配置'), findsNWidgets(2));
+
+    // Tapping unconfigured Amap preset opens prefilled queryParam form.
+    await tester.tap(amapEntry);
+    await tester.pumpAndSettle();
+
+    expect(
+      find.byKey(const ValueKey('mcp-form-preset-hint-amap_mcp')),
+      findsOneWidget,
+    );
+    expect(find.text(CuratedMcpPresets.amap.secretLabel), findsOneWidget);
+    expect(find.text(CuratedMcpPresets.amap.setupHint), findsOneWidget);
+
+    final nameField = tester.widget<TextFormField>(
+      find.byKey(const ValueKey('mcp-form-name')),
+    );
+    final urlField = tester.widget<TextFormField>(
+      find.byKey(const ValueKey('mcp-form-url')),
+    );
+    final queryParamField = tester.widget<TextFormField>(
+      find.byKey(const ValueKey('mcp-form-query-param-name')),
+    );
+    expect(nameField.controller?.text, CuratedMcpPresets.amap.name);
+    expect(urlField.controller?.text, CuratedMcpPresets.amap.endpointUrl);
+    expect(queryParamField.controller?.text, 'key');
+
+    // Enter secret and submit.
+    const amapKey = 'test-amap-secret-key-42';
+    final secretField = find.byKey(const ValueKey('mcp-form-secret'));
+    await tester.ensureVisible(secretField);
+    await tester.pumpAndSettle();
+    await tester.enterText(secretField, amapKey);
+
+    final submit = find.byKey(const ValueKey('mcp-form-submit'));
+    await tester.ensureVisible(submit);
+    await tester.pumpAndSettle();
+    await tester.tap(submit);
+    for (var i = 0; i < 10 && manager.servers.isEmpty; i++) {
+      await tester.pump(const Duration(milliseconds: 10));
+    }
+    await tester.pumpAndSettle();
+
+    expect(manager.servers, hasLength(1));
+    final saved = manager.servers.single;
+    expect(saved.authMode, RemoteMcpAuthMode.queryParam);
+    expect(saved.authQueryParamName, 'key');
+    expect(seenUris, isNotEmpty);
+    expect(seenUris.first.queryParameters['key'], amapKey);
+    expect(find.textContaining(amapKey), findsNothing);
+    expect(find.text('已连接'), findsWidgets);
+
+    // Tapping configured Amap preset opens its detail page directly.
+    await tester.ensureVisible(amapEntry);
+    await tester.pumpAndSettle();
+    await tester.tap(amapEntry);
+    await tester.pumpAndSettle();
+
+    expect(
+      find.byKey(const ValueKey('remote-mcp-detail-status')),
+      findsOneWidget,
+    );
+    expect(find.textContaining('查询参数 key（已安全隐藏）'), findsOneWidget);
+    expect(find.textContaining(amapKey), findsNothing);
+
+    // Opening edit form from detail never echoes the stored plaintext secret.
+    final editButton = find.byKey(const ValueKey('remote-mcp-edit'));
+    await tester.ensureVisible(editButton);
+    await tester.pumpAndSettle();
+    await tester.tap(editButton);
+    await tester.pumpAndSettle();
+
+    final editSecretField = tester.widget<TextFormField>(
+      find.byKey(const ValueKey('mcp-form-secret')),
+    );
+    expect(editSecretField.controller?.text, isEmpty);
+    expect(find.textContaining(amapKey), findsNothing);
+  });
 }
 
-http.Client _stubMcpHttpClient(List<String> methods) {
+http.Client _stubMcpHttpClient(
+  List<String> methods, {
+  void Function(http.BaseRequest request)? onRequest,
+}) {
   return MockClient.streaming((request, body) async {
+    onRequest?.call(request);
+    if (request.method == 'DELETE') {
+      return http.StreamedResponse(const Stream.empty(), 204);
+    }
     final payload =
         jsonDecode(await body.bytesToString()) as Map<String, dynamic>;
     final method = payload['method'] as String;
