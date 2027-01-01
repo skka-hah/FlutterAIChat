@@ -9,6 +9,7 @@ import 'attachments/chat_attachment_storage_service.dart';
 import '../models/chat/chat_attachment.dart';
 import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
+import 'package:http_parser/http_parser.dart';
 import 'package:share_plus/share_plus.dart';
 
 import 'tool_executor.dart';
@@ -104,7 +105,7 @@ typedef ProviderWebSearcher = Future<ToolResult> Function({
   WebSearchOptions? options,
 });
 
-/// Builds an OpenAI-compatible image generation adapter.
+/// Builds an OpenAI-compatible image generation and editing adapter.
 ImageGenerator buildOpenAIImageGenerator({
   required ChatAttachmentStorageService? storage,
   http.Client? client,
@@ -120,14 +121,17 @@ ImageGenerator buildOpenAIImageGenerator({
     String? provider,
     String? apiKey,
     String? baseUrl,
+    List<ReferenceImageInput> referenceImages = const <ReferenceImageInput>[],
   }) async {
+    final isEdit = referenceImages.isNotEmpty;
+    final failureSummary = isEdit ? '编辑图片失败' : '生成图片失败';
     final normalizedApiKey = apiKey?.trim() ?? '';
     if (normalizedApiKey.isEmpty) {
-      return const ToolResult(
+      return ToolResult(
         toolName: 'generate_image',
         status: ToolExecutionStatus.failure,
-        summary: '生成图片失败',
-        data: {'reason': 'missing_api_key'},
+        summary: failureSummary,
+        data: const {'reason': 'missing_api_key'},
         errorMessage: 'missing_api_key',
       );
     }
@@ -137,13 +141,15 @@ ImageGenerator buildOpenAIImageGenerator({
     final resolvedQuality =
         (quality == null || quality.trim().isEmpty) ? 'medium' : quality.trim();
 
-    final endpoint = _resolveOpenAIImagesEndpoint(baseUrl);
+    final endpoint = isEdit
+        ? _resolveOpenAIImageEditsEndpoint(baseUrl)
+        : _resolveOpenAIImagesEndpoint(baseUrl);
     if (endpoint == null) {
-      return const ToolResult(
+      return ToolResult(
         toolName: 'generate_image',
         status: ToolExecutionStatus.failure,
-        summary: '生成图片失败',
-        data: {'reason': 'invalid_base_url'},
+        summary: failureSummary,
+        data: const {'reason': 'invalid_base_url'},
         errorMessage: 'invalid_base_url',
       );
     }
@@ -151,29 +157,58 @@ ImageGenerator buildOpenAIImageGenerator({
     final ownedClient = client == null ? http.Client() : null;
     final resolvedClient = client ?? ownedClient!;
     try {
-      final response = await resolvedClient
-          .post(
-            endpoint,
-            headers: {
-              'Authorization': 'Bearer $normalizedApiKey',
-              'Content-Type': 'application/json',
-            },
-            body: jsonEncode({
-              'model': resolvedModel,
-              'prompt': prompt,
-              'size': size,
-              'quality': resolvedQuality,
-              if (format != null) 'output_format': format,
-              if (background != null) 'background': background,
-            }),
-          )
-          .timeout(timeout);
+      final http.Response response;
+      if (isEdit) {
+        final request = http.MultipartRequest('POST', endpoint)
+          ..headers['Authorization'] = 'Bearer $normalizedApiKey'
+          ..fields['model'] = resolvedModel
+          ..fields['prompt'] = prompt
+          ..fields['size'] = size
+          ..fields['quality'] = resolvedQuality;
+        if (format != null) {
+          request.fields['output_format'] = format;
+        }
+        if (background != null) {
+          request.fields['background'] = background;
+        }
+        final fieldName = referenceImages.length == 1 ? 'image' : 'image[]';
+        for (final ref in referenceImages) {
+          request.files.add(
+            http.MultipartFile.fromBytes(
+              fieldName,
+              ref.bytes,
+              filename: ref.fileName,
+              contentType: MediaType.parse(ref.mimeType),
+            ),
+          );
+        }
+        final streamed = await resolvedClient.send(request).timeout(timeout);
+        response = await http.Response.fromStream(streamed).timeout(timeout);
+      } else {
+        response = await resolvedClient
+            .post(
+              endpoint,
+              headers: {
+                'Authorization': 'Bearer $normalizedApiKey',
+                'Content-Type': 'application/json',
+              },
+              body: jsonEncode({
+                'model': resolvedModel,
+                'prompt': prompt,
+                'size': size,
+                'quality': resolvedQuality,
+                if (format != null) 'output_format': format,
+                if (background != null) 'background': background,
+              }),
+            )
+            .timeout(timeout);
+      }
 
       if (response.statusCode < 200 || response.statusCode >= 300) {
         return ToolResult(
           toolName: 'generate_image',
           status: ToolExecutionStatus.failure,
-          summary: '生成图片失败',
+          summary: failureSummary,
           data: {
             'reason': 'http_${response.statusCode}',
             'statusCode': response.statusCode,
@@ -184,15 +219,18 @@ ImageGenerator buildOpenAIImageGenerator({
 
       final decoded = jsonDecode(response.body);
       if (decoded is! Map<String, dynamic>) {
-        return const ToolResult(
+        return ToolResult(
           toolName: 'generate_image',
           status: ToolExecutionStatus.failure,
-          summary: '生成图片失败',
-          data: {'reason': 'invalid_response'},
+          summary: failureSummary,
+          data: const {'reason': 'invalid_response'},
           errorMessage: 'invalid_response',
         );
       }
 
+      final referenceImagePaths = [
+        for (final ref in referenceImages) ref.agentPath,
+      ];
       final rawData = decoded['data'];
       final images = <Map<String, dynamic>>[];
       if (rawData is List) {
@@ -219,6 +257,8 @@ ImageGenerator buildOpenAIImageGenerator({
           final metadata = {
             'model': resolvedModel,
             'prompt': prompt,
+            if (isEdit) 'mode': 'edit',
+            if (isEdit) 'referenceImagePaths': referenceImagePaths,
             if (map['revised_prompt'] is String)
               'revised_prompt': (map['revised_prompt'] as String).trim(),
           };
@@ -251,11 +291,11 @@ ImageGenerator buildOpenAIImageGenerator({
       }
 
       if (images.isEmpty) {
-        return const ToolResult(
+        return ToolResult(
           toolName: 'generate_image',
           status: ToolExecutionStatus.failure,
-          summary: '生成图片失败',
-          data: {'reason': 'missing_image_data'},
+          summary: failureSummary,
+          data: const {'reason': 'missing_image_data'},
           errorMessage: 'missing_image_data',
         );
       }
@@ -263,7 +303,7 @@ ImageGenerator buildOpenAIImageGenerator({
       return ToolResult(
         toolName: 'generate_image',
         status: ToolExecutionStatus.success,
-        summary: '已生成图片',
+        summary: isEdit ? '已编辑图片' : '已生成图片',
         data: {
           'prompt': prompt,
           'model': resolvedModel,
@@ -271,6 +311,8 @@ ImageGenerator buildOpenAIImageGenerator({
             'provider': provider.trim(),
           'size': size,
           'quality': resolvedQuality,
+          if (isEdit) 'mode': 'edit',
+          if (isEdit) 'referenceImagePaths': referenceImagePaths,
           'generatedImages': images,
         },
       );
@@ -279,7 +321,7 @@ ImageGenerator buildOpenAIImageGenerator({
       return ToolResult(
         toolName: 'generate_image',
         status: ToolExecutionStatus.failure,
-        summary: '生成图片失败',
+        summary: failureSummary,
         data: {'reason': reason},
         errorMessage: reason,
       );
@@ -468,7 +510,13 @@ ProviderWebSearcher buildTavilyWebSearcher({
   };
 }
 
-Uri? _resolveOpenAIImagesEndpoint(String? baseUrl) {
+Uri? _resolveOpenAIImagesEndpoint(String? baseUrl) =>
+    _resolveOpenAIImagesOperationEndpoint(baseUrl, 'generations');
+
+Uri? _resolveOpenAIImageEditsEndpoint(String? baseUrl) =>
+    _resolveOpenAIImagesOperationEndpoint(baseUrl, 'edits');
+
+Uri? _resolveOpenAIImagesOperationEndpoint(String? baseUrl, String operation) {
   final normalized = (baseUrl?.trim().isNotEmpty ?? false)
       ? baseUrl!.trim()
       : 'https://api.openai.com/v1';
@@ -487,7 +535,7 @@ Uri? _resolveOpenAIImagesEndpoint(String? baseUrl) {
     pathSegments: [
       ...baseSegments,
       'images',
-      'generations',
+      operation,
     ],
     query: null,
     fragment: null,
