@@ -44,6 +44,7 @@ Android 两个产品有独立应用 ID、私有存储和系统授权。公共 Ac
 | 本地轮次与执行尝试 | `turnId` 标记持久化轮次和原模型绑定，`runId` 区分执行尝试。启动仅恢复有事件和步骤支持的本地交互。迟到的回调不得修改新的执行或其他会话 |
 | 工作区与全局资产 | [文件沙盒](file-sandbox-architecture.md)管理工作区、记忆和技能。共享目录不授予其他会话的历史访问权。原生图片副本只在冷启动时按创建登记、跨会话引用和文件版本回收 |
 | Skill 与宿主动作 | [Skill](skill-and-host-actions.md)定义可复用流程。宿主动作负责执行需要应用、系统或外部服务介入的操作，按轮校验预装 Skill 的激活与用户授权 |
+| 宿主能力复用 | [宿主能力复用规范](host-capabilities-and-ai-native-reuse.md)要求将设备、系统与外部现实能力沉淀为共享宿主层，在安全边界内默认投影到 Agent 工具、Answer UI 行动、小应用与系统入口，并保持双端契约与门控一致 |
 | 远程 MCP | [远程 MCP 边界](remote-mcp-boundary.md)管理自定义 Streamable HTTP 服务、动态工具发现、按连接代次与修订绑定的执行授权，以及密钥隔离 |
 | HTML 成果 | `create_visualization` 在消息中展示。`create_application` 保存后由用户打开，数据按实例隔离。宿主校验声明、前台归属和用户确认，脚本不能调用 DSH |
 | 原生富回答界面 | [Answer UI 渲染框架](answer-ui-framework.md)以独立包 `packages/answer_ui` 通过 6 端口契约向最终回答提供可拆卸的流式原生组件、媒体桥接与纯文本投影 |
