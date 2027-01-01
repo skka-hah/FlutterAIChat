@@ -52,7 +52,6 @@ class HttpJsonProtocolRuntime extends ProtocolExecutionRuntime {
     required ProtocolRequestSpec requestSpec,
     required LLMConfig runtimeConfig,
     required Duration idleTimeout,
-    required Duration overallTimeout,
     Future<void>? abortTrigger,
   }) async {
     final spec = requestSpec as JsonProtocolRequestSpec;

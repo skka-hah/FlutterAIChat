@@ -186,4 +186,41 @@ void main() {
     expect(icon.color, spec.semantic.state.error);
     expect(find.text('失败'), findsOneWidget);
   });
+
+  testWidgets(
+      'FinalResponseBlock shows model settings shortcut only when requested on error notices',
+      (tester) async {
+    var openedSettings = false;
+
+    await tester.pumpWidget(
+      ProviderScope(
+        child: MaterialApp(
+          theme: AppTheme.light(),
+          home: Scaffold(
+            body: ListView(
+              children: [
+                FinalResponseBlock(
+                  title: '最终回答',
+                  text: '连接模型服务器超时，请检查代理或模型设置。',
+                  isError: true,
+                  onOpenModelSettings: () => openedSettings = true,
+                ),
+                const FinalResponseBlock(
+                  title: '最终回答',
+                  text: '当前设备未连接网络。',
+                  isError: true,
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.byTooltip('模型设置'), findsOneWidget);
+    await tester.tap(find.byTooltip('模型设置'));
+    await tester.pump();
+    expect(openedSettings, isTrue);
+  });
 }

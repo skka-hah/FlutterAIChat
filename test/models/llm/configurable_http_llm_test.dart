@@ -923,7 +923,7 @@ void main() {
         baseUrl: 'https://planner.example/anthropic/v1/messages',
         httpClient: client,
         plannerStreamIdleTimeout: const Duration(milliseconds: 20),
-        plannerStreamOverallTimeout: const Duration(seconds: 1),
+        plannerStreamProgressTimeout: const Duration(seconds: 1),
       );
 
       final decision = await llm.planTurnDecision(
@@ -1850,7 +1850,7 @@ void main() {
         baseUrl: 'https://planner.example/v1/chat/completions',
         httpClient: client,
         plannerStreamIdleTimeout: const Duration(milliseconds: 50),
-        plannerStreamOverallTimeout: const Duration(milliseconds: 200),
+        plannerStreamProgressTimeout: const Duration(milliseconds: 200),
       );
 
       final decision = await llm.planTurnDecision(
@@ -1895,7 +1895,7 @@ void main() {
         baseUrl: 'https://planner.example/v1/chat/completions',
         httpClient: client,
         plannerStreamIdleTimeout: const Duration(milliseconds: 20),
-        plannerStreamOverallTimeout: const Duration(milliseconds: 200),
+        plannerStreamProgressTimeout: const Duration(milliseconds: 200),
         mainFlowNetworkRetryAttempts: 1,
       );
 
@@ -1913,7 +1913,8 @@ void main() {
       );
     });
 
-    test('streaming planner fails on overall timeout despite incoming chunks',
+    test(
+        'streaming planner continues past the progress window while content grows',
         () async {
       final client = _RecordingHttpClient(
         handler: (request) => http.StreamedResponse(
@@ -1941,22 +1942,51 @@ void main() {
         baseUrl: 'https://planner.example/v1/chat/completions',
         httpClient: client,
         plannerStreamIdleTimeout: const Duration(milliseconds: 50),
-        plannerStreamOverallTimeout: const Duration(milliseconds: 30),
+        plannerStreamProgressTimeout: const Duration(milliseconds: 30),
         mainFlowNetworkRetryAttempts: 1,
       );
 
-      await expectLater(
-        () => llm.planTurnDecision(
-          carriers: [
-            SyntheticCarrier.user('直接回答'),
-          ],
-          activeApiStyle: ChatTurnProviderStyle.openaiChatCompletions,
-          currentTurnRunning: false,
-          config: ChatConfig(systemPrompt: ''),
-          availableTools: const [],
-        ),
-        throwsA(isA<TimeoutException>()),
+      final decision = await llm.planTurnDecision(
+        carriers: [
+          SyntheticCarrier.user('直接回答'),
+        ],
+        activeApiStyle: ChatTurnProviderStyle.openaiChatCompletions,
+        currentTurnRunning: false,
+        config: ChatConfig(systemPrompt: ''),
+        availableTools: const [],
       );
+      expect(decision?.assistantMessage, List.filled(10, "a").join());
+    });
+
+    test('metadata-only stream cannot keep the progress watchdog alive',
+        () async {
+      final runtime =
+          _CountingRuntime(streamResult: ProtocolStreamExecutionResult(
+        events: (() async* {
+          for (var i = 0; i < 20; i++) {
+            yield const StreamingMessageStartEvent(messageId: 'heartbeat');
+            await Future<void>.delayed(const Duration(milliseconds: 10));
+          }
+        })(),
+      ));
+      final llm = await _buildLlm(
+        baseUrl: 'https://planner.example/v1/chat/completions',
+        runtimeRegistry: ProtocolRuntimeRegistry(
+            runtimes: {ApiStyle.chatCompletions: runtime}),
+        plannerStreamIdleTimeout: const Duration(milliseconds: 200),
+        plannerStreamProgressTimeout: const Duration(milliseconds: 50),
+        mainFlowNetworkRetryAttempts: 1,
+      );
+      await expectLater(
+          llm.planTurnDecision(
+            carriers: [SyntheticCarrier.user('answer')],
+            activeApiStyle: ChatTurnProviderStyle.openaiChatCompletions,
+            currentTurnRunning: false,
+            config: ChatConfig(systemPrompt: ''),
+            availableTools: const [],
+          ),
+          throwsA(isA<TimeoutException>()));
+      await runtime.lastAbortTrigger!.timeout(const Duration(seconds: 1));
     });
 
     test('reports planner retry progress on timeout', () async {
@@ -3452,7 +3482,7 @@ Future<ConfigurableHttpLLM> _buildLlm({
   Map<ApiStyle, ApiStyleAdapter>? adapters,
   Duration? plannerRequestTimeout,
   Duration? plannerStreamIdleTimeout,
-  Duration? plannerStreamOverallTimeout,
+  Duration? plannerStreamProgressTimeout,
   int mainFlowNetworkRetryAttempts = 5,
   String apiKey = 'test-key',
   String modelId = 'gpt-5.4',
@@ -3498,7 +3528,7 @@ Future<ConfigurableHttpLLM> _buildLlm({
     adapters: adapters,
     plannerRequestTimeout: plannerRequestTimeout,
     plannerStreamIdleTimeout: plannerStreamIdleTimeout,
-    plannerStreamOverallTimeout: plannerStreamOverallTimeout,
+    plannerStreamProgressTimeout: plannerStreamProgressTimeout,
     mainFlowNetworkRetryAttempts: mainFlowNetworkRetryAttempts,
     traceEmitter: traceEmitter,
     retryDelayBuilder: retryDelayBuilder,
@@ -3565,6 +3595,7 @@ class _CountingRuntime extends ProtocolExecutionRuntime {
 
   int executeCalls = 0;
   int streamExecuteCalls = 0;
+  Future<void>? lastAbortTrigger;
   ProtocolRequestSpec? lastExecuteRequestSpec;
   ProtocolRequestSpec? lastStreamRequestSpec;
   final ProtocolExecutionResult executeResult;
@@ -3586,10 +3617,10 @@ class _CountingRuntime extends ProtocolExecutionRuntime {
     required ProtocolRequestSpec requestSpec,
     required LLMConfig runtimeConfig,
     required Duration idleTimeout,
-    required Duration overallTimeout,
     Future<void>? abortTrigger,
   }) async {
     streamExecuteCalls += 1;
+    lastAbortTrigger = abortTrigger;
     lastStreamRequestSpec = requestSpec;
     return streamResult;
   }

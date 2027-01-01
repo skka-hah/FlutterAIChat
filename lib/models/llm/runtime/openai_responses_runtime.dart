@@ -11,6 +11,7 @@ import '../llm_config.dart';
 import '../llm_usage_extractor.dart';
 import '../streaming_message_event.dart';
 import 'responses_stream_event_adapter.dart';
+import 'llm_http_transport.dart';
 import 'protocol_execution_runtime.dart';
 import 'protocol_request_spec.dart';
 import 'native_json_request.dart';
@@ -30,16 +31,19 @@ class OpenAiResponsesRuntime extends ProtocolExecutionRuntime {
     http.Client Function()? streamClientFactory,
     ResponsesStreamEventAdapter? streamEventAdapter,
     OpenAiResponsesStreamRequestExecutor? streamRequestExecutor,
+    Duration connectTimeout = kDefaultLlmConnectTimeout,
   })  : _httpClient = httpClient,
         _streamClientFactory = streamClientFactory,
         _streamEventAdapter =
             streamEventAdapter ?? const ResponsesStreamEventAdapter(),
-        _streamRequestExecutor = streamRequestExecutor;
+        _streamRequestExecutor = streamRequestExecutor,
+        _connectTimeout = connectTimeout;
 
   final http.Client? _httpClient;
   final http.Client Function()? _streamClientFactory;
   final ResponsesStreamEventAdapter _streamEventAdapter;
   final OpenAiResponsesStreamRequestExecutor? _streamRequestExecutor;
+  final Duration _connectTimeout;
 
   @override
   Future<ProtocolExecutionResult> execute({
@@ -55,6 +59,15 @@ class OpenAiResponsesRuntime extends ProtocolExecutionRuntime {
         style: ApiStyle.responses,
         payload: spec.payload,
         timeout: timeout,
+        connectTimeout: _connectTimeout,
+      );
+    }
+    if (_httpClient == null) {
+      await ensureLlmNetworkAvailableIfSupported(
+        const ApiProtocolResolver().buildRequestUri(
+          runtimeConfig.apiUrl,
+          ApiStyle.responses,
+        ),
       );
     }
     final client = _buildClient(runtimeConfig, timeout: timeout);
@@ -85,31 +98,30 @@ class OpenAiResponsesRuntime extends ProtocolExecutionRuntime {
     required ProtocolRequestSpec requestSpec,
     required LLMConfig runtimeConfig,
     required Duration idleTimeout,
-    required Duration overallTimeout,
     Future<void>? abortTrigger,
   }) async {
     final spec = requestSpec as ResponsesRequestSpec;
     final payload = spec.payload;
-    final streamedResponse = await (_httpClient ?? http.Client())
-        .send(
-          http.AbortableRequest(
-            'POST',
-            const ApiProtocolResolver().buildRequestUri(
-              runtimeConfig.apiUrl,
-              ApiStyle.responses,
-            ),
-            abortTrigger: abortTrigger,
-          )
-            ..headers.addAll({
-              'Content-Type': 'application/json',
-              'Authorization': 'Bearer ${runtimeConfig.apiKey}',
-            })
-            ..body = jsonEncode({
-              ...payload,
-              'stream': true,
-            }),
-        )
-        .timeout(idleTimeout);
+    final uri = const ApiProtocolResolver().buildRequestUri(
+      runtimeConfig.apiUrl,
+      ApiStyle.responses,
+    );
+    final streamedResponse = await sendLlmStreamRequest(
+      uri: uri,
+      headers: {
+        'Content-Type': 'application/json',
+        'Authorization': 'Bearer ${runtimeConfig.apiKey}',
+      },
+      body: jsonEncode({
+        ...payload,
+        'stream': true,
+      }),
+      idleTimeout: idleTimeout,
+      connectTimeout: _connectTimeout,
+      injectedClient: _httpClient,
+      streamClientFactory: _streamClientFactory,
+      abortTrigger: abortTrigger,
+    );
 
     final contentType = streamedResponse.headers['content-type'] ?? '';
     if (!contentType.toLowerCase().contains('text/event-stream')) {
@@ -123,41 +135,25 @@ class OpenAiResponsesRuntime extends ProtocolExecutionRuntime {
           'responses stream returned non-SSE empty body '
               'status=$statusCode reason=${reasonPhrase ?? ''}',
         );
-        return ProtocolStreamExecutionResult(
-          events: const Stream.empty(),
-          nonStreamingFallbackJson: <String, dynamic>{
-            '_http_status': statusCode,
-            if (reasonPhrase != null && reasonPhrase.isNotEmpty)
-              '_http_reason': reasonPhrase,
-          },
-        );
-      }
-      final decoded = jsonDecode(responseText);
-      if (statusCode < 200 || statusCode >= 300) {
+      } else if (statusCode < 200 || statusCode >= 300) {
         Logger.w(
           'OpenAiResponsesRuntime',
           'responses stream returned non-SSE error '
               'status=$statusCode reason=${reasonPhrase ?? ''} body=$responseText',
         );
       }
-      final fallbackUsage = decoded is Map<String, dynamic>
-          ? LlmUsageExtractor.extract(decoded)
-          : null;
+      final fallbackJson = decodeNonSseFallbackPayload(
+        responseText: responseText,
+        statusCode: statusCode,
+        reasonPhrase: reasonPhrase,
+        retryAfterHeader: streamedResponse.headers['retry-after'],
+        host: uri.host,
+        includeStatusOnSuccess: true,
+      );
       return ProtocolStreamExecutionResult(
         events: const Stream.empty(),
-        nonStreamingFallbackJson: decoded is Map<String, dynamic>
-            ? <String, dynamic>{
-                ...decoded,
-                '_http_status': statusCode,
-                if (reasonPhrase != null && reasonPhrase.isNotEmpty)
-                  '_http_reason': reasonPhrase,
-              }
-            : <String, dynamic>{
-                '_http_status': statusCode,
-                if (reasonPhrase != null && reasonPhrase.isNotEmpty)
-                  '_http_reason': reasonPhrase,
-              },
-        cacheUsage: fallbackUsage,
+        nonStreamingFallbackJson: fallbackJson,
+        cacheUsage: LlmUsageExtractor.extract(fallbackJson),
       );
     }
 
@@ -192,7 +188,8 @@ class OpenAiResponsesRuntime extends ProtocolExecutionRuntime {
         timeout: timeout,
       ),
       httpClient: _SdkCompatibleResponsesHttpClient(
-        inner: _httpClient ?? http.Client(),
+        inner: _httpClient ??
+            createLlmHttpClient(connectTimeout: _connectTimeout),
       ),
       streamClientFactory: _streamClientFactory,
     );

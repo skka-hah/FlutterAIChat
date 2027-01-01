@@ -9,6 +9,7 @@ import '../api_protocol_resolver.dart';
 import '../llm_config.dart';
 import '../llm_usage_extractor.dart';
 import 'anthropic_stream_event_adapter.dart';
+import 'llm_http_transport.dart';
 import 'protocol_execution_runtime.dart';
 import 'protocol_request_spec.dart';
 
@@ -24,13 +25,16 @@ class AnthropicMessagesRuntime extends ProtocolExecutionRuntime {
     http.Client? httpClient,
     AnthropicStreamEventAdapter? streamEventAdapter,
     AnthropicStreamRequestExecutor? streamRequestExecutor,
+    Duration connectTimeout = kDefaultLlmConnectTimeout,
   })  : _httpClient = httpClient,
         _streamEventAdapter = streamEventAdapter ?? const AnthropicStreamEventAdapter(),
-        _streamRequestExecutor = streamRequestExecutor;
+        _streamRequestExecutor = streamRequestExecutor,
+        _connectTimeout = connectTimeout;
 
   final http.Client? _httpClient;
   final AnthropicStreamEventAdapter _streamEventAdapter;
   final AnthropicStreamRequestExecutor? _streamRequestExecutor;
+  final Duration _connectTimeout;
 
   @override
   Future<ProtocolExecutionResult> execute({
@@ -39,7 +43,22 @@ class AnthropicMessagesRuntime extends ProtocolExecutionRuntime {
     required Duration timeout,
   }) async {
     final spec = requestSpec as AnthropicMessagesRequestSpec;
-    final client = _buildClient(runtimeConfig, timeout: timeout);
+    if (_httpClient == null) {
+      await ensureLlmNetworkAvailableIfSupported(
+        const ApiProtocolResolver().buildRequestUri(
+          runtimeConfig.apiUrl,
+          ApiStyle.anthropicMessages,
+        ),
+      );
+    }
+    final ownedClient = _httpClient == null
+        ? createLlmHttpClient(connectTimeout: _connectTimeout)
+        : null;
+    final client = _buildClient(
+      runtimeConfig,
+      timeout: timeout,
+      httpClient: _httpClient ?? ownedClient,
+    );
     try {
       final response = await client.messages.create(spec.request);
       final responseJson = response.toJson();
@@ -54,6 +73,7 @@ class AnthropicMessagesRuntime extends ProtocolExecutionRuntime {
       );
     } finally {
       client.close();
+      ownedClient?.close();
     }
   }
 
@@ -62,7 +82,6 @@ class AnthropicMessagesRuntime extends ProtocolExecutionRuntime {
     required ProtocolRequestSpec requestSpec,
     required LLMConfig runtimeConfig,
     required Duration idleTimeout,
-    required Duration overallTimeout,
     Future<void>? abortTrigger,
   }) async {
     final spec = requestSpec as AnthropicMessagesRequestSpec;
@@ -75,40 +94,35 @@ class AnthropicMessagesRuntime extends ProtocolExecutionRuntime {
       'x-api-key': runtimeConfig.apiKey,
       'anthropic-version': '2023-06-01',
     };
-    final streamedResponse = await (_httpClient ?? http.Client())
-        .send(
-          http.AbortableRequest(
-            'POST',
-            const ApiProtocolResolver().buildRequestUri(
-              runtimeConfig.apiUrl,
-              ApiStyle.anthropicMessages,
-            ),
-            abortTrigger: abortTrigger,
-          )
-            ..headers.addAll(headers)
-            ..body = jsonEncode(payload),
-        )
-        .timeout(idleTimeout);
+    final uri = const ApiProtocolResolver().buildRequestUri(
+      runtimeConfig.apiUrl,
+      ApiStyle.anthropicMessages,
+    );
+    final streamedResponse = await sendLlmStreamRequest(
+      uri: uri,
+      headers: headers,
+      body: jsonEncode(payload),
+      idleTimeout: idleTimeout,
+      connectTimeout: _connectTimeout,
+      injectedClient: _httpClient,
+      abortTrigger: abortTrigger,
+    );
 
     final contentType = streamedResponse.headers['content-type'] ?? '';
     if (!contentType.toLowerCase().contains('text/event-stream')) {
       final responseText =
           await streamedResponse.stream.bytesToString().timeout(idleTimeout);
-      if (responseText.trim().isEmpty) {
-        return ProtocolStreamExecutionResult(
-          events: const Stream.empty(),
-          nonStreamingFallbackJson: <String, dynamic>{},
-        );
-      }
-      final decoded = jsonDecode(responseText);
-      final fallbackUsage = decoded is Map<String, dynamic>
-          ? LlmUsageExtractor.extract(decoded)
-          : null;
+      final fallbackJson = decodeNonSseFallbackPayload(
+        responseText: responseText,
+        statusCode: streamedResponse.statusCode,
+        reasonPhrase: streamedResponse.reasonPhrase,
+        retryAfterHeader: streamedResponse.headers['retry-after'],
+        host: uri.host,
+      );
       return ProtocolStreamExecutionResult(
         events: const Stream.empty(),
-        nonStreamingFallbackJson:
-            decoded is Map<String, dynamic> ? decoded : <String, dynamic>{},
-        cacheUsage: fallbackUsage,
+        nonStreamingFallbackJson: fallbackJson,
+        cacheUsage: LlmUsageExtractor.extract(fallbackJson),
       );
     }
 
@@ -177,6 +191,7 @@ class AnthropicMessagesRuntime extends ProtocolExecutionRuntime {
   anthropic.AnthropicClient _buildClient(
     LLMConfig runtimeConfig, {
     required Duration timeout,
+    http.Client? httpClient,
   }) {
     return anthropic.AnthropicClient(
       config: anthropic.AnthropicConfig(
@@ -187,7 +202,7 @@ class AnthropicMessagesRuntime extends ProtocolExecutionRuntime {
         ),
         timeout: timeout,
       ),
-      httpClient: _httpClient,
+      httpClient: httpClient,
     );
   }
 }

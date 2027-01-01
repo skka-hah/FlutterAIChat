@@ -69,7 +69,6 @@ void main() {
           model: 'claude',
         ),
         idleTimeout: const Duration(seconds: 1),
-        overallTimeout: const Duration(seconds: 3),
       ),
       throwsA(isA<UnsupportedError>()),
     );

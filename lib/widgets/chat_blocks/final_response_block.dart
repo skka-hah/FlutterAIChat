@@ -60,6 +60,9 @@ class FinalResponseBlock extends ConsumerStatefulWidget {
   /// Opens the existing model menu without retrying the failed request.
   final VoidCallback? onChooseModel;
 
+  /// Opens model settings to inspect Base URL, API key, or provider status.
+  final VoidCallback? onOpenModelSettings;
+
   /// Sources for the optional sheet, independent of the answer text.
   final AnswerReferences? references;
 
@@ -102,6 +105,7 @@ class FinalResponseBlock extends ConsumerStatefulWidget {
     this.onEditPrompt,
     this.onContinueInterrupted,
     this.onChooseModel,
+    this.onOpenModelSettings,
     this.references,
     this.answerMediaByLine,
     this.answerMediaById,
@@ -383,6 +387,12 @@ class _FinalResponseBlockState extends ConsumerState<FinalResponseBlock>
                         tooltip: '切换模型',
                         icon: LucideIcons.arrowLeftRight,
                         onPressed: widget.onChooseModel!,
+                      ),
+                    if (widget.onOpenModelSettings != null)
+                      AnswerActionButton(
+                        tooltip: '模型设置',
+                        icon: LucideIcons.slidersHorizontal,
+                        onPressed: widget.onOpenModelSettings!,
                       ),
                     if (widget.onEditPrompt != null)
                       AnswerActionButton(

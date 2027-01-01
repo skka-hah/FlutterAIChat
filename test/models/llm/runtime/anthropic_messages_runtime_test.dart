@@ -142,7 +142,6 @@ void main() {
         model: 'claude-sonnet-4-6',
       ),
       idleTimeout: const Duration(seconds: 1),
-      overallTimeout: const Duration(seconds: 3),
     );
 
     final events = await result.events.toList();
@@ -206,7 +205,6 @@ void main() {
         model: 'claude-sonnet-4-6',
       ),
       idleTimeout: const Duration(seconds: 1),
-      overallTimeout: const Duration(seconds: 3),
     );
 
     expect(await result.events.toList(), isEmpty);
@@ -255,7 +253,6 @@ void main() {
         model: 'claude-sonnet-4-6',
       ),
       idleTimeout: const Duration(seconds: 1),
-      overallTimeout: const Duration(seconds: 3),
     );
 
     final events = await result.events.toList();
@@ -336,7 +333,6 @@ void main() {
         model: 'claude-sonnet-4-6',
       ),
       idleTimeout: const Duration(seconds: 1),
-      overallTimeout: const Duration(seconds: 3),
     );
 
     final events = await result.events.toList();

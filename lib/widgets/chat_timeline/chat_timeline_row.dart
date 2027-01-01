@@ -5,7 +5,10 @@ import 'package:ai_chat/models/chat/tool_workflow_step.dart';
 import 'package:ai_chat/models/chat_message.dart';
 import 'package:ai_chat/models/response/message_content_type.dart';
 import 'package:ai_chat/models/tool/tool_result.dart';
+import 'package:ai_chat/pages/model_management_page.dart';
+import 'package:ai_chat/providers/chat_model_selection_provider.dart';
 import 'package:ai_chat/providers/chat_providers.dart';
+import 'package:ai_chat/providers/model_recommendation_provider.dart';
 import 'package:ai_chat/services/chat_block_builder.dart';
 import 'package:ai_chat/services/tool_card_presentation_mapper.dart';
 import 'package:ai_chat/theme/app_motion.dart';
@@ -297,11 +300,30 @@ class ChatTimelineRow extends ConsumerWidget {
                         sourceMessage?.status == MessageStatus.interrupted));
         final applicationGroupId =
             local && terminal && !isStreaming ? currentGroupId : null;
+        final suggestsSettingsCheck = localFailure &&
+            sourceMessage?.payloadJson?['suggestsSettingsCheck'] == true;
         final finalResponse = FinalResponseBlock(
           onChooseModel: localFailure
               ? () => ref
                   .read(modelPickerRequestProvider(currentGroupId).notifier)
                   .state++
+              : null,
+          onOpenModelSettings: suggestsSettingsCheck
+              ? () async {
+                  final repository = ref.read(appSettingsRepositoryProvider);
+                  await Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) => ModelManagementPage(
+                        repository: repository,
+                        recommendations:
+                            ref.read(modelRecommendationControllerProvider),
+                      ),
+                    ),
+                  );
+                  if (context.mounted) {
+                    ref.invalidate(chatModelSelectionProvider);
+                  }
+                }
               : null,
           onContinueInterrupted: canContinue
               ? () => actions.continueInterrupted(task.turnId)

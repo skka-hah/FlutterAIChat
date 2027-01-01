@@ -11,6 +11,7 @@ import '../llm_config.dart';
 import '../llm_usage_extractor.dart';
 import '../streaming_message_event.dart';
 import 'chat_completions_stream_event_adapter.dart';
+import 'llm_http_transport.dart';
 import 'protocol_execution_runtime.dart';
 import 'protocol_request_spec.dart';
 import 'native_json_request.dart';
@@ -20,11 +21,14 @@ class OpenAiChatCompletionsRuntime extends ProtocolExecutionRuntime {
   OpenAiChatCompletionsRuntime({
     http.Client? httpClient,
     http.Client Function()? streamClientFactory,
+    Duration connectTimeout = kDefaultLlmConnectTimeout,
   })  : _httpClient = httpClient,
-        _streamClientFactory = streamClientFactory;
+        _streamClientFactory = streamClientFactory,
+        _connectTimeout = connectTimeout;
 
   final http.Client? _httpClient;
   final http.Client Function()? _streamClientFactory;
+  final Duration _connectTimeout;
   static const ChatCompletionsStreamEventAdapter _streamEventAdapter =
       ChatCompletionsStreamEventAdapter();
 
@@ -42,9 +46,25 @@ class OpenAiChatCompletionsRuntime extends ProtocolExecutionRuntime {
         style: ApiStyle.chatCompletions,
         payload: spec.payload,
         timeout: timeout,
+        connectTimeout: _connectTimeout,
       );
     }
-    final client = _buildClient(runtimeConfig, timeout: timeout);
+    if (_httpClient == null) {
+      await ensureLlmNetworkAvailableIfSupported(
+        const ApiProtocolResolver().buildRequestUri(
+          runtimeConfig.apiUrl,
+          ApiStyle.chatCompletions,
+        ),
+      );
+    }
+    final ownedClient = _httpClient == null
+        ? createLlmHttpClient(connectTimeout: _connectTimeout)
+        : null;
+    final client = _buildClient(
+      runtimeConfig,
+      timeout: timeout,
+      httpClient: _httpClient ?? ownedClient,
+    );
     try {
       final response = await client.chat.completions.create(spec.request);
       final responseJson = response.toJson();
@@ -61,6 +81,7 @@ class OpenAiChatCompletionsRuntime extends ProtocolExecutionRuntime {
       );
     } finally {
       client.close();
+      ownedClient?.close();
     }
   }
 
@@ -69,7 +90,6 @@ class OpenAiChatCompletionsRuntime extends ProtocolExecutionRuntime {
     required ProtocolRequestSpec requestSpec,
     required LLMConfig runtimeConfig,
     required Duration idleTimeout,
-    required Duration overallTimeout,
     Future<void>? abortTrigger,
   }) async {
     final spec = requestSpec as ChatCompletionsRequestSpec;
@@ -77,101 +97,82 @@ class OpenAiChatCompletionsRuntime extends ProtocolExecutionRuntime {
       ...spec.payload,
       'stream': true,
     };
-    final client = _httpClient ?? _streamClientFactory?.call() ?? http.Client();
-    final owned = _httpClient == null;
-    var transferred = false;
-    try {
-      final streamedResponse = await client
-          .send(
-            http.AbortableRequest(
-              'POST',
-              const ApiProtocolResolver().buildRequestUri(
-                runtimeConfig.apiUrl,
-                ApiStyle.chatCompletions,
-              ),
-              abortTrigger: abortTrigger,
-            )
-              ..headers.addAll({
-                'Content-Type': 'application/json',
-                'Authorization': 'Bearer ${runtimeConfig.apiKey}',
-              })
-              ..body = jsonEncode(payload),
-          )
-          .timeout(idleTimeout);
+    final uri = const ApiProtocolResolver().buildRequestUri(
+      runtimeConfig.apiUrl,
+      ApiStyle.chatCompletions,
+    );
+    final streamedResponse = await sendLlmStreamRequest(
+      uri: uri,
+      headers: {
+        'Content-Type': 'application/json',
+        'Authorization': 'Bearer ${runtimeConfig.apiKey}',
+      },
+      body: jsonEncode(payload),
+      idleTimeout: idleTimeout,
+      connectTimeout: _connectTimeout,
+      injectedClient: _httpClient,
+      streamClientFactory: _streamClientFactory,
+      abortTrigger: abortTrigger,
+    );
 
-      final contentType = streamedResponse.headers['content-type'] ?? '';
-      if (!contentType.toLowerCase().contains('text/event-stream')) {
-        final responseText =
-            await streamedResponse.stream.bytesToString().timeout(idleTimeout);
-        if (responseText.trim().isEmpty) {
-          return ProtocolStreamExecutionResult(
-            events: const Stream.empty(),
-            nonStreamingFallbackJson: <String, dynamic>{},
-          );
-        }
-        final decoded = jsonDecode(responseText);
-        final fallbackUsage = decoded is Map<String, dynamic>
-            ? LlmUsageExtractor.extract(decoded)
-            : null;
-        return ProtocolStreamExecutionResult(
-          events: const Stream.empty(),
-          nonStreamingFallbackJson:
-              decoded is Map<String, dynamic> ? decoded : <String, dynamic>{},
-          cacheUsage: fallbackUsage,
-        );
-      }
-
-      LlmCacheUsage? usage;
-      ProtocolStreamTermination? termination;
-      final events = _createAdaptedEventStream(
-        streamedResponse: streamedResponse,
-        onUsageExtracted: (value) => usage = value,
-        onOutputLength: () =>
-            termination = ProtocolStreamTermination.outputLength,
-        ownedClient: owned ? client : null,
-      ).timeout(idleTimeout);
-      transferred = true;
-      return ProtocolStreamExecutionResult(
-        events: events,
-        readStreamUsage: () => usage,
-        readStreamTermination: () => termination,
+    final contentType = streamedResponse.headers['content-type'] ?? '';
+    if (!contentType.toLowerCase().contains('text/event-stream')) {
+      final responseText =
+          await streamedResponse.stream.bytesToString().timeout(idleTimeout);
+      final fallbackJson = decodeNonSseFallbackPayload(
+        responseText: responseText,
+        statusCode: streamedResponse.statusCode,
+        reasonPhrase: streamedResponse.reasonPhrase,
+        retryAfterHeader: streamedResponse.headers['retry-after'],
+        host: uri.host,
       );
-    } finally {
-      // Only the SSE path hands the connection to the stream subscription.
-      if (!transferred && owned) client.close();
+      return ProtocolStreamExecutionResult(
+        events: const Stream.empty(),
+        nonStreamingFallbackJson: fallbackJson,
+        cacheUsage: LlmUsageExtractor.extract(fallbackJson),
+      );
     }
+
+    LlmCacheUsage? usage;
+    ProtocolStreamTermination? termination;
+    final events = _createAdaptedEventStream(
+      streamedResponse: streamedResponse,
+      onUsageExtracted: (value) => usage = value,
+      onOutputLength: () =>
+          termination = ProtocolStreamTermination.outputLength,
+    ).timeout(idleTimeout);
+    return ProtocolStreamExecutionResult(
+      events: events,
+      readStreamUsage: () => usage,
+      readStreamTermination: () => termination,
+    );
   }
 
   Stream<StreamingMessageEvent> _createAdaptedEventStream({
     required http.StreamedResponse streamedResponse,
     required void Function(LlmCacheUsage) onUsageExtracted,
     required void Function() onOutputLength,
-    required http.Client? ownedClient,
   }) async* {
     String? messageId;
     Map<String, dynamic>? responseMetadata;
-    try {
-      // Consume each frame as it arrives. Waiting for EOF here would delay
-      // preview and make a healthy long generation look idle to the planner.
-      final chunks = _decodeChunks(
-        streamedResponse.stream,
-        onUsageExtracted,
-        onOutputLength,
+    // Consume each frame as it arrives. Waiting for EOF here would delay
+    // preview and make a healthy long generation look idle to the planner.
+    final chunks = _decodeChunks(
+      streamedResponse.stream,
+      onUsageExtracted,
+      onOutputLength,
+    );
+    await for (final event in _streamEventAdapter.adapt(chunks)) {
+      messageId ??= event.messageId;
+      // A local preview ID is not necessarily a provider response ID.
+      responseMetadata ??= event.providerMetadata;
+      yield event;
+    }
+    if (messageId != null) {
+      yield StreamingMessageStopEvent(
+        messageId: messageId,
+        providerMetadata: responseMetadata,
       );
-      await for (final event in _streamEventAdapter.adapt(chunks)) {
-        messageId ??= event.messageId;
-        // A local preview ID is not necessarily a provider response ID.
-        responseMetadata ??= event.providerMetadata;
-        yield event;
-      }
-      if (messageId != null) {
-        yield StreamingMessageStopEvent(
-          messageId: messageId,
-          providerMetadata: responseMetadata,
-        );
-      }
-    } finally {
-      ownedClient?.close();
     }
   }
 
@@ -210,6 +211,7 @@ class OpenAiChatCompletionsRuntime extends ProtocolExecutionRuntime {
   oai.OpenAIClient _buildClient(
     LLMConfig runtimeConfig, {
     required Duration timeout,
+    http.Client? httpClient,
   }) {
     return oai.OpenAIClient(
       config: oai.OpenAIConfig(
@@ -220,7 +222,7 @@ class OpenAiChatCompletionsRuntime extends ProtocolExecutionRuntime {
         ),
         timeout: timeout,
       ),
-      httpClient: _httpClient,
+      httpClient: httpClient,
       streamClientFactory: _streamClientFactory,
     );
   }

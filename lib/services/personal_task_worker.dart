@@ -423,7 +423,7 @@ class PersonalTaskWorker {
       settingsRepository: _settings,
       httpClient: client,
       plannerRequestTimeout: _timeout,
-      plannerStreamOverallTimeout: _timeout,
+      plannerStreamProgressTimeout: _timeout,
       mainFlowNetworkRetryAttempts: 1,
       modelBudgetRegistry: ModelBudgetRegistry(
         runtimeOverrides: {config.model.trim().toLowerCase(): profile},

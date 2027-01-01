@@ -344,7 +344,7 @@ BaseLLM _taskModel(
     settingsRepository: repository,
     httpClient: client,
     plannerRequestTimeout: timeout,
-    plannerStreamOverallTimeout: timeout,
+    plannerStreamProgressTimeout: timeout,
     mainFlowNetworkRetryAttempts: 1,
     modelBudgetRegistry: registry,
     // Additional capability probes would compete with this attempt's budget.

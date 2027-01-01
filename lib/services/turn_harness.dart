@@ -1418,11 +1418,17 @@ class TurnHarness {
     final identity = _readStreamingPreviewIdentity(decision);
     final messageId = identity?['messageId']?.toString().trim();
     final blockId = identity?['textBlockId']?.toString().trim();
+    final isFailure = _isPlannerFailure(decision);
+    final failureKind = decision.providerState['failure_kind'] as String?;
+    final suggestsSettingsCheck =
+        decision.providerState['suggests_settings_check'] == true;
     final payload = <String, dynamic>{
       'isFinalAnswer': true,
       'logicalId': 'final:$turnId',
-      if (_isPlannerFailure(decision))
-        'messageStatus': MessageStatus.failed.name,
+      if (isFailure) 'messageStatus': MessageStatus.failed.name,
+      if (isFailure && failureKind != null && failureKind.isNotEmpty)
+        'failureKind': failureKind,
+      if (isFailure && suggestsSettingsCheck) 'suggestsSettingsCheck': true,
       if (_resolveDecisionResponseId(decision) != null)
         'responseId': _resolveDecisionResponseId(decision),
     };

@@ -11,6 +11,7 @@ import '../models/chat_turn.dart';
 import '../models/context/planner_context_carrier.dart';
 import 'attachments/chat_attachment_host_file_resolver.dart';
 import '../models/llm/base_llm.dart';
+import '../models/llm/llm_network_error.dart';
 import '../models/llm/streaming_message_event.dart';
 import '../models/tool/tool_access_snapshot.dart';
 import '../models/tool/tool_definition.dart';
@@ -305,12 +306,17 @@ class AgentPlannerService {
         );
       }
       final detail = _preview(error.toString());
+      final classified = LlmFailureClassifier.classify(error);
       Logger.w(
         _tag,
-        'native planner decision unavailable, terminating turn: $detail',
+        'native planner decision unavailable, terminating turn '
+        'kind=${classified.kind.name}: $detail',
       );
       Logger.e(_tag, 'native planner decision stack trace', stackTrace);
-      return _plannerRequestFailedDecision(detail: detail);
+      return _plannerRequestFailedDecision(
+        detail: detail,
+        classified: classified,
+      );
     }
   }
 
@@ -429,17 +435,26 @@ class AgentPlannerService {
     );
   }
 
-  ModelTurnDecision _plannerRequestFailedDecision({String? detail}) {
+  ModelTurnDecision _plannerRequestFailedDecision({
+    String? detail,
+    LlmClassifiedFailure? classified,
+  }) {
     final normalizedDetail = detail?.trim();
-    final assistantMessage =
-        (normalizedDetail != null && normalizedDetail.isNotEmpty)
+    final assistantMessage = classified != null
+        ? classified.formatUserMessage(fallbackDetail: normalizedDetail)
+        : (normalizedDetail != null && normalizedDetail.isNotEmpty)
             ? '当前模型请求失败，已中断本轮流程。\n原因：$normalizedDetail'
             : '这次模型请求失败了。可以重新编辑问题，或换个模型再发送。';
     return ModelTurnDecision(
       toolCalls: [],
       assistantMessage: assistantMessage,
       diagnosticCode: 'planner_request_failed',
-      providerState: {},
+      providerState: {
+        if (classified != null && classified.kind != LlmFailureKind.unknown)
+          'failure_kind': classified.kind.name,
+        if (classified?.suggestsSettingsCheck == true)
+          'suggests_settings_check': true,
+      },
       isTerminal: true,
     );
   }

@@ -22,6 +22,7 @@ import 'package:ai_chat/models/tool/tool_invocation.dart';
 import 'package:ai_chat/models/tool/tool_result.dart';
 import 'package:ai_chat/models/llm/base_llm.dart';
 import 'package:ai_chat/models/llm/llm_config.dart';
+import 'package:ai_chat/models/llm/llm_network_error.dart';
 import 'package:ai_chat/providers/chat_collection_providers.dart';
 import 'package:ai_chat/providers/chat_dependency_providers.dart';
 import 'package:ai_chat/providers/chat_interaction_providers.dart';
@@ -1197,7 +1198,8 @@ class DefaultChatSendCoordinator implements ChatSendCoordinator {
       },
       onPlannerRetryScheduled: (progress) {
         if (run.isCancellationRequested) return;
-        final reason = progress.error is TimeoutException ? '请求超时' : '请求失败';
+        final reason =
+            LlmFailureClassifier.classify(progress.error).retryStatusLabel;
         _sendState(run.groupId).setStatusText(
           '$reason，正在重试 ${progress.attempt}/${progress.maxAttempts}',
         );

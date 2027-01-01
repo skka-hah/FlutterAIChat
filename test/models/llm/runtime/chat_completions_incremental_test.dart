@@ -116,7 +116,6 @@ void _runtimeTests() {
       ),
       runtimeConfig: _config,
       idleTimeout: const Duration(seconds: 30),
-      overallTimeout: const Duration(minutes: 1),
       abortTrigger: abort.future,
     );
     final subscription = execution.events.listen((event) {

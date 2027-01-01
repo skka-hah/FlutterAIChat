@@ -220,7 +220,7 @@ BaseLLM _childModel(
     settingsRepository: repository,
     httpClient: client,
     plannerRequestTimeout: _deadline,
-    plannerStreamOverallTimeout: _deadline,
+    plannerStreamProgressTimeout: _deadline,
     mainFlowNetworkRetryAttempts: 1,
     modelBudgetRegistry: registry,
     // Do not probe other endpoints during a delegated attempt.
