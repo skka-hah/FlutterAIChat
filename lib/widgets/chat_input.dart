@@ -50,6 +50,7 @@ class ChatInput extends ConsumerStatefulWidget {
 
 class _ChatInputState extends ConsumerState<ChatInput>
     with WidgetsBindingObserver {
+  static _ChatInputState? _activeMobileInputOwner;
   final GlobalKey _composerShellKey = GlobalKey();
   DateTime? _lastSubmitted;
   int _editRevision = 0;
@@ -91,6 +92,7 @@ class _ChatInputState extends ConsumerState<ChatInput>
     _listenedFocusNode = ref.read(focusNodeProvider);
     _listenedFocusNode?.addListener(_handleFocusChanged);
     if (MobileInput.supported) {
+      _activeMobileInputOwner = this;
       MobileInput.listen(() => _acceptSharedFiles(incoming: true));
       WidgetsBinding.instance.addPostFrameCallback((_) => _acceptSharedFiles());
     }
@@ -107,24 +109,23 @@ class _ChatInputState extends ConsumerState<ChatInput>
     final operation = Object();
     bool ownsDraft() => identical(draft, ref.read(textControllerProvider));
     try {
-      if (!ref.read(chatBackendCapabilitiesProvider).canAttachFiles ||
-          !_isLocalBackend(ref.read(currentGroupProvider))) {
-        if (await MobileInput.hasShared && mounted && ownsDraft()) {
-          throw const FormatException('当前会话不支持附件，请切换到本地会话接收分享');
-        }
-        return;
-      }
-      if (MobileInput.reportsDocumentReads) {
+      final canAttachFiles =
+          ref.read(chatBackendCapabilitiesProvider).canAttachFiles &&
+              _isLocalBackend(ref.read(currentGroupProvider));
+      if (MobileInput.reportsDocumentReads || !canAttachFiles) {
         // Initialization can also check for a cold share. Only a received
         // share or a confirmed pending item should reserve this draft.
         if (!incoming && !await MobileInput.hasShared) return;
         if (!mounted || !ownsDraft()) return;
-        _trackDocumentRead(operation, draft, started: false);
+        if (MobileInput.reportsDocumentReads && canAttachFiles) {
+          _trackDocumentRead(operation, draft, started: false);
+        }
       }
-      final items = await MobileInput.read(
+      final result = await MobileInput.readWithDraft(
         'takeShared',
-        onDocumentReadStarted: () =>
-            _trackDocumentRead(operation, draft, started: true),
+        onDocumentReadStarted: canAttachFiles
+            ? () => _trackDocumentRead(operation, draft, started: true)
+            : null,
         onSkipped: (count) {
           if (mounted && ownsDraft()) {
             ScaffoldMessenger.of(context).showSnackBar(SnackBar(
@@ -133,12 +134,35 @@ class _ChatInputState extends ConsumerState<ChatInput>
           }
         },
       );
-      if (items.isEmpty) return;
+      if (result.isEmpty) return;
       if (!mounted || !ownsDraft()) {
-        await _discardUnownedAttachments(items, showFeedback: true);
+        if (result.attachments.isNotEmpty) {
+          await _discardUnownedAttachments(
+            result.attachments,
+            showFeedback: true,
+          );
+        }
         return;
       }
-      await _prepareAttachments(items);
+      if (result.draftTexts.isNotEmpty) {
+        _applyIncomingDraftTexts(
+          draft,
+          result.draftTexts,
+          truncated: result.draftTextTruncated,
+        );
+      }
+      if (result.attachments.isNotEmpty) {
+        if (!canAttachFiles) {
+          for (final item in result.attachments) {
+            await MobileInput.releaseTemporaryImage(item);
+          }
+          if (mounted && ownsDraft()) {
+            throw const FormatException('当前会话不支持附件，请切换到本地会话接收分享');
+          }
+          return;
+        }
+        await _prepareAttachments(result.attachments);
+      }
     } catch (e) {
       if (!mounted || !ownsDraft()) return;
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(
@@ -146,6 +170,34 @@ class _ChatInputState extends ConsumerState<ChatInput>
       ));
     } finally {
       _finishDocumentRead(operation);
+    }
+  }
+
+  void _applyIncomingDraftTexts(
+    TextEditingController draft,
+    List<String> incomingTexts, {
+    required bool truncated,
+  }) {
+    final mergedIncoming = incomingTexts
+        .map((text) => text.trim())
+        .where((text) => text.isNotEmpty)
+        .join('\n\n');
+    if (mergedIncoming.isEmpty) return;
+    final current = draft.text;
+    final nextText = current.trim().isEmpty
+        ? mergedIncoming
+        : '$current\n\n$mergedIncoming';
+    draft.value = TextEditingValue(
+      text: nextText,
+      selection: TextSelection.collapsed(offset: nextText.length),
+    );
+    ref.read(composerDocumentControllerProvider).setPlainText(nextText);
+    if (truncated && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('选中文本较长，已截取前 24000 字填入草稿'),
+        ),
+      );
     }
   }
 
@@ -193,7 +245,10 @@ class _ChatInputState extends ConsumerState<ChatInput>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
-    MobileInput.listen(null);
+    if (identical(_activeMobileInputOwner, this)) {
+      _activeMobileInputOwner = null;
+      MobileInput.listen(null);
+    }
     _removeSlashSuggestionsOverlay();
     _listenedController?.removeListener(_handleTextChanged);
     _listenedVoiceController?.removeListener(_handleVoiceStateChanged);
@@ -436,6 +491,32 @@ class _ChatInputState extends ConsumerState<ChatInput>
     _removeSlashSuggestionsOverlay();
   }
 
+  void _rebindTextController(
+    TextEditingController textController, {
+    required bool deferDocumentSync,
+  }) {
+    if (identical(textController, _listenedController)) return;
+    _listenedController?.removeListener(_handleTextChanged);
+    _releaseEditor();
+    _releaseEditor = ref.read(activeComposerDraftProvider).attachEditor();
+    _listenedController = textController..addListener(_handleTextChanged);
+    _slashSuggestionsDismissedText = null;
+    void syncDocument() {
+      if (!mounted || !identical(textController, _listenedController)) return;
+      final voice = _listenedVoiceController;
+      if (voice is VoiceInputController && voice.state.isSessionActive) return;
+      ref
+          .read(composerDocumentControllerProvider)
+          .setPlainText(textController.text);
+    }
+
+    if (deferDocumentSync) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => syncDocument());
+    } else {
+      syncDocument();
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final sendPhase = ref.watch(sendPhaseProvider);
@@ -458,12 +539,7 @@ class _ChatInputState extends ConsumerState<ChatInput>
     final composerDocumentController =
         ref.watch(composerDocumentControllerProvider);
     if (!identical(textController, _listenedController)) {
-      _listenedController?.removeListener(_handleTextChanged);
-      _releaseEditor();
-      _releaseEditor = ref.read(activeComposerDraftProvider).attachEditor();
-      _listenedController = textController..addListener(_handleTextChanged);
-      composerDocumentController.setPlainText(textController.text);
-      _slashSuggestionsDismissedText = null;
+      _rebindTextController(textController, deferDocumentSync: true);
     }
     final attachmentPicker = ref.watch(chatAttachmentPickerServiceProvider);
 

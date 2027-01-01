@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:typed_data';
 
 import '../models/llm/base_llm.dart';
 import '../models/llm/llm_config.dart';
@@ -19,6 +20,7 @@ import '../utils/logger.dart';
 
 const MethodChannel _hostToolsChannel = MethodChannel('ai_chat/host_tools');
 const String _hostToolsTag = 'DefaultToolAdapters';
+const int _maxWebResponseBytes = 4 * 1024 * 1024;
 
 /// Low-level share adapter status used to normalize plugin output.
 enum ShareAdapterStatus {
@@ -106,9 +108,8 @@ typedef ProviderWebSearcher = Future<ToolResult> Function({
 ImageGenerator buildOpenAIImageGenerator({
   required ChatAttachmentStorageService? storage,
   http.Client? client,
+  Duration timeout = const Duration(seconds: 90),
 }) {
-  final resolvedClient = client ?? http.Client();
-
   return ({
     required String prompt,
     required String? model,
@@ -147,22 +148,26 @@ ImageGenerator buildOpenAIImageGenerator({
       );
     }
 
+    final ownedClient = client == null ? http.Client() : null;
+    final resolvedClient = client ?? ownedClient!;
     try {
-      final response = await resolvedClient.post(
-        endpoint,
-        headers: {
-          'Authorization': 'Bearer $normalizedApiKey',
-          'Content-Type': 'application/json',
-        },
-        body: jsonEncode({
-          'model': resolvedModel,
-          'prompt': prompt,
-          'size': size,
-          'quality': resolvedQuality,
-          if (format != null) 'output_format': format,
-          if (background != null) 'background': background,
-        }),
-      );
+      final response = await resolvedClient
+          .post(
+            endpoint,
+            headers: {
+              'Authorization': 'Bearer $normalizedApiKey',
+              'Content-Type': 'application/json',
+            },
+            body: jsonEncode({
+              'model': resolvedModel,
+              'prompt': prompt,
+              'size': size,
+              'quality': resolvedQuality,
+              if (format != null) 'output_format': format,
+              if (background != null) 'background': background,
+            }),
+          )
+          .timeout(timeout);
 
       if (response.statusCode < 200 || response.statusCode >= 300) {
         return ToolResult(
@@ -269,14 +274,17 @@ ImageGenerator buildOpenAIImageGenerator({
           'generatedImages': images,
         },
       );
-    } catch (_) {
-      return const ToolResult(
+    } catch (error) {
+      final reason = error is TimeoutException ? 'timeout' : 'network_error';
+      return ToolResult(
         toolName: 'generate_image',
         status: ToolExecutionStatus.failure,
         summary: '生成图片失败',
-        data: {'reason': 'network_error'},
-        errorMessage: 'network_error',
+        data: {'reason': reason},
+        errorMessage: reason,
       );
+    } finally {
+      ownedClient?.close();
     }
   };
 }
@@ -354,6 +362,7 @@ ProviderWebSearcher buildTavilyWebSearcher({
         Uri.parse(endpoint),
         abortTrigger: abort.future,
       )
+        ..followRedirects = false
         ..headers['Content-Type'] = 'application/json'
         ..body = jsonEncode({
           'query': query,
@@ -370,9 +379,10 @@ ProviderWebSearcher buildTavilyWebSearcher({
           if (includeImages) 'include_image_descriptions': true,
           if (includeImages) 'safe_search': true,
         });
-      final response = await resolvedClient
-          .send(request)
-          .then(http.Response.fromStream)
+      final response = await (() async {
+        final streamed = await resolvedClient.send(request);
+        return _readBoundedResponse(streamed);
+      })()
           .timeout(includeImages ? imageSearchTimeout : searchTimeout);
 
       if (response.statusCode < 200 || response.statusCode >= 300) {
@@ -390,7 +400,8 @@ ProviderWebSearcher buildTavilyWebSearcher({
       }
 
       // JSON stays UTF-8 even if the endpoint omits its content type.
-      final decoded = jsonDecode(utf8.decode(response.bodyBytes));
+      final decoded =
+          jsonDecode(utf8.decode(response.bodyBytes, allowMalformed: true));
       // A 200 response can still lack a search payload. Do not turn it into
       // evidence that the search found nothing. Photo lookup is independent.
       final rawResults =
@@ -646,6 +657,7 @@ WebpageFetcher buildDefaultWebpageFetcher({
 // IOClient can expose a relative last Location, losing the preceding origin.
 // Resolve redirects one at a time there. Browsers handle their own redirects.
 Future<(http.Response, Uri)> _downloadPage(http.Client client, Uri uri) async {
+  _validateWebpageTargetUri(uri);
   for (var hop = 0;; hop++) {
     final request = http.Request('GET', uri)
       ..followRedirects = !const bool.fromEnvironment('dart.library.io');
@@ -657,11 +669,7 @@ Future<(http.Response, Uri)> _downloadPage(http.Client client, Uri uri) async {
         hop < request.maxRedirects) {
       await stream.stream.drain<void>();
       uri = uri.resolve(location);
-      if (!const {'http', 'https'}.contains(uri.scheme) ||
-          uri.userInfo.isNotEmpty ||
-          uri.host.isEmpty) {
-        throw const FormatException('Invalid webpage redirect');
-      }
+      _validateWebpageTargetUri(uri);
       continue;
     }
     // Response.fromStream drops the final response URL, so read it first.
@@ -669,8 +677,114 @@ Future<(http.Response, Uri)> _downloadPage(http.Client client, Uri uri) async {
       http.BaseResponseWithUrl(:final url) => uri.resolveUri(url),
       _ => stream.request?.url ?? uri,
     };
-    return (await http.Response.fromStream(stream), pageUri);
+    _validateWebpageTargetUri(pageUri);
+    return (await _readBoundedResponse(stream), pageUri);
   }
+}
+
+Future<http.Response> _readBoundedResponse(
+  http.StreamedResponse stream, {
+  int maxBytes = _maxWebResponseBytes,
+}) async {
+  final builder = BytesBuilder(copy: false);
+  await for (final chunk in stream.stream) {
+    if (builder.length + chunk.length > maxBytes) {
+      throw const FormatException('Response body exceeded size limit');
+    }
+    builder.add(chunk);
+  }
+  return http.Response.bytes(
+    builder.takeBytes(),
+    stream.statusCode,
+    request: stream.request,
+    headers: stream.headers,
+    isRedirect: stream.isRedirect,
+    persistentConnection: stream.persistentConnection,
+    reasonPhrase: stream.reasonPhrase,
+  );
+}
+
+void _validateWebpageTargetUri(Uri uri) {
+  if (!const {'http', 'https'}.contains(uri.scheme) ||
+      uri.userInfo.isNotEmpty ||
+      uri.host.isEmpty ||
+      _isPrivateOrLocalHost(uri.host)) {
+    throw const FormatException('Blocked webpage target URI');
+  }
+}
+
+bool _isPrivateOrLocalHost(String rawHost) {
+  var host = rawHost.trim().toLowerCase();
+  if (host.startsWith('[') && host.endsWith(']')) {
+    host = host.substring(1, host.length - 1);
+  }
+  while (host.endsWith('.')) {
+    host = host.substring(0, host.length - 1);
+  }
+  if (host.isEmpty || host == 'localhost' || host.endsWith('.localhost')) {
+    return true;
+  }
+
+  final ipv4 = _parseIpv4(host);
+  if (ipv4 != null) {
+    return _isPrivateOrLocalIpv4(ipv4);
+  }
+
+  if (host.contains(':')) {
+    try {
+      final bytes = Uri.parseIPv6Address(host);
+      return _isPrivateOrLocalIpv6(bytes);
+    } on FormatException {
+      return true;
+    }
+  }
+  return false;
+}
+
+List<int>? _parseIpv4(String host) {
+  final parts = host.split('.');
+  if (parts.length != 4) return null;
+  final octets = <int>[];
+  for (final part in parts) {
+    if (part.isEmpty || part.length > 3) return null;
+    final value = int.tryParse(part);
+    if (value == null || value < 0 || value > 255) return null;
+    octets.add(value);
+  }
+  return octets;
+}
+
+bool _isPrivateOrLocalIpv4(List<int> o) {
+  final a = o[0];
+  final b = o[1];
+  if (a == 0) return true; // 0.0.0.0/8
+  if (a == 10) return true; // 10.0.0.0/8 (RFC1918)
+  if (a == 127) return true; // 127.0.0.0/8 (loopback)
+  if (a == 169 && b == 254) return true; // 169.254.0.0/16 (link-local)
+  if (a == 172 && b >= 16 && b <= 31) return true; // 172.16.0.0/12 (RFC1918)
+  if (a == 192 && b == 168) return true; // 192.168.0.0/16 (RFC1918)
+  if (a == 100 && b >= 64 && b <= 127) return true; // 100.64.0.0/10 (CGNAT)
+  return false;
+}
+
+bool _isPrivateOrLocalIpv6(List<int> bytes) {
+  if (bytes.length != 16) return true;
+  final isAllZeroPrefix15 = bytes.take(15).every((b) => b == 0);
+  if (isAllZeroPrefix15 && (bytes[15] == 0 || bytes[15] == 1)) {
+    return true; // :: or ::1
+  }
+  if (bytes[0] == 0xfe && (bytes[1] & 0xc0) == 0x80) {
+    return true; // fe80::/10 link-local
+  }
+  if ((bytes[0] & 0xfe) == 0xfc) {
+    return true; // fc00::/7 ULA
+  }
+  final isIpv4Mapped =
+      bytes.take(10).every((b) => b == 0) && bytes[10] == 0xff && bytes[11] == 0xff;
+  if (isIpv4Mapped) {
+    return _isPrivateOrLocalIpv4(bytes.sublist(12, 16));
+  }
+  return false;
 }
 
 Future<String?> _processFetchedWebpageContentWithSideModel({
@@ -830,6 +944,7 @@ ReminderCreator buildDefaultReminderCreator({
         arguments: {
           'title': title,
           'dueAt': dueAt,
+          'dueTimeMillis': parsedDueAt.millisecondsSinceEpoch,
           'note': note,
           'hour': reminderTime?.hour ?? parsedDueAt.hour,
           'minutes': reminderTime?.minutes ?? parsedDueAt.minute,
@@ -837,9 +952,30 @@ ReminderCreator buildDefaultReminderCreator({
       ),
     );
 
-    final launchMode = result.message == 'calendar_fallback_launched'
-        ? 'calendar_fallback'
-        : 'alarm';
+    if (result.status == HostIntentStatus.failed &&
+        result.message == 'reminder_permission_denied') {
+      return ToolResult(
+        toolName: 'create_reminder',
+        status: ToolExecutionStatus.failure,
+        summary: '未获得系统提醒事项权限，请在系统设置中开启后重试',
+        data: {
+          'title': title,
+          'dueAt': dueAt,
+          'note': note,
+          'reason': 'permission_denied',
+          'launchStatus': result.status.name,
+          'hostMessage': result.message,
+        },
+        errorMessage: 'permission_denied',
+      );
+    }
+
+    final savedDirectly = result.message == 'eventkit_reminder_saved';
+    final launchMode = savedDirectly
+        ? 'eventkit_saved'
+        : result.message == 'calendar_fallback_launched'
+            ? 'calendar_fallback'
+            : 'alarm';
     if (result.status != HostIntentStatus.launched) {
       final fallbackText = _buildReminderFallbackText(
         title: title,
@@ -867,9 +1003,11 @@ ReminderCreator buildDefaultReminderCreator({
     return ToolResult(
       toolName: 'create_reminder',
       status: ToolExecutionStatus.success,
-      summary: launchMode == 'calendar_fallback'
-          ? '已改用日历，请确认保存：$title'
-          : '已发起提醒创建：$title',
+      summary: savedDirectly
+          ? '已添加到系统提醒事项：$title'
+          : launchMode == 'calendar_fallback'
+              ? '已改用日历，请确认保存：$title'
+              : '已发起提醒创建：$title',
       data: {
         'title': title,
         'dueAt': dueAt,

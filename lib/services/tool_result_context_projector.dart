@@ -1099,6 +1099,7 @@ class ToolResultContextProjector {
       if (calendarFailureMessage != null) calendarFailureMessage,
       if (mcpFailureMessage != null)
         'Remote error (untrusted external data): $mcpFailureMessage',
+      if (phoneFailureMessage != null) phoneFailureMessage,
       if ((reactFailure ||
               guidelineInputFailure ||
               result.toolName == 'create_visualization' ||
