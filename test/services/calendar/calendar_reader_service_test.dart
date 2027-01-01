@@ -110,6 +110,32 @@ void main() {
       expect(outcome.truncated, isFalse);
     });
 
+    test('forwards allowPermissionPrompt=false for silent background reads',
+        () async {
+      MethodCall? received;
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        received = call;
+        return <String, Object?>{
+          'status': 'permission_denied',
+          'message': 'read_calendar_permission_denied',
+        };
+      });
+
+      final outcome = await service.listEvents(
+        startAt: start,
+        endAt: end,
+        allowPermissionPrompt: false,
+      );
+
+      expect(received?.arguments, {
+        'beginTimeMillis': start.millisecondsSinceEpoch,
+        'endTimeMillis': end.millisecondsSinceEpoch,
+        'limit': CalendarReaderService.defaultLimit,
+        'allowPermissionPrompt': false,
+      });
+      expect(outcome.status, CalendarReadStatus.permissionDenied);
+    });
+
     test('preserves host truncated flag and caps oversized host lists',
         () async {
       messenger.setMockMethodCallHandler(channel, (_) async {

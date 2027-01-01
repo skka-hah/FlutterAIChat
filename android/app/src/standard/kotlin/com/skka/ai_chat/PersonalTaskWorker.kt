@@ -44,8 +44,12 @@ class PersonalTaskWorker(appContext: Context, parameters: WorkerParameters) :
             return PersonalTaskWorkOutcome.FAILURE
         }
         val channel = MethodChannel(engine.dartExecutor.binaryMessenger, WORKER_CHANNEL)
+        val scheduling = PersonalTaskScheduling({ applicationContext }, { null })
+        val schedulingChannel =
+            MethodChannel(engine.dartExecutor.binaryMessenger, PERSONAL_TASKS_CHANNEL)
         return try {
             channel.setMethodCallHandler(protocol)
+            schedulingChannel.setMethodCallHandler(scheduling)
             engine.dartExecutor.executeDartEntrypoint(
                 DartExecutor.DartEntrypoint(loader.findAppBundlePath(), ENTRYPOINT)
             )
@@ -56,6 +60,8 @@ class PersonalTaskWorker(appContext: Context, parameters: WorkerParameters) :
                 protocol.outcome.await()
             }
         } finally {
+            scheduling.detach()
+            schedulingChannel.setMethodCallHandler(null)
             channel.setMethodCallHandler(null)
             engine.destroy()
         }

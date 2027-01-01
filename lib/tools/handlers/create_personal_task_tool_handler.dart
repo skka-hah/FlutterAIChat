@@ -17,10 +17,11 @@ typedef PersonalTaskScheduler = Future<PersonalTask> Function({
   required String title,
   required String prompt,
   required DateTime runAt,
+  required PersonalTaskRecurrence recurrence,
   required String requestId,
 });
 
-/// Schedules a one-time, text-only AI task from the active local conversation.
+/// Schedules a one-shot or recurring background AI task from the active local conversation.
 class CreatePersonalTaskToolHandler extends ToolHandler {
   CreatePersonalTaskToolHandler({
     required PersonalTaskScheduler schedule,
@@ -59,11 +60,12 @@ class CreatePersonalTaskToolHandler extends ToolHandler {
             ),
             'prompt': ToolArgumentProperty.string(
               description:
-                  'The full standalone execution instructions and supplied text, up to 8000 characters. The scheduled model sees this text only.',
+                  'The full standalone execution instructions and supplied context, up to 8000 characters. The background task runs autonomously with this prompt and read-only tools (web search, webpage fetch, calendar read).',
               localizedDescription: LocalizedToolText(
                 english:
-                    'The full standalone execution instructions and supplied text, up to 8000 characters. The scheduled model sees this text only.',
-                chinese: '完整的独立执行指令和用户提供的文本，最多 8000 字。任务执行时只读取这段文本。',
+                    'The full standalone execution instructions and supplied context, up to 8000 characters. The background task runs autonomously with this prompt and read-only tools (web search, webpage fetch, calendar read).',
+                chinese:
+                    '完整的独立执行指令和必要背景信息，最多 8000 字。后台任务会据此自主执行，并可按需调用只读联网搜索、网页读取与系统日历查看工具。',
               ),
             ),
             'runAt': ToolArgumentProperty.string(
@@ -74,6 +76,17 @@ class CreatePersonalTaskToolHandler extends ToolHandler {
                     'Earliest start time as a complete ISO 8601 date and time with Z or a numeric UTC offset. Use the string now for an explicitly requested immediate personal task.',
                 chinese:
                     '最早开始时间，填带 Z 或数字 UTC 偏移的 ISO 8601 日期与时间。用户明确要求立即执行个人任务时填 now。',
+              ),
+            ),
+            'recurrence': ToolArgumentProperty.string(
+              enumValues: ['once', 'daily', 'weekdays', 'weekly'],
+              description:
+                  'Optional repetition cadence: once (default), daily, weekdays (Mon-Fri), or weekly (same local weekday).',
+              localizedDescription: LocalizedToolText(
+                english:
+                    'Optional repetition cadence: once (default), daily, weekdays (Mon-Fri), or weekly (same local weekday).',
+                chinese:
+                    '可选重复频率：once（默认单次）、daily（每天）、weekdays（工作日，周一至周五）或 weekly（每周同一天）。',
               ),
             ),
           },
@@ -91,6 +104,7 @@ class CreatePersonalTaskToolHandler extends ToolHandler {
     final title = rawArguments['title'];
     final prompt = rawArguments['prompt'];
     final rawTime = rawArguments['runAt'];
+    final rawRecurrence = rawArguments['recurrence'];
     if (title is! String || !_validTitle(title.trim())) {
       return ToolArgumentResolution.invalid(
         errorCode: 'invalid_task_title',
@@ -110,6 +124,15 @@ class CreatePersonalTaskToolHandler extends ToolHandler {
         errorSummary: '请选择有效的未来时间，或明确安排立即执行',
       );
     }
+    final recurrence = rawRecurrence == null
+        ? PersonalTaskRecurrence.once
+        : PersonalTaskRecurrence.tryParse(rawRecurrence);
+    if (recurrence == null) {
+      return ToolArgumentResolution.invalid(
+        errorCode: 'invalid_task_recurrence',
+        errorSummary: '请选择有效的重复频率（once、daily、weekdays 或 weekly）',
+      );
+    }
     if (!_ownsExecution()) {
       return ToolArgumentResolution.invalid(
         errorCode: 'personal_task_owner_unavailable',
@@ -120,6 +143,7 @@ class CreatePersonalTaskToolHandler extends ToolHandler {
       'title': title.trim(),
       'prompt': prompt,
       'runAt': runAt.toUtc().toIso8601String(),
+      'recurrence': recurrence.wireValue,
     });
   }
 
@@ -141,11 +165,15 @@ class CreatePersonalTaskToolHandler extends ToolHandler {
     final title = arguments['title'];
     final prompt = arguments['prompt'];
     final runAt = _parseTime(arguments['runAt']);
+    final recurrence = arguments.containsKey('recurrence')
+        ? PersonalTaskRecurrence.tryParse(arguments['recurrence'])
+        : PersonalTaskRecurrence.once;
     if (title is! String ||
         !_validTitle(title) ||
         prompt is! String ||
         !_validPrompt(prompt) ||
-        runAt == null) {
+        runAt == null ||
+        recurrence == null) {
       return _failure('invalid_personal_task_plan', '任务计划无效');
     }
     if (!runAt.add(PersonalTaskService.executionWindow).isAfter(context.now)) {
@@ -158,6 +186,7 @@ class CreatePersonalTaskToolHandler extends ToolHandler {
         title: title,
         prompt: prompt,
         runAt: runAt,
+        recurrence: recurrence,
         requestId: requestId,
       );
     } catch (_) {
@@ -174,6 +203,7 @@ class CreatePersonalTaskToolHandler extends ToolHandler {
         'title': task.title,
         'runAt': task.runAt.toUtc().toIso8601String(),
         'expiresAt': task.expiresAt.toUtc().toIso8601String(),
+        'recurrence': task.recurrence.wireValue,
         'scheduleStatus': acknowledged ? 'scheduled' : 'awaiting_scheduler',
       },
     );
@@ -215,9 +245,14 @@ DateTime? _parseTime(Object? value) {
 }
 
 const _descriptionEnglish =
-    'Save and schedule one background AI task when the user explicitly asks '
-    'the app to do that work once. Use a separate call for each task. '
-    'Ask for missing timing or materials before scheduling. Recurrence is '
-    'unsupported. Each result reports whether Android acknowledged the schedule.';
-const _descriptionChinese = '用户明确要求应用在后台完成一次工作时，保存并安排这项 AI 任务。'
-    '多项任务分别调用。时间或必要材料缺失时先询问。当前仅支持单次任务。每条回执报告 Android 是否已确认排程。';
+    'Save and schedule a one-time or recurring background AI task when the user '
+    'explicitly asks the app to run work at a future time. Supports recurrence: '
+    'once (default), daily, weekdays, or weekly. Scheduled tasks run autonomously '
+    'and can perform bounded read-only web search, webpage fetch, and system '
+    'calendar checks when needed. Use a separate call for each task. Ask for '
+    'missing timing or required context before scheduling. Each result reports '
+    'whether Android acknowledged the schedule.';
+const _descriptionChinese = '用户明确要求应用在后台定时完成一项单次或重复 AI 任务时，保存并安排该任务。'
+    '支持重复频率：once（默认单次）、daily（每天）、weekdays（工作日）或 weekly（每周）。'
+    '后台任务可自主执行，并支持受限的只读联网搜索、网页读取与系统日历查看。'
+    '多项任务分别调用。时间或必要信息缺失时先询问。每条回执报告 Android 是否已确认排程。';

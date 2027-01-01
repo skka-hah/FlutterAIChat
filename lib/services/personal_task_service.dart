@@ -104,6 +104,7 @@ class PersonalTaskService {
       prompt: edit.prompt,
       runAt: edit.runAt,
       expiresAt: edit.runAt.add(executionWindow),
+      recurrence: edit.recurrence,
       canEdit: ownsConversation,
     );
     final scheduled = await _ensureScheduled(task);
@@ -132,8 +133,13 @@ class PersonalTaskService {
     return null;
   }
 
+  /// Advances elapsed recurring tasks and submits any pending plans awaiting
+  /// platform scheduler acknowledgement.
+  Future<void> recoverPendingSchedules() => _recoverSchedules();
+
   Future<void> _recoverSchedules() async {
     try {
+      await _repository.advanceExpiredRecurring();
       for (final (id, revision) in await _repository.pendingSchedules()) {
         await _enqueue(id, revision);
       }
@@ -160,11 +166,12 @@ class PersonalTaskService {
       _repository.recentChatResults(
           afterTurnId: afterTurnId, initialCutoff: initialCutoff);
 
-  /// Saves a single plan. The worker resolves its model at execution time.
+  /// Saves a scheduled plan. The worker resolves its model at execution time.
   Future<PersonalTask> schedule({
     required String title,
     required String prompt,
     required DateTime runAt,
+    PersonalTaskRecurrence recurrence = PersonalTaskRecurrence.once,
     TurnModelBinding? model,
     String? requestId,
     bool Function()? canCreate,
@@ -181,6 +188,7 @@ class PersonalTaskService {
       model: model,
       runAt: runAt,
       expiresAt: runAt.add(executionWindow),
+      recurrence: recurrence,
       requestId: requestId,
       canCreate: canCreate,
     );

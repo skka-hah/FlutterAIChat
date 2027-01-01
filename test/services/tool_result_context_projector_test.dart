@@ -42,6 +42,12 @@ void main() {
           contains('Start window ends (UTC): 2026-07-02T05:40:30.000Z'));
       expect(receipt, isNot(contains('Private')));
     }
+    final recurring = project('create_personal_task', {
+      ...data,
+      'recurrence': 'daily',
+      'scheduleStatus': 'scheduled',
+    });
+    expect(recurring, contains('Recurrence: daily'));
     expect(project('create_personal_task', data), isNot(contains('was saved')));
   });
 

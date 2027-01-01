@@ -99,6 +99,7 @@ void main() {
     await db.execute('DROP INDEX idx_personal_tasks_request');
     await db.execute('ALTER TABLE personal_tasks DROP COLUMN request_key');
     await db.execute('ALTER TABLE personal_tasks DROP COLUMN result_turn_id');
+    await db.execute('ALTER TABLE personal_tasks DROP COLUMN recurrence');
     await db.setVersion(21);
     await db.close();
 
@@ -338,6 +339,151 @@ void main() {
         await repository.fail(task.id, task.revision, 'arbitrary error text'),
         isTrue);
     expect((await repository.get(task.id))?.failureCode, 'execution_failed');
+  });
+
+  test('migrates version 25 personal_tasks cleanly with default once recurrence',
+      () async {
+    final original = await plan();
+    await db.execute('ALTER TABLE personal_tasks DROP COLUMN recurrence');
+    await db.setVersion(25);
+    await db.close();
+
+    storage = DatabaseHelper(databaseName: filename);
+    db = await storage.database;
+    repository = PersonalTaskRepository(storage);
+
+    expect(await db.getVersion(), DatabaseHelper.schemaVersion);
+    final migrated = (await repository.get(original.id))!;
+    expect(migrated.recurrence, PersonalTaskRecurrence.once);
+
+    final daily = await repository.plan(
+      title: 'Morning briefing',
+      prompt: _prompt,
+      model: _model,
+      runAt: _runAt,
+      expiresAt: _expiresAt,
+      recurrence: PersonalTaskRecurrence.daily,
+    );
+    expect((await repository.get(daily.id))?.recurrence,
+        PersonalTaskRecurrence.daily);
+  });
+
+  test(
+      'recurring task completes once per revision and advances cleanly without replay',
+      () async {
+    final task = await repository.plan(
+      title: 'Daily brief',
+      prompt: _prompt,
+      model: _model,
+      runAt: _runAt,
+      expiresAt: _expiresAt,
+      recurrence: PersonalTaskRecurrence.daily,
+    );
+    expect(task.recurrence, PersonalTaskRecurrence.daily);
+
+    final claimed = await repository.claim(task.id, task.revision, _runAt);
+    expect(claimed?.status, PersonalTaskStatus.running);
+
+    final turn = _turn();
+    final events = _events(turn: turn);
+    final finishedAt = _runAt.add(const Duration(minutes: 1));
+    expect(
+      await repository.complete(
+        task.id,
+        task.revision,
+        turn: turn,
+        events: events,
+        now: finishedAt,
+      ),
+      isTrue,
+    );
+
+    // Revision 1 is superseded and cannot be completed or claimed again.
+    expect(
+      await repository.complete(
+        task.id,
+        task.revision,
+        turn: turn,
+        events: events,
+        now: finishedAt,
+      ),
+      isFalse,
+    );
+    expect(await repository.claim(task.id, task.revision, finishedAt), isNull);
+
+    final next = (await repository.get(task.id))!;
+    expect(next.revision, task.revision + 1);
+    expect(next.status, PersonalTaskStatus.planned);
+    expect(next.recurrence, PersonalTaskRecurrence.daily);
+    expect(next.enqueuedAt, isNull);
+    expect(next.runAt, DateTime(2030, 1, 2, 12));
+    expect(next.expiresAt, next.runAt.add(const Duration(minutes: 5)));
+    expect(next.resultGroupId, isNotNull);
+    expect(next.resultTurnId, isNotNull);
+    expect(await repository.pendingSchedules(), [(next.id, next.revision)]);
+
+    // Cancelling stops future recurrences permanently.
+    expect(await repository.cancel(next.id, next.revision), isTrue);
+    final cancelled = (await repository.get(next.id))!;
+    expect(cancelled.status, PersonalTaskStatus.cancelled);
+    expect(await repository.pendingSchedules(), isEmpty);
+    expect(
+      await repository.claim(next.id, next.revision, next.runAt),
+      isNull,
+    );
+  });
+
+  test('recurring task advances on transient failure and missed windows',
+      () async {
+    final task = await repository.plan(
+      title: 'Weekday digest',
+      prompt: _prompt,
+      model: _model,
+      runAt: DateTime(2030, 1, 4, 8, 0), // Friday
+      expiresAt: DateTime(2030, 1, 4, 8, 30),
+      recurrence: PersonalTaskRecurrence.weekdays,
+    );
+    expect(task.runAt.weekday, DateTime.friday);
+
+    // Transient failure advances to Monday 08:00.
+    expect(await repository.claim(task.id, task.revision, task.runAt),
+        isNotNull);
+    expect(
+      await repository.fail(
+        task.id,
+        task.revision,
+        'execution_failed',
+        now: DateTime(2030, 1, 4, 8, 5),
+      ),
+      isTrue,
+    );
+    final afterFail = (await repository.get(task.id))!;
+    expect(afterFail.revision, 2);
+    expect(afterFail.status, PersonalTaskStatus.planned);
+    expect(afterFail.runAt, DateTime(2030, 1, 7, 8, 0)); // Monday
+    expect(afterFail.enqueuedAt, isNull);
+
+    // Offline until Thursday 07:30 -> late claim skips Mon/Tue/Wed and schedules Thu 08:00.
+    expect(
+      await repository.claim(
+        afterFail.id,
+        afterFail.revision,
+        DateTime(2030, 1, 10, 7, 30),
+      ),
+      isNull,
+    );
+    final afterSkip = (await repository.get(task.id))!;
+    expect(afterSkip.revision, 3);
+    expect(afterSkip.status, PersonalTaskStatus.planned);
+    expect(afterSkip.runAt, DateTime(2030, 1, 10, 8, 0)); // Thursday
+    expect(afterSkip.enqueuedAt, isNull);
+
+    // list() after expiry also advances without creating multiple catch-up runs.
+    final listed = await repository.list(now: DateTime(2030, 1, 14, 9, 0));
+    expect(listed, hasLength(1));
+    expect(listed.single.revision, 4);
+    expect(listed.single.status, PersonalTaskStatus.planned);
+    expect(listed.single.runAt, DateTime(2030, 1, 15, 8, 0)); // Tuesday
   });
 }
 

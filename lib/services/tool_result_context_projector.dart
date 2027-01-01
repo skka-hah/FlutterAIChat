@@ -399,8 +399,13 @@ class ToolResultContextProjector {
       _ => null,
     };
     if (receipt == null) return null;
+    final recurrence = _text(data['recurrence']);
+    final recurrenceLine = recurrence != null &&
+            const {'daily', 'weekdays', 'weekly'}.contains(recurrence)
+        ? '\nRecurrence: $recurrence'
+        : '';
     return '$receipt\nEarliest start (UTC): ${runAt.toIso8601String()}\n'
-        'Start window ends (UTC): ${expiresAt.toIso8601String()}';
+        'Start window ends (UTC): ${expiresAt.toIso8601String()}$recurrenceLine';
   }
 
   String? _projectAssistantTaskReceipt(ToolResult result) {

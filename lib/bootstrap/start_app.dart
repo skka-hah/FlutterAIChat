@@ -436,12 +436,14 @@ Future<AppRuntime> _initializeRuntime(
                 required title,
                 required prompt,
                 required runAt,
+                required recurrence,
                 required requestId,
               }) =>
                   tasks.schedule(
                 title: title,
                 prompt: prompt,
                 runAt: runAt,
+                recurrence: recurrence,
                 requestId: requestId,
                 canCreate: ownsTaskExecution,
               ),

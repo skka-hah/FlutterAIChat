@@ -57,6 +57,16 @@ class CalendarReader(private val activity: MainActivity) {
             return
         }
 
+        if (arguments["allowPermissionPrompt"] == false) {
+            result.success(
+                mapOf(
+                    "status" to "permission_denied",
+                    "message" to "read_calendar_permission_denied",
+                )
+            )
+            return
+        }
+
         val shouldRequest = pending.isEmpty()
         pending.add(request)
         if (shouldRequest) {

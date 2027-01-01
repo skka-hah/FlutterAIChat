@@ -58,6 +58,12 @@ void main() {
         .deleteDatabase(p.join(await getDatabasesPath(), filename));
   });
 
+  const expectedReadOnlyTools = [
+    'web_search',
+    'fetch_webpage',
+    'list_calendar_events',
+  ];
+
   PersonalTaskWorker worker(PersonalTaskFixtureModel model,
           {AgentRunManager? runs}) =>
       PersonalTaskWorker(
@@ -141,7 +147,7 @@ void main() {
 
     final request = model.requests.single;
     expect(request.inputs, [fixturePersonalTaskPrompt]);
-    expect(request.tools, isEmpty);
+    expect(request.tools, unorderedEquals(expectedReadOnlyTools));
     expect(request.config.runtimeConfigOverride?.model, currentModel);
     expect(
         request.config.runtimeConfigOverride?.sessionReasoningEffort, 'high');
@@ -327,7 +333,7 @@ void main() {
 
     final request = model.requests.single;
     expect(request.inputs, [fixturePersonalTaskPrompt]);
-    expect(request.tools, isEmpty);
+    expect(request.tools, unorderedEquals(expectedReadOnlyTools));
     expect(request.config.sideRuntimeConfigOverride, isNull);
     expect(request.config.memory, isNull);
     expect(request.config.runtimeConfigOverride?.model, binding.modelId);
@@ -441,7 +447,13 @@ void main() {
             ));
     expect(await worker(model).execute(task.id, task.revision, retried: false),
         'success');
-    expect(model.requests.single.tools, isEmpty);
+    expect(model.requests, isNotEmpty);
+    for (final request in model.requests) {
+      expect(request.tools, unorderedEquals(expectedReadOnlyTools));
+      expect(request.tools, isNot(contains('Write')));
+      expect(request.tools, isNot(contains('Delete')));
+      expect(request.tools, isNot(contains('AskUserQuestion')));
+    }
     final failed = (await repository.get(task.id))!;
     expect(failed.status, PersonalTaskStatus.failed);
     expect(failed.failureCode, 'execution_failed');

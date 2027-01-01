@@ -21,7 +21,7 @@ import '../utils/logger.dart';
 
 class DatabaseHelper with LocalChatHistory implements TurnEventReader {
   static const String _tag = 'DatabaseHelper';
-  static const int schemaVersion = 25;
+  static const int schemaVersion = 26;
   static final DatabaseHelper _instance = DatabaseHelper._internal();
   final String _databaseName;
   Database? _database;
@@ -200,6 +200,15 @@ class DatabaseHelper with LocalChatHistory implements TurnEventReader {
             await _createMessageIndexTables(db);
             await _backfillMessageIndexes(db);
           }
+          if (oldVersion >= 21 && oldVersion < 26) {
+            final columns =
+                await db.rawQuery('PRAGMA table_info(personal_tasks)');
+            if (!columns.any((column) => column['name'] == 'recurrence')) {
+              await db.execute(
+                "ALTER TABLE personal_tasks ADD COLUMN recurrence TEXT NOT NULL DEFAULT 'once'",
+              );
+            }
+          }
         },
       );
     } catch (e, stackTrace) {
@@ -295,6 +304,7 @@ class DatabaseHelper with LocalChatHistory implements TurnEventReader {
         run_at INTEGER NOT NULL,
         expires_at INTEGER NOT NULL CHECK (expires_at > run_at),
         status TEXT NOT NULL,
+        recurrence TEXT NOT NULL DEFAULT 'once',
         enqueued_at INTEGER,
         result_group_id INTEGER UNIQUE,
         failure_code TEXT,

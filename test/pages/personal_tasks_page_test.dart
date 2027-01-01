@@ -27,17 +27,24 @@ void main() {
     await _open(
       tester,
       load: () async => tasks.toList(),
-      schedule: ({required title, required prompt, required runAt}) async {
+      schedule: ({
+        required title,
+        required prompt,
+        required runAt,
+        required recurrence,
+      }) async {
         attempts++;
         expect(title, '整理资料');
         expect(prompt, '  写三条笔记\n保留原始段落  ');
         expect(runAt, expectedRunAt);
+        expect(recurrence, PersonalTaskRecurrence.daily);
         final task = _task(
           1,
           title,
           PersonalTaskStatus.planned,
           runAt,
           prompt: prompt,
+          recurrence: recurrence,
         );
         tasks.add(task);
         return task;
@@ -49,6 +56,7 @@ void main() {
     expect(find.text('执行模型'), findsNothing);
     await tester.enterText(find.byKey(_title), ' 整理资料 ');
     await tester.enterText(find.byKey(_prompt), '  写三条笔记\n保留原始段落  ');
+    await _tapAndSettle(tester, find.text('每天'));
     await tester.tap(find.byKey(_submit));
     await tester.pumpAndSettle();
     expect(find.text('请选择执行日期和时间。'), findsOneWidget);
@@ -68,6 +76,7 @@ void main() {
     expect(find.text('个人任务'), findsOneWidget);
     expect(find.text('之后'), findsOneWidget);
     expect(find.text('整理资料'), findsOneWidget);
+    expect(find.text('每天'), findsOneWidget);
   });
 
   testWidgets('a failed schedule preserves fields and each submit runs once',
@@ -75,10 +84,16 @@ void main() {
     final saving = Completer<PersonalTask>();
     var attempts = 0;
     await _open(tester,
-        schedule: ({required title, required prompt, required runAt}) {
+        schedule: ({
+          required title,
+          required prompt,
+          required runAt,
+          required recurrence,
+        }) {
       attempts++;
       expect(title, '计划名称');
       expect(prompt, '计划正文');
+      expect(recurrence, PersonalTaskRecurrence.once);
       return saving.future;
     });
     await _tapAndSettle(tester, find.byKey(_add));
@@ -228,6 +243,34 @@ void main() {
     await tester.pump(const Duration(seconds: 6));
     expect(reads, 2);
   });
+
+  testWidgets(
+      'recurring task with prior result shows recurrence badge, result action and cancel',
+      (tester) async {
+    final tomorrow = DateTime.now().add(const Duration(days: 1));
+    final recurring = _task(
+      25,
+      '每日早报',
+      PersonalTaskStatus.planned,
+      tomorrow,
+      revision: 2,
+      resultGroupId: 205,
+      recurrence: PersonalTaskRecurrence.weekdays,
+    );
+    final opened = <int>[];
+    await _open(
+      tester,
+      load: () async => [recurring],
+      openResult: (id) async => opened.add(id),
+    );
+    expect(find.text('工作日'), findsOneWidget);
+    await _tapAndSettle(tester, find.byKey(const ValueKey('personal-task-25')));
+    expect(find.text('工作日'), findsOneWidget);
+    expect(find.byKey(_openResult), findsOneWidget);
+    expect(find.byKey(_cancel), findsOneWidget);
+    await _tapAndSettle(tester, find.byKey(_openResult));
+    expect(opened, [205]);
+  });
 }
 
 Future<void> _open(
@@ -246,7 +289,12 @@ Future<void> _open(
       load: load ?? () async => [],
       readStatuses: readStatuses ?? load ?? () async => [],
       schedule: schedule ??
-          ({required title, required prompt, required runAt}) async =>
+          ({
+            required title,
+            required prompt,
+            required runAt,
+            required recurrence,
+          }) async =>
               fail('Unexpected schedule'),
       cancel: cancel ?? (_) async => fail('Unexpected cancel'),
       openResult: openResult ?? (_) async => fail('Unexpected result open'),
@@ -298,6 +346,7 @@ PersonalTask _task(
   int revision = 1,
   int? resultGroupId,
   String prompt = '整理输入文字。',
+  PersonalTaskRecurrence recurrence = PersonalTaskRecurrence.once,
 }) =>
     PersonalTask(
       id: id,
@@ -314,5 +363,6 @@ PersonalTask _task(
       expiresAt: runAt.add(const Duration(minutes: 30)),
       enqueuedAt: runAt.subtract(const Duration(minutes: 1)),
       status: status,
+      recurrence: recurrence,
       resultGroupId: resultGroupId,
     );

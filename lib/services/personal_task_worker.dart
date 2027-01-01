@@ -22,10 +22,15 @@ import '../repositories/chat_turn_step_repository.dart';
 import '../repositories/personal_task_repository.dart';
 import '../storage/web_chat_storage.dart';
 import '../tools/core/tool_runtime_registry.dart';
+import '../tools/handlers/fetch_webpage_tool_handler.dart';
+import '../tools/handlers/list_calendar_events_tool_handler.dart';
+import '../tools/handlers/web_search_tool_handler.dart';
 import '../utils/logger.dart';
 import 'agent_planner_service.dart';
 import 'agent_run_manager.dart';
+import 'calendar/calendar_reader_service.dart';
 import 'chat_service.dart';
+import 'default_tool_adapters.dart';
 import 'model_budget_registry.dart';
 import 'personal_task_service.dart';
 import 'session_llm_config_resolver.dart';
@@ -36,27 +41,42 @@ import 'tool_policy_service.dart';
 import 'transcript_builder_service.dart';
 import 'turn_harness.dart';
 import 'turn_verifier.dart';
+import 'web_search/web_search_router.dart';
 
-/// Executes a one-time task after reserving its owning conversation.
+/// Executes a scheduled task after reserving its owning conversation.
 class PersonalTaskWorker {
   PersonalTaskWorker({
     required PersonalTaskRepository repository,
     required AppSettingsRepository settings,
     required AgentRunManager runs,
     BaseLLM Function(LLMConfig)? createModel,
+    WebSearcher? webSearcher,
+    WebpageFetcher? webpageFetcher,
+    CalendarEventsReader? calendarEventsReader,
+    DateTime Function()? nowProvider,
   })  : _repository = repository,
         _settings = settings,
         _runs = runs,
-        _createModel = createModel;
+        _createModel = createModel,
+        _webSearcher = webSearcher,
+        _webpageFetcher = webpageFetcher,
+        _calendarEventsReader = calendarEventsReader,
+        _nowProvider = nowProvider;
 
-  static const _timeout = Duration(seconds: 60);
+  static const _timeout = Duration(seconds: 90);
   static const _tag = 'PersonalTask';
 
   final PersonalTaskRepository _repository;
   final AppSettingsRepository _settings;
   final AgentRunManager _runs;
   final BaseLLM Function(LLMConfig)? _createModel;
+  final WebSearcher? _webSearcher;
+  final WebpageFetcher? _webpageFetcher;
+  final CalendarEventsReader? _calendarEventsReader;
+  final DateTime Function()? _nowProvider;
   final _active = <(int, int), _PersonalTaskDispatch>{};
+
+  DateTime _now() => _nowProvider?.call() ?? DateTime.now();
 
   /// Receives only task identity from Android and reads saved input from SQL.
   Future<String> execute(int id, int revision, {required bool retried}) async {
@@ -97,8 +117,10 @@ class PersonalTaskWorker {
   Future<String> _claimAndRun(
       int id, int revision, bool retried, AgentRun run) async {
     if (run.isCancellationRequested) return 'retry';
-    if (retried) await _repository.fail(id, revision, 'work_interrupted');
-    final task = await _repository.claim(id, revision, DateTime.now());
+    if (retried) {
+      await _repository.fail(id, revision, 'work_interrupted', now: _now());
+    }
+    final task = await _repository.claim(id, revision, _now());
     if (task == null) {
       final pending = await _repository.get(id);
       return pending?.revision == revision &&
@@ -110,7 +132,9 @@ class PersonalTaskWorker {
     final receipt = {'taskId': id, 'revision': revision};
     Logger.trace(_tag, 'task.started', data: receipt);
     final failure = await _run(task, run);
-    if (failure != null) await _repository.fail(id, revision, failure);
+    if (failure != null) {
+      await _repository.fail(id, revision, failure, now: _now());
+    }
     Logger.trace(
       _tag,
       failure == null ? 'task.completed' : 'task.failed',
@@ -155,7 +179,7 @@ class PersonalTaskWorker {
         final events = ChatEventRepository(storage);
         final steps = ChatTurnStepRepository(storage);
         final policy = ToolPolicyService(repository: _settings);
-        final tools = ToolRuntimeRegistry(handlers: []);
+        final tools = _buildReadOnlyTools(llm: llm, client: client, run: run);
         final harness = TurnHarness(
           plannerService: AgentPlannerService(
             llm: llm,
@@ -175,10 +199,10 @@ class PersonalTaskWorker {
           ),
           chatStorage: storage,
           limits: const AgentLoopLimits(
-            maxIterations: 1,
-            maxToolCallsPerTurn: 1,
-            maxWebLookupRounds: 0,
-            maxExtendedWebLookupRounds: 0,
+            maxIterations: 4,
+            maxToolCallsPerTurn: 6,
+            maxWebLookupRounds: 2,
+            maxExtendedWebLookupRounds: 2,
             maxDuration: _timeout,
           ),
         );
@@ -199,9 +223,13 @@ class PersonalTaskWorker {
               turn: turn.copyWith(id: turnId),
               config: ChatConfig(
                 systemPrompt:
-                    'Complete the scheduled text task using only the supplied material. '
-                    'Respond in the language of the request. Give a self-contained answer. '
-                    'Identify gaps in the provided material without asking a follow-up.',
+                    'Complete the scheduled personal task autonomously. '
+                    'You may use available read-only tools (web search, webpage '
+                    'fetch, and calendar event reading) when needed to gather '
+                    'up-to-date information. Respond in the language of the '
+                    'request with a clear, self-contained answer. Do not ask '
+                    'follow-up questions; if a tool is unavailable or material '
+                    'is missing, state the gap concisely.',
                 runtimeConfigOverride: config,
                 sideModelUnavailable: true,
                 run: run,
@@ -224,6 +252,7 @@ class PersonalTaskWorker {
           turn: completed!,
           events: await events.listEventsByTurn(turnId),
           canPublish: () => !run.isCancellationRequested,
+          now: _now(),
         );
         if (published) return null;
         return run.isCancellationRequested
@@ -236,6 +265,134 @@ class PersonalTaskWorker {
       timer.cancel();
       client.close();
     }
+  }
+
+  ToolRuntimeRegistry _buildReadOnlyTools({
+    required BaseLLM llm,
+    required http.Client client,
+    required AgentRun run,
+  }) {
+    final searchRouter = _webSearcher == null
+        ? WebSearchRouter(
+            loadAdditionalConfig: _settings.getAdditionalConfig,
+            client: client,
+            canStartRequest: () => !run.isCancellationRequested,
+          )
+        : null;
+    final baseWebSearcher = _webSearcher ??
+        ({
+          required String query,
+          int? maxResults,
+          bool includeImages = false,
+          WebSearchOptions? options,
+        }) =>
+            searchRouter!.search(
+              query: query,
+              maxResults: maxResults,
+              includeImages: includeImages,
+              options: options,
+            );
+    final baseWebpageFetcher = _webpageFetcher ??
+        buildDefaultWebpageFetcher(
+          client: client,
+          sideModelLlm: llm,
+        );
+    final baseCalendarReader = _calendarEventsReader ??
+        ({
+          required DateTime startAt,
+          required DateTime endAt,
+          String? query,
+          int limit = CalendarReaderService.defaultLimit,
+        }) =>
+            const CalendarReaderService().listEvents(
+              startAt: startAt,
+              endAt: endAt,
+              query: query,
+              limit: limit,
+              allowPermissionPrompt: false,
+            );
+
+    return ToolRuntimeRegistry(handlers: [
+      WebSearchToolHandler(
+        webSearcher: ({
+          required String query,
+          int? maxResults,
+          bool includeImages = false,
+          WebSearchOptions? options,
+        }) async {
+          if (run.isCancellationRequested) {
+            return ToolResult(
+              toolName: 'web_search',
+              status: ToolExecutionStatus.failure,
+              summary: '联网搜索已取消',
+              data: {
+                'query': query,
+                'reason': 'tool_cancelled',
+              },
+              errorMessage: 'tool_cancelled',
+            );
+          }
+          return baseWebSearcher(
+            query: query,
+            maxResults: maxResults,
+            includeImages: includeImages,
+            options: options,
+          );
+        },
+      ),
+      FetchWebpageToolHandler(
+        webpageFetcher: ({
+          required int groupId,
+          required String url,
+          required String prompt,
+          LLMConfig? sideRuntimeConfigOverride,
+        }) async {
+          if (run.isCancellationRequested) {
+            return ToolResult(
+              toolName: 'fetch_webpage',
+              status: ToolExecutionStatus.failure,
+              summary: '网页读取已取消',
+              data: {
+                'url': url,
+                'host': Uri.tryParse(url)?.host ?? '',
+                'prompt': prompt,
+                'failureReason': 'tool_cancelled',
+                'finalUrl': url,
+              },
+              errorMessage: 'tool_cancelled',
+            );
+          }
+          return baseWebpageFetcher(
+            groupId: groupId,
+            url: url,
+            prompt: prompt,
+            sideRuntimeConfigOverride: sideRuntimeConfigOverride,
+          );
+        },
+      ),
+      ListCalendarEventsToolHandler(
+        calendarEventsReader: ({
+          required DateTime startAt,
+          required DateTime endAt,
+          String? query,
+          int limit = CalendarReaderService.defaultLimit,
+        }) async {
+          if (run.isCancellationRequested) {
+            return const CalendarReadOutcome(
+              status: CalendarReadStatus.failed,
+              message: 'tool_cancelled',
+            );
+          }
+          return baseCalendarReader(
+            startAt: startAt,
+            endAt: endAt,
+            query: query,
+            limit: limit,
+          );
+        },
+        nowProvider: _nowProvider,
+      ),
+    ]);
   }
 
   Future<LLMConfig> _resolveModel(PersonalTask task) async {
@@ -299,8 +456,9 @@ Future<void> runPersonalTaskWorker({
       status = 'failure';
     } else {
       await Logger.initialize();
+      final repository = PersonalTaskRepository(database ?? DatabaseHelper());
       final worker = PersonalTaskWorker(
-        repository: PersonalTaskRepository(database ?? DatabaseHelper()),
+        repository: repository,
         settings: settings ??
             AppSettingsRepository(await SharedPreferences.getInstance()),
         runs: AgentRunManager(maxConcurrentRuns: 1),
@@ -309,6 +467,14 @@ Future<void> runPersonalTaskWorker({
       final (id, revision) = identity;
       status =
           await worker.execute(id, revision, retried: work?['retried'] == true);
+      if (status == 'success') {
+        try {
+          await PersonalTaskService(repository: repository)
+              .recoverPendingSchedules();
+        } catch (_) {
+          // Cold engine may run without the scheduling channel attached.
+        }
+      }
     }
   } finally {
     await channel.invokeMethod<void>('finishWork', {'status': status});
@@ -323,6 +489,7 @@ Future<void> registerPersonalTaskWorkerHost({
 }) async {
   const channel = PersonalTaskService.platformChannel;
   final repository = PersonalTaskRepository(DatabaseHelper());
+  final service = PersonalTaskService(repository: repository);
   final worker = PersonalTaskWorker(
     repository: repository,
     settings: settings,
@@ -331,12 +498,20 @@ Future<void> registerPersonalTaskWorkerHost({
   final releaseColdSlot = Completer<AgentRunOutcome>();
   AgentRun? coldReservation;
   Future<void> notifyFinished(int id, int revision) async {
+    try {
+      await service.recoverPendingSchedules();
+    } catch (_) {
+      Logger.w('PersonalTask', 'task.reschedule_failed');
+    }
     if (onFinished == null) return;
     try {
       final task = await repository.get(id);
       final groupId = task?.originGroupId ?? task?.resultGroupId;
-      if (task?.revision == revision && groupId != null) {
-        await onFinished(groupId, task?.resultTurnId);
+      final matchesRun = task != null &&
+          (task.revision == revision ||
+              (task.recurrence.isRecurring && task.revision == revision + 1));
+      if (matchesRun && groupId != null) {
+        await onFinished(groupId, task.resultTurnId);
       }
     } catch (_) {
       Logger.w('PersonalTask', 'task.refresh_failed');

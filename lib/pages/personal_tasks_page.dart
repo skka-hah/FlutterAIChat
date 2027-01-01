@@ -8,17 +8,20 @@ import '../services/personal_task_service.dart';
 import '../theme/app_control_style.dart';
 import '../theme/app_theme_context.dart';
 import '../widgets/animations/action_mark.dart';
+import '../widgets/shared/app_choice_group.dart';
 import '../widgets/shared/app_fields.dart';
 import '../widgets/shared/app_page_scaffold.dart';
 import '../widgets/shared/app_section_group.dart';
 import '../widgets/shared/app_settings_row.dart';
+import '../widgets/shared/app_surface.dart';
 import '../widgets/shared/app_toolbar_button.dart';
 
-/// Accepts the text and local run time confirmed on the schedule form.
+/// Accepts the text, local run time, and recurrence confirmed on the schedule form.
 typedef PersonalTaskSchedule = Future<PersonalTask> Function({
   required String title,
   required String prompt,
   required DateTime runAt,
+  required PersonalTaskRecurrence recurrence,
 });
 
 /// Shows the current schedule and opens the saved result conversation.
@@ -241,7 +244,14 @@ class _PersonalTasksPageState extends State<PersonalTasksPage> {
                           key: ValueKey('personal-task-${task.id}'),
                           title: task.title,
                           description: _formatDateTime(context, task.runAt),
-                          trailing: _TaskStatusLabel(task: task),
+                          trailing: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            spacing: spacing.xs,
+                            children: [
+                              _TaskRecurrenceBadge(recurrence: task.recurrence),
+                              Flexible(child: _TaskStatusLabel(task: task)),
+                            ],
+                          ),
                           onTap: () => _openDetail(task),
                         ),
                     ],
@@ -275,6 +285,7 @@ class _PersonalTaskSchedulePageState extends State<_PersonalTaskSchedulePage> {
   final _prompt = TextEditingController();
   DateTime? _date;
   TimeOfDay? _time;
+  PersonalTaskRecurrence _recurrence = PersonalTaskRecurrence.once;
   bool _saving = false;
   String? _problem;
 
@@ -350,8 +361,12 @@ class _PersonalTaskSchedulePageState extends State<_PersonalTaskSchedulePage> {
       _problem = null;
     });
     try {
-      final task =
-          await widget.schedule(title: title, prompt: prompt, runAt: runAt);
+      final task = await widget.schedule(
+        title: title,
+        prompt: prompt,
+        runAt: runAt,
+        recurrence: _recurrence,
+      );
       if (mounted) Navigator.of(context).pop(task);
     } catch (_) {
       if (!mounted) return;
@@ -428,11 +443,31 @@ class _PersonalTaskSchedulePageState extends State<_PersonalTaskSchedulePage> {
                         ),
                       ),
                       SizedBox(height: spacing.lg),
+                      Text('重复频率', style: context.sectionTitle),
+                      SizedBox(height: spacing.xs),
+                      AppChoiceGroup<PersonalTaskRecurrence>(
+                        key: const ValueKey('personal-task-recurrence'),
+                        value: _recurrence,
+                        options: {
+                          for (final value in PersonalTaskRecurrence.values)
+                            value: value.label,
+                        },
+                        onChanged: _saving
+                            ? null
+                            : (value) => setState(() {
+                                  _recurrence = value;
+                                  _problem = null;
+                                }),
+                      ),
+                      SizedBox(height: spacing.lg),
                       Text('执行时间', style: context.sectionTitle),
                       SizedBox(height: spacing.xxs),
                       Text(
-                        '所选时间后的 '
-                        '${PersonalTaskService.executionWindow.inMinutes} 分钟内启动一次。',
+                        _recurrence.isRecurring
+                            ? '按${_recurrence.label}循环，每次在计划时间后的 '
+                                '${PersonalTaskService.executionWindow.inMinutes} 分钟内启动。'
+                            : '所选时间后的 '
+                                '${PersonalTaskService.executionWindow.inMinutes} 分钟内启动一次。',
                         style: context.captionStyle,
                       ),
                       SizedBox(height: spacing.sm),
@@ -625,7 +660,15 @@ class _PersonalTaskDetailPageState extends State<_PersonalTaskDetailPage> {
                 children: [
                   Semantics(
                     liveRegion: true,
-                    child: _TaskStatusLabel(task: _task, busy: _busy),
+                    child: Wrap(
+                      spacing: spacing.xs,
+                      runSpacing: spacing.xs,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        _TaskStatusLabel(task: _task, busy: _busy),
+                        _TaskRecurrenceBadge(recurrence: _task.recurrence),
+                      ],
+                    ),
                   ),
                   SizedBox(height: spacing.sm),
                   Text('计划执行 ${_formatDateTime(context, _task.runAt)}',
@@ -664,28 +707,35 @@ class _PersonalTaskDetailPageState extends State<_PersonalTaskDetailPage> {
                   ],
                   if (canCancel || result != null) ...[
                     SizedBox(height: spacing.sm),
-                    if (canCancel)
-                      OutlinedButton(
-                        key: const ValueKey('personal-task-cancel'),
-                        onPressed: _busy ? null : _cancel,
-                        child: const Text('取消计划'),
-                      )
-                    else
-                      FilledButton(
-                        key: const ValueKey('personal-task-open-result'),
-                        onPressed: _busy
-                            ? null
-                            : () => _operate(
-                                  '正在打开会话',
-                                  () async {
-                                    await widget.openResult(result!);
-                                    return _task;
-                                  },
-                                  '未能打开执行会话，请重试。',
-                                ),
-                        child: Text(
-                            _task.originGroupId == result ? '查看原对话' : '打开结果'),
-                      ),
+                    Wrap(
+                      spacing: spacing.sm,
+                      runSpacing: spacing.sm,
+                      children: [
+                        if (result != null)
+                          FilledButton(
+                            key: const ValueKey('personal-task-open-result'),
+                            onPressed: _busy
+                                ? null
+                                : () => _operate(
+                                      '正在打开会话',
+                                      () async {
+                                        await widget.openResult(result);
+                                        return _task;
+                                      },
+                                      '未能打开执行会话，请重试。',
+                                    ),
+                            child: Text(_task.originGroupId == result
+                                ? '查看原对话'
+                                : '打开结果'),
+                          ),
+                        if (canCancel)
+                          OutlinedButton(
+                            key: const ValueKey('personal-task-cancel'),
+                            onPressed: _busy ? null : _cancel,
+                            child: const Text('取消计划'),
+                          ),
+                      ],
+                    ),
                   ],
                 ],
               ),
@@ -715,6 +765,8 @@ Object _taskState(PersonalTask task) => (
       task.id,
       task.revision,
       task.status,
+      task.runAt,
+      task.recurrence,
       task.enqueuedAt,
       task.resultGroupId,
       task.resultTurnId,
@@ -794,6 +846,21 @@ class _ForegroundTaskRefreshState extends State<_ForegroundTaskRefresh> {
 
   @override
   Widget build(BuildContext context) => widget.child;
+}
+
+class _TaskRecurrenceBadge extends StatelessWidget {
+  const _TaskRecurrenceBadge({required this.recurrence});
+
+  final PersonalTaskRecurrence recurrence;
+
+  @override
+  Widget build(BuildContext context) {
+    return AppBadge(
+      label: recurrence.label,
+      tone:
+          recurrence.isRecurring ? AppBadgeTone.active : AppBadgeTone.neutral,
+    );
+  }
 }
 
 class _TaskStatusLabel extends StatelessWidget {

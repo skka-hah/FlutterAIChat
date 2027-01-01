@@ -107,6 +107,10 @@ class CalendarReaderService {
 
   /// Queries calendar events overlapping `[startAt, endAt]`.
   ///
+  /// When [allowPermissionPrompt] is `false`, background callers never trigger
+  /// an OS permission dialog and instead receive [CalendarReadStatus.permissionDenied]
+  /// if calendar access has not already been granted.
+  ///
   /// Missing native handlers (such as Web, desktop, or unmocked tests) degrade
   /// cleanly to [CalendarReadStatus.unsupported].
   Future<CalendarReadOutcome> listEvents({
@@ -114,6 +118,7 @@ class CalendarReaderService {
     required DateTime endAt,
     String? query,
     int limit = defaultLimit,
+    bool allowPermissionPrompt = true,
   }) async {
     final clampedLimit = limit.clamp(1, maxLimit);
     final normalizedQuery = _optionalTrimmedString(query);
@@ -125,6 +130,7 @@ class CalendarReaderService {
           'endTimeMillis': endAt.millisecondsSinceEpoch,
           'limit': clampedLimit,
           if (normalizedQuery != null) 'query': normalizedQuery,
+          if (!allowPermissionPrompt) 'allowPermissionPrompt': false,
         },
       );
       if (response == null) {

@@ -24,6 +24,7 @@ class PersonalTaskRepository {
   PersonalTaskRepository(this._database);
 
   static const _table = 'personal_tasks';
+  static const _defaultExecutionWindow = Duration(minutes: 30);
   static const _matchingState = 'id = ? AND revision = ? AND status = ?';
   static const _joinChatOrigin = '''
     LEFT JOIN chat_turns origin ON origin.id = CAST(task.request_key AS INTEGER)
@@ -56,6 +57,7 @@ class PersonalTaskRepository {
     TurnModelBinding? model,
     required DateTime runAt,
     required DateTime expiresAt,
+    PersonalTaskRecurrence recurrence = PersonalTaskRecurrence.once,
     String? requestId,
     bool Function()? canCreate,
   }) async {
@@ -74,6 +76,7 @@ class PersonalTaskRepository {
       'run_at': runAt.millisecondsSinceEpoch,
       'expires_at': expiresAt.millisecondsSinceEpoch,
       'status': PersonalTaskStatus.planned.name,
+      'recurrence': recurrence.wireValue,
     };
     if (requestId == null) {
       final id = await db.insert(_table, row);
@@ -84,8 +87,14 @@ class PersonalTaskRepository {
           where: 'request_key = ?', whereArgs: [requestId], limit: 1);
       if (existing.isNotEmpty) {
         final saved = existing.single;
-        if (['title', 'prompt', 'model_json', 'run_at', 'expires_at']
-            .any((key) => saved[key] != row[key])) {
+        if ([
+          'title',
+          'prompt',
+          'model_json',
+          'run_at',
+          'expires_at',
+          'recurrence',
+        ].any((key) => saved[key] != row[key])) {
           throw StateError('A plan for this tool step has already been saved');
         }
         return _readTask(saved);
@@ -98,19 +107,72 @@ class PersonalTaskRepository {
     });
   }
 
-  /// Returns the saved tasks after expiring any elapsed unclaimed plans.
+  /// Advances any elapsed unclaimed recurring tasks to their next future
+  /// occurrence without firing missed catch-up runs.
+  Future<void> advanceExpiredRecurring({DateTime? now}) async {
+    final cutoff = now ?? DateTime.now();
+    final db = await _database.database;
+    await db.transaction((tx) async {
+      await _advanceExpiredRecurringInTx(tx, cutoff);
+    });
+  }
+
+  /// Returns the saved tasks after expiring elapsed one-shot plans and
+  /// advancing elapsed recurring plans to their next future occurrence.
   Future<List<PersonalTask>> list({DateTime? now}) async {
-    final timestamp = (now ?? DateTime.now()).millisecondsSinceEpoch;
+    final cutoff = now ?? DateTime.now();
+    final timestamp = cutoff.millisecondsSinceEpoch;
     final db = await _database.database;
     return db.transaction((tx) async {
+      await _advanceExpiredRecurringInTx(tx, cutoff);
       await tx.update(
         _table,
         {'status': PersonalTaskStatus.expired.name},
-        where: 'status = ? AND expires_at <= ?',
-        whereArgs: [PersonalTaskStatus.planned.name, timestamp],
+        where: 'status = ? AND recurrence = ? AND expires_at <= ?',
+        whereArgs: [
+          PersonalTaskStatus.planned.name,
+          PersonalTaskRecurrence.once.wireValue,
+          timestamp,
+        ],
       );
       return _readStatuses(tx, timestamp);
     });
+  }
+
+  Future<void> _advanceExpiredRecurringInTx(
+    Transaction tx,
+    DateTime cutoff,
+  ) async {
+    final rows = await tx.rawQuery(
+      '$_selectTask WHERE task.status = ? AND task.recurrence != ? '
+      'AND task.expires_at <= ?',
+      [
+        PersonalTaskStatus.planned.name,
+        PersonalTaskRecurrence.once.wireValue,
+        cutoff.millisecondsSinceEpoch,
+      ],
+    );
+    for (final row in rows) {
+      final task = _readTask(row);
+      if (task.fromChat && task.originGroupId == null) {
+        await tx.update(
+          _table,
+          {
+            'status': PersonalTaskStatus.failed.name,
+            'failure_code': 'session_unavailable',
+          },
+          where: _matchingState,
+          whereArgs: [task.id, task.revision, PersonalTaskStatus.planned.name],
+        );
+        continue;
+      }
+      await _advanceRecurringRow(
+        tx,
+        task,
+        now: cutoff,
+        expectedStatus: PersonalTaskStatus.planned,
+      );
+    }
   }
 
   /// Read current states without writing to the scheduler register.
@@ -142,12 +204,14 @@ class PersonalTaskRepository {
         $_joinChatOrigin
         JOIN chat_turns result ON result.id = task.result_turn_id
           AND result.group_id = owner.id
-        WHERE task.status = ? AND result.status = ? AND result.id > ?
+        WHERE (task.status = ? OR task.recurrence != ?)
+          AND result.status = ? AND result.id > ?
           ${afterTurnId == null ? 'AND result.completed_at >= ?' : ''}
         ORDER BY result.id DESC
         LIMIT 50
       ''', [
         PersonalTaskStatus.completed.name,
+        PersonalTaskRecurrence.once.wireValue,
         ChatTurnStatus.completed.name,
         afterTurnId ?? 0,
         if (afterTurnId == null) initialCutoff.millisecondsSinceEpoch,
@@ -190,6 +254,7 @@ class PersonalTaskRepository {
     required String prompt,
     required DateTime runAt,
     required DateTime expiresAt,
+    PersonalTaskRecurrence? recurrence,
     required bool Function() canEdit,
   }) async {
     final db = await _database.database;
@@ -209,12 +274,14 @@ class PersonalTaskRepository {
       }
       if (!sameStart && start <= now) throw PersonalTaskEditFailure.invalidTime;
 
+      final nextRecurrence = recurrence ?? current.recurrence;
       final values = {
         'title': title,
         'prompt': prompt,
         'run_at': start,
         'expires_at':
             sameStart ? row['expires_at'] : expiresAt.millisecondsSinceEpoch,
+        'recurrence': nextRecurrence.wireValue,
       };
       if (values.entries.every((entry) => row[entry.key] == entry.value)) {
         return current;
@@ -278,27 +345,54 @@ class PersonalTaskRepository {
     );
   }
 
-  /// Claims an eligible revision once, expiring a late unclaimed wakeup.
+  /// Claims an eligible revision once, expiring a late unclaimed one-shot
+  /// wakeup or advancing a missed recurring plan to its next future occurrence.
   Future<PersonalTask?> claim(int id, int revision, DateTime now) async {
     final db = await _database.database;
     final timestamp = now.millisecondsSinceEpoch;
     final matchingPlan = [id, revision, PersonalTaskStatus.planned.name];
     return db.transaction((tx) async {
-      await tx.update(
-        _table,
-        {'status': PersonalTaskStatus.expired.name},
-        where: '$_matchingState AND expires_at <= ?',
-        whereArgs: [...matchingPlan, timestamp],
-      );
-      final task = await _find(tx, id);
-      if (task == null ||
-          task.revision != revision ||
-          task.status != PersonalTaskStatus.planned ||
-          task.runAt.isAfter(now)) {
+      final existing = await _find(tx, id);
+      if (existing == null ||
+          existing.revision != revision ||
+          existing.status != PersonalTaskStatus.planned) {
         return null;
       }
-      final groupId = task.originGroupId;
-      if (task.fromChat && groupId == null) {
+      if (existing.expiresAt.millisecondsSinceEpoch <= timestamp) {
+        if (existing.recurrence.isRecurring) {
+          if (existing.fromChat && existing.originGroupId == null) {
+            await tx.update(
+              _table,
+              {
+                'status': PersonalTaskStatus.failed.name,
+                'failure_code': 'session_unavailable',
+              },
+              where: _matchingState,
+              whereArgs: matchingPlan,
+            );
+          } else {
+            await _advanceRecurringRow(
+              tx,
+              existing,
+              now: now,
+              expectedStatus: PersonalTaskStatus.planned,
+            );
+          }
+        } else {
+          await tx.update(
+            _table,
+            {'status': PersonalTaskStatus.expired.name},
+            where: '$_matchingState AND expires_at <= ?',
+            whereArgs: [...matchingPlan, timestamp],
+          );
+        }
+        return null;
+      }
+      if (existing.runAt.isAfter(now)) {
+        return null;
+      }
+      final groupId = existing.originGroupId;
+      if (existing.fromChat && groupId == null) {
         await tx.update(
           _table,
           {
@@ -349,15 +443,52 @@ class PersonalTaskRepository {
       );
 
   /// Settles a running attempt with an application-defined failure code.
-  Future<bool> fail(int id, int revision, String code) => _transition(
-        id,
-        revision,
-        from: PersonalTaskStatus.running,
-        to: PersonalTaskStatus.failed,
-        failureCode: _failureCodes.contains(code) ? code : 'execution_failed',
+  ///
+  /// For recurring tasks, transient failures advance to the next future
+  /// occurrence atomically so future runs continue without re-running the
+  /// failed revision. Permanent `session_unavailable` stops recurrence.
+  Future<bool> fail(
+    int id,
+    int revision,
+    String code, {
+    DateTime? now,
+  }) async {
+    final normalizedCode =
+        _failureCodes.contains(code) ? code : 'execution_failed';
+    final db = await _database.database;
+    return db.transaction((tx) async {
+      final task = await _find(tx, id);
+      if (task == null ||
+          task.revision != revision ||
+          task.status != PersonalTaskStatus.running) {
+        return false;
+      }
+      if (task.recurrence.isRecurring &&
+          normalizedCode != 'session_unavailable' &&
+          !(task.fromChat && task.originGroupId == null)) {
+        return _advanceRecurringRow(
+          tx,
+          task,
+          now: now ?? DateTime.now(),
+          expectedStatus: PersonalTaskStatus.running,
+          failureCode: normalizedCode,
+        );
+      }
+      final count = await tx.update(
+        _table,
+        {'status': PersonalTaskStatus.failed.name, 'failure_code': normalizedCode},
+        where: _matchingState,
+        whereArgs: [id, revision, PersonalTaskStatus.running.name],
       );
+      return count == 1;
+    });
+  }
 
   /// Publishes the completed turn to its local conversation atomically.
+  ///
+  /// For recurring tasks, also advances the row to the next future planned
+  /// revision inside the same transaction so the finished revision can never
+  /// be replayed.
   Future<bool> complete(
     int id,
     int revision, {
@@ -365,6 +496,7 @@ class PersonalTaskRepository {
     required List<ChatEvent> events,
     TurnModelBinding? model,
     bool Function()? canPublish,
+    DateTime? now,
   }) async {
     final db = await _database.database;
     return db.transaction((tx) async {
@@ -525,18 +657,74 @@ class PersonalTaskRepository {
             whereArgs: [groupId]);
       }
 
+      if (task.recurrence.isRecurring) {
+        final nextRunAt =
+            task.recurrence.nextRunAt(task.runAt, now ?? DateTime.now());
+        if (nextRunAt != null) {
+          final window = _executionWindowFor(task);
+          await tx.update(
+            _table,
+            {
+              'revision': task.revision + 1,
+              'run_at': nextRunAt.millisecondsSinceEpoch,
+              'expires_at': nextRunAt.add(window).millisecondsSinceEpoch,
+              'status': PersonalTaskStatus.planned.name,
+              'enqueued_at': null,
+              'failure_code': null,
+              'result_group_id': origin == null ? groupId : null,
+              'result_turn_id': turnId,
+            },
+            where: _matchingState,
+            whereArgs: [id, revision, PersonalTaskStatus.running.name],
+          );
+          return true;
+        }
+      }
+
       await tx.update(
         _table,
         {
           'status': PersonalTaskStatus.completed.name,
+          'failure_code': null,
           'result_group_id': origin == null ? groupId : null,
           'result_turn_id': turnId,
         },
-        where: 'id = ?',
-        whereArgs: [id],
+        where: _matchingState,
+        whereArgs: [id, revision, PersonalTaskStatus.running.name],
       );
       return true;
     });
+  }
+
+  Future<bool> _advanceRecurringRow(
+    Transaction tx,
+    PersonalTask task, {
+    required DateTime now,
+    required PersonalTaskStatus expectedStatus,
+    String? failureCode,
+  }) async {
+    final nextRunAt = task.recurrence.nextRunAt(task.runAt, now);
+    if (nextRunAt == null) return false;
+    final window = _executionWindowFor(task);
+    final count = await tx.update(
+      _table,
+      {
+        'revision': task.revision + 1,
+        'run_at': nextRunAt.millisecondsSinceEpoch,
+        'expires_at': nextRunAt.add(window).millisecondsSinceEpoch,
+        'status': PersonalTaskStatus.planned.name,
+        'enqueued_at': null,
+        'failure_code': failureCode,
+      },
+      where: _matchingState,
+      whereArgs: [task.id, task.revision, expectedStatus.name],
+    );
+    return count == 1;
+  }
+
+  Duration _executionWindowFor(PersonalTask task) {
+    final duration = task.expiresAt.difference(task.runAt);
+    return duration > Duration.zero ? duration : _defaultExecutionWindow;
   }
 
   Future<bool> _transition(
@@ -589,6 +777,7 @@ class PersonalTaskRepository {
       throw const FormatException('Invalid personal task model');
     }
     final enqueuedAt = row['enqueued_at'] as int?;
+    final recurrence = PersonalTaskRecurrence.fromStorage(row['recurrence']);
     var status = PersonalTaskStatus.values.byName(row['status'] as String);
     if (now != null &&
         status == PersonalTaskStatus.planned &&
@@ -604,6 +793,7 @@ class PersonalTaskRepository {
       runAt: DateTime.fromMillisecondsSinceEpoch(row['run_at'] as int),
       expiresAt: DateTime.fromMillisecondsSinceEpoch(row['expires_at'] as int),
       status: status,
+      recurrence: recurrence,
       enqueuedAt: enqueuedAt == null
           ? null
           : DateTime.fromMillisecondsSinceEpoch(enqueuedAt),

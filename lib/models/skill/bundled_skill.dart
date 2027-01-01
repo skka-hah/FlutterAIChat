@@ -123,24 +123,24 @@ description: Turn a demonstrated reusable workflow into a focused local Skill wh
   BundledSkill(
     id: personalTaskSkillId,
     title: '个人任务',
-    description: '安排 AI 在指定时间后台处理文本',
+    description: '安排 AI 在指定时间后台执行单次或重复任务',
     category: '任务安排',
-    version: '1.2.0',
+    version: '1.3.0',
     preinstalled: true,
     contents: '''
 ---
 name: create-personal-task
-description: Arrange background AI work for a specified time. Use when the user wants the app to do the work later, including requests about recurring runs.
+description: Arrange one-time or recurring background AI work for a specified time. Use when the user wants the app to do the work later or on a schedule.
 ---
 # 个人任务
 
-用户明确要求应用在后台完成一项文本工作时，安排个人任务。只需要届时提醒用户时用提醒能力，要在当前对话马上拿到答案时直接作答。
+用户明确要求应用在后台定时完成一项工作（如早报、定期资讯整理或稍后处理文本）时，安排个人任务。只需要届时提醒用户时用提醒能力，要在当前对话马上拿到答案时直接作答。
 
-每条个人任务执行一次。一次请求包含多项工作时，为每项分别拟定任务。当前没有每日、每周等重复规则。用户要求重复执行时，说明这一限制，等用户同意改为单次后再安排。
+支持通过 `recurrence` 设置重复频率：`once`（默认单次）、`daily`（每天）、`weekdays`（工作日，周一至周五）或 `weekly`（每周同一天）。一次请求包含多项独立工作时，为每项分别调用。用户要求暂不支持的复杂规则（如每月或自定义间隔）时，先说明当前支持的频率并确认。
 
-将目标、交付格式和用户提供的必要资料写成独立指令。后台任务只读取这段文字。它无法调用工具，也无法读取本对话、附件或文件。需要这些能力时，先判断能否在当前会话取得必要文本并写入指令。执行时间或必要材料未明确时，只追问缺失的信息。
+将目标、交付格式和用户提供的必要背景写成独立指令。后台任务执行时无法读取原对话历史、附件或本地文件，也不能向用户追问或执行写操作，但可按需调用受限的只读工具（联网搜索、网页读取、查看系统日历）。执行时间或必要材料未明确时，只追问缺失的信息。
 
-用 `create_personal_task` 直接提交名称、独立指令和带时区的最早执行时间。相对时间依据运行时提供的本机日期、时间和时区偏移换算。多项任务各用一次调用。用户明确要求立即交由后台执行时，时间传 `now`。系统可在最早时间起 30 分钟内启动任务。直接按每条实际回执说明已安排、已保存待系统排程或未能安排。任务沿用原对话执行时选用的模型，执行结果会追加在原对话。用户可点开任务卡查看或修改已保存的计划。
+用 `create_personal_task` 提交名称、独立指令、带时区的最早执行时间和可选的 `recurrence`。相对时间依据运行时提供的本机日期、时间和时区偏移换算。用户明确要求立即交由后台执行时，时间传 `now`。系统可在最早时间起 30 分钟内启动任务，重复任务会在每次完成、失败或错过窗口后自动安排下一次未来时间，不会集中补跑。直接按每条实际回执说明已安排、已保存待系统排程或未能安排。任务沿用原对话执行时选用的模型，执行结果会追加在原对话。用户可点开任务卡查看、修改或取消计划。
 ''',
   ),
 ];

@@ -7,7 +7,9 @@ import '../../services/personal_task_service.dart';
 import '../../theme/app_control_style.dart';
 import '../../theme/app_theme_context.dart';
 import '../settings/settings_activity.dart';
+import '../shared/app_choice_group.dart';
 import '../shared/app_fields.dart';
+import '../shared/app_surface.dart';
 
 /// The saved tool call that owns a chat task.
 typedef ChatPersonalTaskOrigin = ({
@@ -147,6 +149,7 @@ class _TaskFormState extends State<_TaskForm> {
   late final _title = TextEditingController(text: widget.task.title);
   late final _prompt = TextEditingController(text: widget.task.prompt);
   late DateTime _runAt = widget.task.runAt;
+  late PersonalTaskRecurrence _recurrence = widget.task.recurrence;
   final _titleFocus = FocusNode();
   final _promptFocus = FocusNode();
   bool _picking = false;
@@ -156,7 +159,8 @@ class _TaskFormState extends State<_TaskForm> {
   bool get _changed =>
       _title.text.trim() != widget.task.title ||
       _prompt.text != widget.task.prompt ||
-      !_runAt.isAtSameMomentAs(widget.task.runAt);
+      !_runAt.isAtSameMomentAs(widget.task.runAt) ||
+      _recurrence != widget.task.recurrence;
 
   @override
   void dispose() {
@@ -287,6 +291,7 @@ class _TaskFormState extends State<_TaskForm> {
         title: title,
         prompt: prompt,
         runAt: _runAt,
+        recurrence: _recurrence,
       ));
     } on PersonalTaskEditFailure catch (failure) {
       if (mounted) setState(() => _error = failure.message);
@@ -312,9 +317,22 @@ class _TaskFormState extends State<_TaskForm> {
           Text(task.title, style: context.sectionTitle),
           SelectableText(task.prompt,
               style: context.uiType(15).copyWith(height: 1.5)),
-          Text(
-            '${personalTaskStatusLabel(task)} · ${personalTaskDayLabel(local)} ${personalTaskClockLabel(local)}',
-            style: context.captionStyle,
+          Wrap(
+            spacing: context.appThemeSpec.core.spacing.xs,
+            runSpacing: context.appThemeSpec.core.spacing.xs,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              AppBadge(
+                label: task.recurrence.label,
+                tone: task.recurrence.isRecurring
+                    ? AppBadgeTone.active
+                    : AppBadgeTone.neutral,
+              ),
+              Text(
+                '${personalTaskStatusLabel(task)} · ${personalTaskDayLabel(local)} ${personalTaskClockLabel(local)}',
+                style: context.captionStyle,
+              ),
+            ],
           ),
         ],
       ),
@@ -393,6 +411,27 @@ class _TaskFormState extends State<_TaskForm> {
                         children: [date, time],
                       );
                     }),
+                  ],
+                ),
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  spacing: gap.xs,
+                  children: [
+                    Text('重复频率', style: context.captionStyle),
+                    AppChoiceGroup<PersonalTaskRecurrence>(
+                      key: const ValueKey('personal-task-recurrence'),
+                      value: _recurrence,
+                      options: {
+                        for (final value in PersonalTaskRecurrence.values)
+                          value: value.label,
+                      },
+                      onChanged: _saving
+                          ? null
+                          : (value) => setState(() {
+                                _recurrence = value;
+                                _error = null;
+                              }),
+                    ),
                   ],
                 ),
                 if (widget.task.status == PersonalTaskStatus.expired)

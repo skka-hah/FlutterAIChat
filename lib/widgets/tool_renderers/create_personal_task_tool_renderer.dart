@@ -16,6 +16,7 @@ import '../../theme/app_theme_context.dart';
 import '../personal_task/personal_task_edit_sheet.dart';
 import '../shared/app_bottom_sheet.dart';
 import '../shared/app_press_feedback.dart';
+import '../shared/app_surface.dart';
 
 /// Delivers a scheduled task as a standalone receipt in the chat timeline.
 class CreatePersonalTaskToolUiRenderer extends ToolUiRenderer
@@ -77,6 +78,7 @@ class CreatePersonalTaskToolUiRenderer extends ToolUiRenderer
       taskId: taskId,
       title: title,
       runAt: runAt,
+      recurrence: PersonalTaskRecurrence.fromStorage(data['recurrence']),
       turnId: hasSource ? turnId : null,
       stepId: hasSource ? stepId : null,
       scheduled: data['scheduleStatus'] == 'scheduled',
@@ -101,6 +103,7 @@ class _TaskReceiptCard extends ConsumerStatefulWidget {
     required this.taskId,
     required this.title,
     required this.runAt,
+    required this.recurrence,
     required this.turnId,
     required this.stepId,
     required this.scheduled,
@@ -109,6 +112,7 @@ class _TaskReceiptCard extends ConsumerStatefulWidget {
   final int taskId;
   final String title;
   final DateTime runAt;
+  final PersonalTaskRecurrence recurrence;
   final int? turnId;
   final int? stepId;
   final bool scheduled;
@@ -175,6 +179,7 @@ class _TaskReceiptCardState extends ConsumerState<_TaskReceiptCard> {
             ? '已安排'
             : '待调度';
     final date = (task?.runAt ?? widget.runAt).toLocal();
+    final recurrence = task?.recurrence ?? widget.recurrence;
     final spec = context.appThemeSpec;
     final gap = spec.core.spacing;
     final shape = RoundedRectangleBorder(
@@ -218,10 +223,23 @@ class _TaskReceiptCardState extends ConsumerState<_TaskReceiptCard> {
                                 overflow: TextOverflow.ellipsis,
                                 style: context.uiType(15,
                                     weight: FontWeight.w600)),
-                            Text(
-                              '$status · ${personalTaskDayLabel(date)} ${personalTaskClockLabel(date)}',
-                              style:
-                                  context.uiType(13, color: spec.secondaryText),
+                            Wrap(
+                              spacing: gap.xs,
+                              runSpacing: gap.xxs,
+                              crossAxisAlignment: WrapCrossAlignment.center,
+                              children: [
+                                Text(
+                                  '$status · ${personalTaskDayLabel(date)} ${personalTaskClockLabel(date)}',
+                                  style: context.uiType(13,
+                                      color: spec.secondaryText),
+                                ),
+                                AppBadge(
+                                  label: recurrence.label,
+                                  tone: recurrence.isRecurring
+                                      ? AppBadgeTone.active
+                                      : AppBadgeTone.neutral,
+                                ),
+                              ],
                             ),
                           ],
                         ),

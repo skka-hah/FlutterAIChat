@@ -360,4 +360,58 @@ void main() {
     expect((await service().load()).first.enqueuedAt, isNotNull);
     expect(calls, [payload(first), payload(second), payload(first)]);
   });
+
+  test('schedules recurring plans, updates recurrence on edit, and recovers expired recurring tasks',
+      () async {
+    final calls = <Object?>[];
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      calls.add(call.arguments);
+      return null;
+    });
+
+    final created = await service().schedule(
+      title: '每日早报',
+      prompt: fixturePersonalTaskPrompt,
+      runAt: now.add(const Duration(minutes: 10)),
+      recurrence: PersonalTaskRecurrence.daily,
+    );
+    expect(created.recurrence, PersonalTaskRecurrence.daily);
+    expect(created.enqueuedAt, isNotNull);
+
+    final chat = await chatPlan(now.add(const Duration(minutes: 5)));
+    final revised = await service().editChatTask(
+      groupId: chat.groupId,
+      taskId: chat.task.id,
+      turnId: chat.turnId,
+      stepId: chat.stepId,
+      revision: chat.task.revision,
+      edit: PersonalTaskEdit(
+        title: chat.task.title,
+        prompt: chat.task.prompt,
+        runAt: chat.task.runAt,
+        recurrence: PersonalTaskRecurrence.weekdays,
+      ),
+      ownsConversation: () => true,
+    );
+    expect(revised.recurrence, PersonalTaskRecurrence.weekdays);
+    expect(revised.revision, chat.task.revision + 1);
+
+    // Simulate a recurring task whose window expired 3 days ago while offline.
+    final missedRunAt = now.subtract(const Duration(days: 3, hours: 1));
+    final missed = await repository.plan(
+      title: '离线错过的日报',
+      prompt: fixturePersonalTaskPrompt,
+      runAt: missedRunAt,
+      expiresAt: missedRunAt.add(PersonalTaskService.executionWindow),
+      recurrence: PersonalTaskRecurrence.daily,
+    );
+    calls.clear();
+    final loaded = await service().load();
+    final advanced = loaded.firstWhere((item) => item.id == missed.id);
+    expect(advanced.revision, missed.revision + 1);
+    expect(advanced.status, PersonalTaskStatus.planned);
+    expect(advanced.runAt.isAfter(now), isTrue);
+    expect(advanced.enqueuedAt, isNotNull);
+    expect(calls, [payload(advanced)]);
+  });
 }

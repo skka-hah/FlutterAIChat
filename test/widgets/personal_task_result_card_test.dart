@@ -78,6 +78,9 @@ void main() {
     expect(find.text('14:37'), findsNothing);
     await tester.enterText(title, '更新后的任务');
     await tester.enterText(prompt, '  整理会议纪要并发送提纲。\n补充背景。  ');
+    await tester.ensureVisible(find.text('每天'));
+    await tester.tap(find.text('每天'));
+    await tester.pumpAndSettle();
     service.gate = Completer<void>();
     await tester.pump();
     final button = tester.getCenter(save);
@@ -90,8 +93,10 @@ void main() {
     expect(service.writes, 1);
     expect(service.task.title, '更新后的任务');
     expect(service.task.prompt, '  整理会议纪要并发送提纲。\n补充背景。  ');
+    expect(service.task.recurrence, PersonalTaskRecurrence.daily);
     expect(service.task.revision, 2);
     expect(find.text('更新后的任务'), findsOneWidget);
+    expect(find.text('每天'), findsOneWidget);
     expect(find.text('另一个任务'), findsOneWidget);
     expect(find.byType(TextField), findsNothing);
   });
@@ -430,6 +435,7 @@ class _TaskService extends Fake implements PersonalTaskService {
       runAt: edit.runAt,
       expiresAt: edit.runAt.add(PersonalTaskService.executionWindow),
       status: task.status,
+      recurrence: edit.recurrence ?? task.recurrence,
       enqueuedAt: task.enqueuedAt,
     );
   }

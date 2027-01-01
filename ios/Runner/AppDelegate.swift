@@ -341,12 +341,17 @@ private final class CalendarReader {
       "message": "read_calendar_permission_denied",
     ]
 
+    let allowPermissionPrompt = (arguments?["allowPermissionPrompt"] as? Bool) ?? true
     let status = EKEventStore.authorizationStatus(for: .event)
     if #available(iOS 17.0, *) {
       switch status {
       case .fullAccess:
         executeRead()
       case .notDetermined:
+        guard allowPermissionPrompt else {
+          result(deniedPayload)
+          return
+        }
         store.requestFullAccessToEvents { [weak self] granted, _ in
           guard granted else {
             DispatchQueue.main.async { result(deniedPayload) }
@@ -363,6 +368,10 @@ private final class CalendarReader {
       case .authorized:
         executeRead()
       case .notDetermined:
+        guard allowPermissionPrompt else {
+          result(deniedPayload)
+          return
+        }
         store.requestAccess(to: .event) { [weak self] granted, _ in
           guard granted else {
             DispatchQueue.main.async { result(deniedPayload) }

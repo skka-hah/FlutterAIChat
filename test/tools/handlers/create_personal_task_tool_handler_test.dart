@@ -24,6 +24,7 @@ void main() {
     String title,
     String prompt,
     DateTime runAt,
+    PersonalTaskRecurrence recurrence,
     String id,
   })>[];
   late CreatePersonalTaskToolHandler handler;
@@ -38,9 +39,15 @@ void main() {
           {required title,
           required prompt,
           required runAt,
+          required recurrence,
           required requestId}) async {
-        requests
-            .add((title: title, prompt: prompt, runAt: runAt, id: requestId));
+        requests.add((
+          title: title,
+          prompt: prompt,
+          runAt: runAt,
+          recurrence: recurrence,
+          id: requestId,
+        ));
         return PersonalTask(
           id: 42,
           revision: 1,
@@ -49,6 +56,7 @@ void main() {
           runAt: runAt,
           expiresAt: runAt.add(const Duration(minutes: 30)),
           status: PersonalTaskStatus.planned,
+          recurrence: recurrence,
           enqueuedAt: acknowledged ? now : null,
         );
       },
@@ -113,11 +121,16 @@ void main() {
     expect(definition.resolvedRuntimeKind, ToolRuntimeKind.immediate);
     expect(definition.requiredPreinstalledSkillId, personalTaskSkillId);
     expect(definition.argumentSchema!.properties.keys,
-        ['title', 'prompt', 'runAt']);
+        ['title', 'prompt', 'runAt', 'recurrence']);
     expect(definition.argumentSchema!.required, ['title', 'prompt', 'runAt']);
+    expect(
+      definition.argumentSchema!.properties['recurrence']!.enumValues,
+      ['once', 'daily', 'weekdays', 'weekly'],
+    );
   });
 
-  test('normalizes the exact instant and discards model metadata', () async {
+  test('normalizes the exact instant, default recurrence, and discards model metadata',
+      () async {
     final result = await prepare({
       ...input,
       'modelLabel': 'Planner-selected model',
@@ -128,7 +141,26 @@ void main() {
       'title': 'Write a summary',
       'prompt': prompt,
       'runAt': '2026-07-02T05:10:30.000Z',
+      'recurrence': 'once',
     });
+    expect(requests, isEmpty);
+  });
+
+  test('accepts valid recurrence values and rejects unsupported ones',
+      () async {
+    for (final cadence in ['once', 'daily', 'weekdays', 'weekly']) {
+      final normalized = await prepare({...input, 'recurrence': cadence});
+      expect(normalized['recurrence'], cadence);
+    }
+    for (final invalid in ['monthly', 'every_day', 123, '']) {
+      final result = await handler.normalizeArguments(
+        rawArguments: {...input, 'recurrence': invalid},
+        userMessage: 'Schedule my recurring task.',
+        history: const [],
+        now: now,
+      );
+      expect(result.errorCode, 'invalid_task_recurrence', reason: '$invalid');
+    }
     expect(requests, isEmpty);
   });
 
@@ -168,6 +200,7 @@ void main() {
     expect(arguments['runAt'], '2026-07-01T13:00:00.000Z');
     expect(requests.single.runAt, now);
     expect(requests.single.prompt, prompt);
+    expect(requests.single.recurrence, PersonalTaskRecurrence.once);
     expect(requests.single.id, '2:19');
     expect(result.status, ToolExecutionStatus.success);
     expect(result.data, {
@@ -175,8 +208,19 @@ void main() {
       'title': 'Write a summary',
       'runAt': '2026-07-01T13:00:00.000Z',
       'expiresAt': '2026-07-01T13:30:00.000Z',
+      'recurrence': 'once',
       'scheduleStatus': 'scheduled',
     });
+  });
+
+  test('forwards explicit recurrence to scheduler and receipt payload',
+      () async {
+    final arguments = await prepare({...input, 'recurrence': 'weekdays'});
+    final result = await execute(arguments);
+
+    expect(requests.single.recurrence, PersonalTaskRecurrence.weekdays);
+    expect(result.status, ToolExecutionStatus.success);
+    expect(result.data['recurrence'], 'weekdays');
   });
 
   test('reports a saved plan that still awaits the scheduler', () async {
