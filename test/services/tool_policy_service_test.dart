@@ -7,9 +7,13 @@ import 'package:ai_chat/models/llm/llm_provider_model.dart';
 import 'package:ai_chat/models/skill/bundled_skill.dart';
 import 'package:ai_chat/repositories/app_settings_repository.dart';
 import 'package:ai_chat/repositories/llm_local_defaults.dart';
+import 'package:ai_chat/services/location/host_location_service.dart';
 import 'package:ai_chat/services/tool_policy_service.dart';
 import 'package:ai_chat/tools/handlers/create_personal_task_tool_handler.dart';
 import 'package:ai_chat/tools/handlers/delete_tool_handler.dart';
+import 'package:ai_chat/tools/handlers/extract_image_text_tool_handler.dart';
+import 'package:ai_chat/tools/handlers/get_current_location_tool_handler.dart';
+import 'package:ai_chat/tools/handlers/scan_image_code_tool_handler.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -530,6 +534,99 @@ void main() {
         await service.resolveExecutionMode(explicitPhoneTool),
         ToolPolicyDecision.requireConfirmation,
       );
+    });
+
+    test(
+        'get_current_location requires bound confirmation by default and honors trust/block',
+        () async {
+      final locationDef = GetCurrentLocationToolHandler(
+        locationReader: ({
+          precision = LocationPrecision.coarse,
+          allowPermissionPrompt = true,
+          includeAdminArea = true,
+          timeout = HostLocationService.defaultTimeout,
+          cancelTrigger,
+          isOwnerActive,
+        }) async =>
+            const LocationReadOutcome(status: LocationReadStatus.unavailable),
+      ).definition;
+
+      expect(locationDef.requiresConfirmation, isTrue);
+      expect(locationDef.requiresBoundApproval, isTrue);
+      expect(locationDef.bindsApprovalTarget, isTrue);
+      expect(locationDef.isConcurrencySafe, isFalse);
+
+      // Conservative and balanced modes require user confirmation.
+      await service.saveExecutionMode(ToolExecutionMode.conservative);
+      expect(
+        await service.resolveExecutionMode(locationDef),
+        ToolPolicyDecision.requireConfirmation,
+      );
+
+      await service.saveExecutionMode(ToolExecutionMode.balanced);
+      final balancedAccess = await service.resolveToolAccess(locationDef);
+      expect(
+        balancedAccess.executionDecision,
+        ToolPolicyDecision.requireConfirmation,
+      );
+      expect(balancedAccess.isVisibleToPlanner, isTrue);
+
+      // Explicit trust promotes to autoRun; untrust restores confirmation.
+      await service.trustTool(locationDef.name);
+      expect(
+        await service.resolveExecutionMode(locationDef),
+        ToolPolicyDecision.autoRun,
+      );
+      await service.untrustTool(locationDef.name);
+      expect(
+        await service.resolveExecutionMode(locationDef),
+        ToolPolicyDecision.requireConfirmation,
+      );
+
+      // Aggressive mode auto-runs unless blocked.
+      await service.saveExecutionMode(ToolExecutionMode.aggressive);
+      expect(
+        await service.resolveExecutionMode(locationDef),
+        ToolPolicyDecision.autoRun,
+      );
+
+      // Blocking hides it from planner and blocks execution even in aggressive mode.
+      await service.blockTool(locationDef.name);
+      final blockedAccess = await service.resolveToolAccess(locationDef);
+      expect(blockedAccess.executionDecision, ToolPolicyDecision.blocked);
+      expect(blockedAccess.isVisibleToPlanner, isFalse);
+    });
+
+    test(
+        'extract_image_text and scan_image_code auto-run read-only across all modes unless blocked',
+        () async {
+      final visionDefs = [
+        ExtractImageTextToolHandler().definition,
+        ScanImageCodeToolHandler().definition,
+      ];
+
+      for (final def in visionDefs) {
+        expect(def.requiresConfirmation, isFalse, reason: def.name);
+        expect(def.isConcurrencySafe, isTrue, reason: def.name);
+        expect(def.canReadAlongsideQuestion, isTrue, reason: def.name);
+
+        for (final mode in ToolExecutionMode.values) {
+          await service.saveExecutionMode(mode);
+          final access = await service.resolveToolAccess(def);
+          expect(
+            access.executionDecision,
+            ToolPolicyDecision.autoRun,
+            reason: '${def.name} in $mode',
+          );
+          expect(access.isVisibleToPlanner, isTrue, reason: def.name);
+        }
+
+        await service.blockTool(def.name);
+        final blocked = await service.resolveToolAccess(def);
+        expect(blocked.executionDecision, ToolPolicyDecision.blocked,
+            reason: def.name);
+        expect(blocked.isVisibleToPlanner, isFalse, reason: def.name);
+      }
     });
   });
 }

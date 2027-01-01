@@ -10,17 +10,25 @@ import 'package:ai_chat/models/llm/llm_provider_model.dart';
 import 'package:ai_chat/repositories/app_settings_repository.dart';
 import 'package:ai_chat/repositories/llm_local_defaults.dart';
 import 'package:ai_chat/services/assistant_profile_store.dart';
+import 'package:ai_chat/services/assistant_worker_capabilities.dart';
+import 'package:ai_chat/services/location/host_location_service.dart';
 import 'package:ai_chat/services/mcp/deep_wiki_connection.dart';
 import 'package:ai_chat/services/skills/skill_runtime_service.dart';
 import 'package:ai_chat/services/skills/skill_storage_service.dart';
 import 'package:ai_chat/services/tool_executor.dart';
+import 'package:ai_chat/services/vision/host_vision_service.dart';
 import 'package:ai_chat/tools/core/tool_execution_context.dart';
 import 'package:ai_chat/tools/core/tool_runtime_registry.dart';
 import 'package:ai_chat/tools/default_tool_runtime_registry.dart';
 import 'package:ai_chat/tools/handlers/create_artifact_guideline_tool_handler.dart';
 import 'package:ai_chat/tools/handlers/deep_wiki_structure_tool_handler.dart';
+import 'package:ai_chat/tools/handlers/extract_image_text_tool_handler.dart';
+import 'package:ai_chat/tools/handlers/get_current_location_tool_handler.dart';
+import 'package:ai_chat/tools/handlers/scan_image_code_tool_handler.dart';
 import 'package:ai_chat/tools/handlers/update_assistant_personality_tool_handler.dart';
 import 'package:ai_chat/theme/app_theme_spec.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -477,5 +485,185 @@ void main() {
       definitions.map((item) => item.name),
       contains('create_visualization__guideline'),
     );
+  });
+
+  group('Shared host capability gating (location & vision)', () {
+    tearDown(() {
+      debugDefaultTargetPlatformOverride = null;
+    });
+
+    test('omits location and vision tools on unsupported desktop/web hosts by default',
+        () {
+      for (final desktop in const [
+        TargetPlatform.macOS,
+        TargetPlatform.windows,
+        TargetPlatform.linux,
+      ]) {
+        debugDefaultTargetPlatformOverride = desktop;
+        final registry = buildDefaultToolRuntimeRegistry(
+          toolExecutor: ToolExecutor(chatStorage: FakeChatStorage()),
+        );
+        expect(registry.findHandler(GetCurrentLocationToolHandler.toolName),
+            isNull,
+            reason: '$desktop');
+        expect(registry.findHandler(ExtractImageTextToolHandler.toolName),
+            isNull,
+            reason: '$desktop');
+        expect(registry.findHandler(ScanImageCodeToolHandler.toolName), isNull,
+            reason: '$desktop');
+      }
+    });
+
+    test('registers location and vision tools on mobile hosts and hides them from web/desktop definitions',
+        () {
+      for (final mobile in const [TargetPlatform.android, TargetPlatform.iOS]) {
+        debugDefaultTargetPlatformOverride = mobile;
+        final registry = buildDefaultToolRuntimeRegistry(
+          toolExecutor: ToolExecutor(chatStorage: FakeChatStorage()),
+        );
+        expect(
+          registry.findHandler(GetCurrentLocationToolHandler.toolName),
+          isNotNull,
+          reason: '$mobile',
+        );
+        expect(
+          registry.findHandler(ExtractImageTextToolHandler.toolName),
+          isNotNull,
+          reason: '$mobile',
+        );
+        expect(
+          registry.findHandler(ScanImageCodeToolHandler.toolName),
+          isNotNull,
+          reason: '$mobile',
+        );
+
+        for (final supported in const ['android', 'ios']) {
+          final names = registry
+              .getDefinitionsForPlatform(supported)
+              .map((d) => d.name);
+          expect(
+            names,
+            containsAll(const [
+              GetCurrentLocationToolHandler.toolName,
+              ExtractImageTextToolHandler.toolName,
+              ScanImageCodeToolHandler.toolName,
+            ]),
+          );
+        }
+        for (final unsupported in const ['web', 'macos', 'windows', 'linux']) {
+          final names = registry
+              .getDefinitionsForPlatform(unsupported)
+              .map((d) => d.name);
+          expect(names, isNot(contains(GetCurrentLocationToolHandler.toolName)));
+          expect(names, isNot(contains(ExtractImageTextToolHandler.toolName)));
+          expect(names, isNot(contains(ScanImageCodeToolHandler.toolName)));
+        }
+      }
+    });
+
+    test('supports explicit flags, injected services, and explicit disable override',
+        () async {
+      TestWidgetsFlutterBinding.ensureInitialized();
+      debugDefaultTargetPlatformOverride = TargetPlatform.linux;
+
+      const locationChannel = MethodChannel('test/registry_location');
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(locationChannel, (call) async {
+        if (call.method == HostLocationService.getCurrentLocationMethod) {
+          return {
+            'status': 'ok',
+            'latitude': 31.23,
+            'longitude': 121.47,
+            'coordSystem': 'wgs84',
+            'effectivePrecision': 'coarse',
+            'accuracyMeters': 1200.0,
+          };
+        }
+        return null;
+      });
+      addTearDown(() {
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(locationChannel, null);
+      });
+
+      final injectedLocation = HostLocationService(channel: locationChannel);
+      final injectedVision = HostVisionService(isPlatformSupported: () => true);
+
+      // Explicitly injected services enable registration even on non-mobile host.
+      final injectedRegistry = buildDefaultToolRuntimeRegistry(
+        toolExecutor: ToolExecutor(chatStorage: FakeChatStorage()),
+        hostLocationService: injectedLocation,
+        hostVisionService: injectedVision,
+      );
+      final locationHandler =
+          injectedRegistry.findHandler(GetCurrentLocationToolHandler.toolName)!;
+      expect(
+        injectedRegistry.findHandler(ExtractImageTextToolHandler.toolName),
+        isNotNull,
+      );
+      expect(
+        injectedRegistry.findHandler(ScanImageCodeToolHandler.toolName),
+        isNotNull,
+      );
+
+      final locationResult = await locationHandler.execute(
+        ToolExecutionContext(
+          groupId: 1,
+          toolName: GetCurrentLocationToolHandler.toolName,
+          arguments: const {'precision': 'coarse'},
+          history: const <ChatMessage>[],
+          now: DateTime.utc(2027, 1, 1),
+        ),
+      );
+      expect(locationResult.status, ToolExecutionStatus.success);
+      expect(locationResult.data['latitude'], 31.23);
+
+      // Explicit supportsLocation/supportsVision=false overrides injected services.
+      final disabledRegistry = buildDefaultToolRuntimeRegistry(
+        toolExecutor: ToolExecutor(chatStorage: FakeChatStorage()),
+        hostLocationService: injectedLocation,
+        hostVisionService: injectedVision,
+        supportsLocation: false,
+        supportsVision: false,
+      );
+      expect(
+        disabledRegistry.findHandler(GetCurrentLocationToolHandler.toolName),
+        isNull,
+      );
+      expect(
+        disabledRegistry.findHandler(ExtractImageTextToolHandler.toolName),
+        isNull,
+      );
+      expect(
+        disabledRegistry.findHandler(ScanImageCodeToolHandler.toolName),
+        isNull,
+      );
+
+      // Delegated assistant worker registry built with supportsLocation: false
+      // (matching start_app.dart) omits interactive location while retaining
+      // offline read-only vision tools.
+      final workerChatRegistry = buildDefaultToolRuntimeRegistry(
+        toolExecutor: ToolExecutor(chatStorage: FakeChatStorage()),
+        hostLocationService: null,
+        supportsLocation: false,
+        hostVisionService: injectedVision,
+        supportsVision: true,
+      );
+      final workerRegistry = buildAssistantWorkerToolRegistry(
+        chatRegistry: workerChatRegistry,
+      );
+      expect(
+        workerRegistry.findHandler(GetCurrentLocationToolHandler.toolName),
+        isNull,
+      );
+      expect(
+        workerRegistry.findHandler(ExtractImageTextToolHandler.toolName),
+        isNotNull,
+      );
+      expect(
+        workerRegistry.findHandler(ScanImageCodeToolHandler.toolName),
+        isNotNull,
+      );
+    });
   });
 }

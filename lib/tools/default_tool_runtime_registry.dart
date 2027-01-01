@@ -1,8 +1,12 @@
+import 'package:flutter/foundation.dart';
+
 import '../services/application/capabilities.dart';
 import '../services/calendar/calendar_reader_service.dart';
+import '../services/location/host_location_service.dart';
 import '../services/tool_executor.dart';
 import '../services/image_generation_config_resolver.dart';
 import '../services/skills/skill_runtime_service.dart';
+import '../services/vision/host_vision_service.dart';
 import '../repositories/app_settings_repository.dart';
 import 'core/request_limiter.dart';
 import 'core/tool_handler.dart';
@@ -22,8 +26,10 @@ import 'handlers/deep_wiki_structure_tool_handler.dart';
 import 'handlers/delete_tool_handler.dart';
 import 'handlers/delegate_readonly_tool_handler.dart';
 import 'handlers/edit_tool_handler.dart';
+import 'handlers/extract_image_text_tool_handler.dart';
 import 'handlers/fetch_webpage_tool_handler.dart';
 import 'handlers/generate_image_tool_handler.dart';
+import 'handlers/get_current_location_tool_handler.dart';
 import 'handlers/glob_tool_handler.dart';
 import 'handlers/grep_tool_handler.dart';
 import 'handlers/image_search_tool_handler.dart';
@@ -32,6 +38,7 @@ import 'handlers/list_calendar_events_tool_handler.dart';
 import 'handlers/ls_tool_handler.dart';
 import 'handlers/read_tool_handler.dart';
 import 'handlers/remote_mcp_tool_handler.dart';
+import 'handlers/scan_image_code_tool_handler.dart';
 import 'handlers/search_chat_history_tool_handler.dart';
 import 'handlers/share_result_tool_handler.dart';
 import 'handlers/skill_tool_handler.dart';
@@ -56,6 +63,10 @@ ToolRuntimeRegistry buildDefaultToolRuntimeRegistry({
   DeepWikiStructureToolHandler? deepWikiStructureHandler,
   List<RemoteMcpToolHandler> remoteMcpHandlers = const <RemoteMcpToolHandler>[],
   CalendarEventsReader? calendarEventsReader,
+  HostLocationService? hostLocationService,
+  HostVisionService? hostVisionService,
+  bool? supportsLocation,
+  bool? supportsVision,
   CreatePersonalTaskToolHandler? createPersonalTaskHandler,
   DelegateAssistantTaskToolHandler? delegateAssistantTaskHandler,
   ContinueAssistantTaskToolHandler? continueAssistantTaskHandler,
@@ -69,6 +80,14 @@ ToolRuntimeRegistry buildDefaultToolRuntimeRegistry({
   // execute without a supported host, a policy source and local storage.
   final supportsApps =
       applicationPlatformSupported ?? ApplicationCapabilities.platformSupported;
+  final locationEnabled = supportsLocation ??
+      (hostLocationService != null || _defaultLocationPlatformSupported());
+  final resolvedLocationService =
+      locationEnabled ? (hostLocationService ?? HostLocationService()) : null;
+  final visionEnabled = supportsVision ??
+      (hostVisionService != null || HostVisionService.platformSupported);
+  final resolvedVisionService =
+      visionEnabled ? (hostVisionService ?? HostVisionService()) : null;
   Future<Set<String>> availableModules() async =>
       ApplicationCapabilities.available(
           await appSettingsRepository!.getBlockedToolNames());
@@ -251,6 +270,14 @@ ToolRuntimeRegistry buildDefaultToolRuntimeRegistry({
         );
       },
     ),
+    if (resolvedLocationService != null)
+      GetCurrentLocationToolHandler(
+        locationReader: resolvedLocationService.getCurrentLocation,
+      ),
+    if (resolvedVisionService != null) ...[
+      ExtractImageTextToolHandler(visionService: resolvedVisionService),
+      ScanImageCodeToolHandler(visionService: resolvedVisionService),
+    ],
   ];
   final reservedNames = {
     for (final handler in builtInHandlers) handler.definition.name,
@@ -271,6 +298,11 @@ ToolRuntimeRegistry buildDefaultToolRuntimeRegistry({
     ],
   );
 }
+
+bool _defaultLocationPlatformSupported() =>
+    !kIsWeb &&
+    (defaultTargetPlatform == TargetPlatform.android ||
+        defaultTargetPlatform == TargetPlatform.iOS);
 
 String? _resolveOptionalString(String? value) {
   final trimmed = value?.trim();

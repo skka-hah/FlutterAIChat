@@ -49,6 +49,7 @@ import 'package:ai_chat/services/assistant_worker_capabilities.dart';
 import 'package:ai_chat/services/chat_service.dart';
 import 'package:ai_chat/services/chat_trace_recorder.dart';
 import 'package:ai_chat/services/default_tool_adapters.dart';
+import 'package:ai_chat/services/location/host_location_service.dart';
 import 'package:ai_chat/services/model_budget_registry.dart';
 import 'package:ai_chat/services/model_capability_resolver.dart';
 import 'package:ai_chat/services/model_capability_sources/anthropic_model_capability_source.dart';
@@ -65,6 +66,7 @@ import 'package:ai_chat/services/tool_policy_service.dart';
 import 'package:ai_chat/services/transcript_builder_service.dart';
 import 'package:ai_chat/services/turn_harness.dart';
 import 'package:ai_chat/services/turn_verifier.dart';
+import 'package:ai_chat/services/vision/host_vision_service.dart';
 import 'package:ai_chat/services/web_search/web_search_cache.dart';
 import 'package:ai_chat/services/web_search/web_search_router.dart';
 import 'package:ai_chat/services/workspace/workspace_runtime_service.dart';
@@ -258,6 +260,15 @@ Future<AppRuntime> _initializeRuntime(
   }
   final turnStepRepository = ChatTurnStepRepository(storage);
   final webSearchCache = WebSearchCache();
+  // Shared host capability singletons preserve cross-turn single-flight
+  // interactive locking (location) and FIFO inference serialization (vision).
+  final supportsMobileHostLocation = !kIsWeb &&
+      (defaultTargetPlatform == TargetPlatform.android ||
+          defaultTargetPlatform == TargetPlatform.iOS);
+  final hostLocationService =
+      supportsMobileHostLocation ? HostLocationService() : null;
+  final hostVisionService =
+      HostVisionService.platformSupported ? HostVisionService() : null;
   // Warm up optional product tool providers during bootstrap (no-op in Standard).
   container.read(productToolHandlersProvider);
 
@@ -415,6 +426,7 @@ Future<AppRuntime> _initializeRuntime(
     );
     final fileTools =
         container.read(fileToolHostAdaptersForGroupProvider(groupId));
+    final isAssistantWorkerGroup = assistant?.isWorkerGroup(groupId) == true;
     final chatRegistry = buildDefaultToolRuntimeRegistry(
       toolExecutor: toolExecutor,
       skillRuntimeService: hostServices.skillRuntimeService,
@@ -424,6 +436,11 @@ Future<AppRuntime> _initializeRuntime(
           ? null
           : CreateArtifactToolHandler.withPublisher(publisher),
       applicationPublisher: publisher,
+      hostLocationService: isAssistantWorkerGroup ? null : hostLocationService,
+      supportsLocation:
+          isAssistantWorkerGroup ? false : supportsMobileHostLocation,
+      hostVisionService: hostVisionService,
+      supportsVision: HostVisionService.platformSupported,
       deepWikiStructureHandler: deepWikiHandler,
       remoteMcpHandlers: remoteMcpHandlers,
       extraHandlers: productToolHandlers,
@@ -564,7 +581,7 @@ Future<AppRuntime> _initializeRuntime(
               },
             ),
     );
-    final runtimeRegistry = assistant?.isWorkerGroup(groupId) == true
+    final runtimeRegistry = isAssistantWorkerGroup
         ? buildAssistantWorkerToolRegistry(
             chatRegistry: chatRegistry,
             remoteMcpHandlers: remoteMcpHandlers,
