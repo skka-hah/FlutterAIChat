@@ -31,6 +31,7 @@ import 'package:ai_chat/services/file_tools/file_tool_session_guard.dart';
 import 'package:ai_chat/services/file_tools/file_tool_write_service.dart';
 import 'package:ai_chat/services/agent_planner_service.dart';
 import 'package:ai_chat/services/agent_run_manager.dart';
+import 'package:ai_chat/services/application/application_headless_inspector.dart';
 import 'package:ai_chat/services/artifact/artifact_file_storage_service.dart';
 import 'package:ai_chat/services/chat_service.dart';
 import 'package:ai_chat/services/chat_trace_recorder.dart';
@@ -71,6 +72,7 @@ import 'chat_send_live_assertions.dart';
 import 'chat_send_live_fixture_builder.dart';
 import 'chat_send_live_scenario.dart';
 import '../../test_utils/local_test_provider_selector.dart';
+import '../../testing/browser_application_verifier.dart';
 import '../../testing/node_react_compiler.dart';
 
 int _chatSendLiveDatabaseCounter = 0;
@@ -106,6 +108,7 @@ class ChatSendLiveTestHarness {
   /// Check opt-in before reading configuration or creating local test state.
   static Future<ChatSendLiveTestHarness> bootstrap({
     required ChatTurnProviderStyle providerStyle,
+    String? modelIdOverride,
     bool enableArtifacts = false,
     bool enablePreviewProjection = false,
     bool enableSubagents = false,
@@ -138,9 +141,14 @@ class ChatSendLiveTestHarness {
     for (final provider in localDefaults.providers) {
       await settingsRepository.saveProvider(provider);
     }
+    final requestedModelId = modelIdOverride?.trim();
+    final resolvedModelId =
+        requestedModelId != null && requestedModelId.isNotEmpty
+            ? requestedModelId
+            : selectedProvider.models.first.id;
     await settingsRepository.selectProviderAndModel(
       providerId: selectedProvider.id,
-      modelId: selectedProvider.models.first.id,
+      modelId: resolvedModelId,
     );
     debugPrint(
       'Headless live provider selected: ${selectedProvider.id} '
@@ -225,6 +233,10 @@ class ChatSendLiveTestHarness {
     final artifactFiles = enableArtifacts
         ? ArtifactFileStorageService(rootDirectory: workspaceRoot)
         : null;
+    if (enableArtifacts && resolvePlaywrightPython() != null) {
+      ApplicationHeadlessInspector.debugTestRunner =
+          runHeadlessInspectionInRealBrowser;
+    }
     final publisher = artifactFiles == null
         ? null
         : ArtifactSourcePublisher(
@@ -745,6 +757,7 @@ class ChatSendLiveTestHarness {
   }
 
   Future<void> dispose() async {
+    ApplicationHeadlessInspector.debugTestRunner = null;
     container.dispose();
     for (final workspaceRoot in _workspaceRoots.reversed) {
       if (workspaceRoot.existsSync()) {

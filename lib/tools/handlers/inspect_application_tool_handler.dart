@@ -274,17 +274,20 @@ class InspectApplicationToolHandler extends ToolHandler {
     }
 
     final target = raw['target'];
-    if (target != null &&
-        (target is! String ||
-            target.trim().isEmpty ||
-            target.length > _maxTargetLength)) {
-      return (
-        action: null,
-        error:
-            'Action #$index target must be a nonempty string up to $_maxTargetLength characters.',
-      );
+    String? trimmedTarget;
+    if (target != null) {
+      if (target is! String || target.length > _maxTargetLength) {
+        return (
+          action: null,
+          error:
+              'Action #$index target must be a string up to $_maxTargetLength characters.',
+        );
+      }
+      final candidate = target.trim();
+      if (candidate.isNotEmpty) {
+        trimmedTarget = candidate;
+      }
     }
-    final trimmedTarget = (target as String?)?.trim();
 
     double? readCoord(String key) {
       final value = raw[key];
@@ -311,8 +314,13 @@ class InspectApplicationToolHandler extends ToolHandler {
 
     switch (type) {
       case 'tap':
-        final hasPoint = fromX != null && fromY != null;
-        if (trimmedTarget == null && !hasPoint) {
+        // Strict-schema models frequently populate optional coordinate fields
+        // with 0 even when tapping a named target. Treat (0, 0) as omitted when
+        // a target selector/label is supplied.
+        final hasExplicitPoint = fromX != null &&
+            fromY != null &&
+            (trimmedTarget == null || fromX != 0 || fromY != 0);
+        if (trimmedTarget == null && !hasExplicitPoint) {
           return (
             action: null,
             error:
@@ -323,7 +331,7 @@ class InspectApplicationToolHandler extends ToolHandler {
           action: {
             'type': 'tap',
             if (trimmedTarget != null) 'target': trimmedTarget,
-            if (hasPoint) ...{'from_x': fromX, 'from_y': fromY},
+            if (hasExplicitPoint) ...{'from_x': fromX, 'from_y': fromY},
           },
           error: null,
         );

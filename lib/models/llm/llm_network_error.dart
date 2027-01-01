@@ -382,6 +382,14 @@ class LlmFailureClassifier {
     }
 
     if (error is HandshakeException || error is TlsException) {
+      final lower = error.toString().toLowerCase();
+      if (_isTransientHandshakeDrop(lower)) {
+        return LlmClassifiedFailure(
+          kind: LlmFailureKind.connectionReset,
+          phase: LlmRequestPhase.connecting,
+          rawDetail: error.toString(),
+        );
+      }
       return LlmClassifiedFailure(
         kind: LlmFailureKind.tlsHandshake,
         phase: LlmRequestPhase.connecting,
@@ -555,6 +563,14 @@ class LlmFailureClassifier {
     String? host,
     required String rawDetail,
   }) {
+    if (_isTransientHandshakeDrop(lower)) {
+      return LlmClassifiedFailure(
+        kind: LlmFailureKind.connectionReset,
+        phase: LlmRequestPhase.connecting,
+        host: host,
+        rawDetail: rawDetail,
+      );
+    }
     if (_isTlsText(lower)) {
       return LlmClassifiedFailure(
         kind: LlmFailureKind.tlsHandshake,
@@ -651,6 +667,14 @@ class LlmFailureClassifier {
       lower.contains('connection reset') ||
       lower.contains('connection closed before full header was received') ||
       lower.contains('broken pipe');
+
+  static bool _isTransientHandshakeDrop(String lower) =>
+      lower.contains('connection terminated during handshake') ||
+      lower.contains('connection closed during handshake') ||
+      (lower.contains('handshake') &&
+          (lower.contains('connection reset') ||
+              lower.contains('broken pipe') ||
+              lower.contains('eof')));
 
   static bool _isTlsText(String lower) =>
       lower.contains('handshakeexception') ||

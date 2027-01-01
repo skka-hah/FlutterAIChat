@@ -532,6 +532,145 @@ void main() {
       expect(decision.providerState['suggests_settings_check'], isNull);
     });
   });
+
+  group('Real-world chaos regressions (handshake drop, Responses streaming, abort)', () {
+    test(
+        'transient proxy HandshakeException (Connection terminated during handshake) retries and recovers',
+        () async {
+      var attempts = 0;
+      final retries = <LlmRetryProgress>[];
+      final llm = await _buildLlm(
+        httpClient: FakeHttpClient(
+          handler: (_) async {
+            attempts += 1;
+            if (attempts == 1) {
+              throw const HandshakeException(
+                'Connection terminated during handshake',
+              );
+            }
+            return http.Response(
+              jsonEncode({
+                'choices': [
+                  {
+                    'message': {'role': 'assistant', 'content': '握手重连成功'}
+                  }
+                ],
+              }),
+              200,
+              headers: {'content-type': 'application/json'},
+            );
+          },
+        ),
+      );
+
+      final decision = await _runPlanner(llm, onRetryScheduled: retries.add);
+      expect(attempts, 2);
+      expect(retries, hasLength(1));
+      expect(decision?.assistantMessage, '握手重连成功');
+    });
+
+    test(
+        'OpenAiResponsesRuntime yields SSE deltas incrementally before EOF and detects max_output_tokens',
+        () async {
+      final streamController = StreamController<List<int>>();
+      final client = FakeHttpClient(
+        streamedHandler: (_) async => http.StreamedResponse(
+          streamController.stream,
+          200,
+          headers: {'content-type': 'text/event-stream'},
+        ),
+      );
+      final runtime = OpenAiResponsesRuntime(httpClient: client);
+      final execution = await runtime.streamExecute(
+        requestSpec: _responsesSpec(),
+        runtimeConfig: const LLMConfig(
+          apiKey: 'k',
+          apiUrl: 'https://api.example.com/v1',
+          model: 'gpt-test',
+          apiStyle: ApiStyle.responses,
+        ),
+        idleTimeout: const Duration(seconds: 2),
+      );
+
+      final received = <StreamingMessageEvent>[];
+      final firstDeltaArrived = Completer<void>();
+      final sub = execution.events.listen((event) {
+        received.add(event);
+        if (event is StreamingContentBlockDeltaEvent &&
+            !firstDeltaArrived.isCompleted) {
+          firstDeltaArrived.complete();
+        }
+      });
+
+      // Emit first delta WITHOUT closing the HTTP stream.
+      streamController.add(utf8.encode(
+        'data: {"type":"response.created","response":{"id":"resp_live_1","object":"response","status":"in_progress","created_at":1,"model":"gpt-test","output":[]}}\n\n'
+        'data: {"type":"response.output_text.delta","output_index":0,"delta":"hello"}\n\n',
+      ));
+
+      // Must arrive immediately before EOF (regression against EOF buffering).
+      await firstDeltaArrived.future.timeout(const Duration(seconds: 1));
+      expect(
+        received.whereType<StreamingContentBlockDeltaEvent>().single.value,
+        'hello',
+      );
+
+      streamController.add(utf8.encode(
+        'data: {"type":"response.incomplete","response":{"id":"resp_live_1","object":"response","status":"incomplete","incomplete_details":{"reason":"max_output_tokens"},"created_at":1,"model":"gpt-test","output":[]}}\n\n',
+      ));
+      await streamController.close();
+      await sub.asFuture<void>();
+      await sub.cancel();
+
+      expect(execution.termination, ProtocolStreamTermination.outputLength);
+    });
+
+    test('abortTrigger cancels blackholed connecting handshake immediately',
+        () async {
+      final previousOverrides = HttpOverrides.current;
+      HttpOverrides.global = null;
+      final server = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
+      final accepted = <Socket>[];
+      server.listen(accepted.add);
+      addTearDown(() async {
+        HttpOverrides.global = previousOverrides;
+        for (final socket in accepted) {
+          socket.destroy();
+        }
+        await server.close();
+      });
+
+      final abort = Completer<void>();
+      final runtime = OpenAiResponsesRuntime(
+        connectTimeout: const Duration(seconds: 10),
+      );
+      final sw = Stopwatch()..start();
+      Timer(const Duration(milliseconds: 120), () {
+        if (!abort.isCompleted) abort.complete();
+      });
+
+      Object? caught;
+      try {
+        await runtime.streamExecute(
+          requestSpec: _responsesSpec(),
+          runtimeConfig: LLMConfig(
+            apiKey: 'k',
+            apiUrl: 'https://127.0.0.1:${server.port}/v1',
+            model: 'gpt-test',
+            apiStyle: ApiStyle.responses,
+          ),
+          idleTimeout: const Duration(seconds: 10),
+          abortTrigger: abort.future,
+        );
+      } catch (error) {
+        caught = error;
+      }
+      sw.stop();
+
+      expect(caught, isA<http.RequestAbortedException>());
+      expect(sw.elapsed, lessThan(const Duration(seconds: 2)));
+    });
+  });
 }
 
 ResponsesRequestSpec _responsesSpec() {

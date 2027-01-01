@@ -163,7 +163,7 @@ void main() {
         'sub/../../escape.js',
         '/absolute.js',
         '.hidden.js',
-        'styles.css',
+        'styles.txt',
         'index.jsx',
         'a/b/c/d/too_deep.js',
       ];
@@ -694,7 +694,54 @@ console.log(JSON.stringify({
         final missing =
             output['missingImportInCompanion'] as Map<String, dynamic>;
         expect(missing['code'], 'react_missing_module');
-        expect(missing['message'], 'Hud.jsx: Module not found: ./nope.js');
+        expect(missing['message'], contains('Hud.jsx: Module not found: ./nope.js'));
+        expect(missing['message'], contains('Available files: Hud.jsx'));
+      });
+
+      test('supports companion .css imports safely and gives actionable @react-three/fiber hints',
+          () {
+        final output = _runNodeJson(r'''
+const fs = require('fs');
+const vm = require('vm');
+const ctx = { TextEncoder, console };
+ctx.window = ctx.self = ctx.globalThis = ctx;
+vm.createContext(ctx);
+vm.runInContext(fs.readFileSync('assets/application/react/babel.min.js', 'utf8'), ctx);
+vm.runInContext(fs.readFileSync('assets/application/react/compiler.js', 'utf8'), ctx);
+
+const cssResult = JSON.parse(ctx.compileApplicationReact(
+  `import React from 'react';
+import { createRoot } from 'react-dom/client';
+import './style.css';
+createRoot(document.getElementById('artifact-root')).render(<div>ok</div>);`,
+  {
+    files: {
+      'style.css': 'body { color: cyan; } /* </style><script>alert(1)</script> */',
+    },
+  },
+));
+
+const r3fResult = JSON.parse(ctx.compileApplicationReact(
+  `import React from 'react';
+import { Canvas } from '@react-three/fiber';
+console.log(Canvas);`,
+  { allowThree: true },
+));
+
+console.log(JSON.stringify({ cssResult, r3fResult }));
+''');
+
+        final cssResult = output['cssResult'] as Map<String, dynamic>;
+        expect(cssResult['script'], isA<String>());
+        final script = cssResult['script'] as String;
+        expect(script, contains('createElement(\'style\')'));
+        expect(script, contains('textContent='));
+        expect(script, isNot(contains('</script>')));
+
+        final r3fResult = output['r3fResult'] as Map<String, dynamic>;
+        expect(r3fResult['code'], 'react_unknown_module');
+        expect(r3fResult['message'], contains('@react-three/fiber'));
+        expect(r3fResult['message'], contains('mountLoop'));
       });
     },
     skip: hasNode ? null : 'Node.js is not available in PATH',

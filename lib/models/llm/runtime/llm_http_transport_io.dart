@@ -80,7 +80,13 @@ Future<http.StreamedResponse> sendPlatformLlmStreamRequest({
     // Phase 1: DNS + TCP + Proxy CONNECT + TLS handshake.
     final HttpClientRequest ioRequest;
     try {
-      ioRequest = await ioClient.openUrl('POST', uri).timeout(connectTimeout);
+      ioRequest = await _raceAbort(
+        ioClient.openUrl('POST', uri).timeout(connectTimeout),
+        abortTrigger,
+        uri,
+      );
+    } on http.RequestAbortedException {
+      rethrow;
     } catch (error) {
       if (aborted) throw http.RequestAbortedException(uri);
       throw wrapLlmTransportError(
@@ -107,7 +113,16 @@ Future<http.StreamedResponse> sendPlatformLlmStreamRequest({
     final HttpClientResponse ioResponse;
     try {
       ioRequest.add(bodyBytes);
-      ioResponse = await ioRequest.close().timeout(idleTimeout);
+      ioResponse = await _raceAbort(
+        ioRequest.close().timeout(idleTimeout),
+        abortTrigger,
+        uri,
+      );
+    } on http.RequestAbortedException {
+      try {
+        ioRequest.abort();
+      } catch (_) {}
+      rethrow;
     } catch (error) {
       if (aborted) throw http.RequestAbortedException(uri);
       try {
@@ -151,6 +166,20 @@ Future<http.StreamedResponse> sendPlatformLlmStreamRequest({
       ioClient.close(force: true);
     }
   }
+}
+
+Future<T> _raceAbort<T>(
+  Future<T> pending,
+  Future<void>? abortTrigger,
+  Uri uri,
+) {
+  if (abortTrigger == null) return pending;
+  // Observe late errors on `pending` if `abortTrigger` wins the race.
+  pending.ignore();
+  return Future.any<T>([
+    pending,
+    abortTrigger.then<T>((_) => throw http.RequestAbortedException(uri)),
+  ]);
 }
 
 Stream<List<int>> _wrapResponseStream({

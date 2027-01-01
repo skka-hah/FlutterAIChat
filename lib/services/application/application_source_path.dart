@@ -129,7 +129,8 @@ String? normalizeApplicationModulePath(String raw) {
   final last = segments.last;
   if (!(last.endsWith('.js') ||
       last.endsWith('.jsx') ||
-      last.endsWith('.json'))) {
+      last.endsWith('.json') ||
+      last.endsWith('.css'))) {
     return null;
   }
   final normalized = segments.join('/');

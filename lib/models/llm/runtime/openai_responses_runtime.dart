@@ -158,11 +158,14 @@ class OpenAiResponsesRuntime extends ProtocolExecutionRuntime {
     }
 
     LlmCacheUsage? collectedUsage;
+    ProtocolStreamTermination? termination;
     return ProtocolStreamExecutionResult(
       events: _streamRequestExecutor == null
           ? _createAdaptedEventStream(
               streamedResponse: streamedResponse,
               onUsageExtracted: (usage) => collectedUsage = usage,
+              onOutputLength: () =>
+                  termination = ProtocolStreamTermination.outputLength,
             ).timeout(idleTimeout)
           : _streamEventAdapter.adaptPreview(
               _streamRequestExecutor!(
@@ -171,6 +174,7 @@ class OpenAiResponsesRuntime extends ProtocolExecutionRuntime {
               ).timeout(idleTimeout),
             ),
       readStreamUsage: () => collectedUsage,
+      readStreamTermination: () => termination,
     );
   }
 
@@ -198,28 +202,59 @@ class OpenAiResponsesRuntime extends ProtocolExecutionRuntime {
   Stream<StreamingMessageEvent> _createAdaptedEventStream({
     required http.StreamedResponse streamedResponse,
     required void Function(LlmCacheUsage) onUsageExtracted,
+    required void Function() onOutputLength,
+  }) async* {
+    // Stream and adapt each SSE frame incrementally as it arrives. Buffering
+    // until EOF starves live UI preview and causes healthy long generations
+    // (e.g. >60s complex app authoring) to falsely hit idle timeout.
+    String? latestResponseId;
+    var emittedResponseId = false;
+    final typedEvents = _parseNormalizedResponseEvents(
+      streamedResponse: streamedResponse,
+      onUsageExtracted: onUsageExtracted,
+      onOutputLength: onOutputLength,
+      onResponseId: (id) => latestResponseId ??= id,
+    );
+    await for (final event in _streamEventAdapter.adaptPreview(typedEvents)) {
+      if (!emittedResponseId && latestResponseId != null) {
+        emittedResponseId = true;
+        yield StreamingMessageStartEvent(
+          messageId: latestResponseId!,
+          providerMetadata: {'response_id': latestResponseId!},
+        );
+      }
+      yield event;
+    }
+    if (!emittedResponseId && latestResponseId != null) {
+      yield StreamingMessageStartEvent(
+        messageId: latestResponseId!,
+        providerMetadata: {'response_id': latestResponseId!},
+      );
+    }
+  }
+
+  Stream<oai.ResponseStreamEvent> _parseNormalizedResponseEvents({
+    required http.StreamedResponse streamedResponse,
+    required void Function(LlmCacheUsage) onUsageExtracted,
+    required void Function() onOutputLength,
+    required void Function(String) onResponseId,
   }) async* {
     const parser = oai.SseParser();
     var fallbackOutputIndex = 0;
     final latestToolArgumentsByOutputIndex = <int, String>{};
-    final normalizedEvents = <oai.ResponseStreamEvent>[];
     String? responseId;
 
     await for (final rawEvent in parser.parse(streamedResponse.stream)) {
-      responseId ??= _extractResponseId(rawEvent);
-      Logger.temp(
-        'OpenAiResponsesRuntime',
-        'responses.stream.raw_event',
-        reason: 'diagnose_provider_stream_shape_before_sdk_parse',
-        data: {
-          'eventType': rawEvent['type'] ?? 'unknown',
-          'rawEventPreview': _previewJson(rawEvent),
-        },
-      );
-      // Read usage from the terminal frame, including the compatibility alias.
+      final discoveredId = _extractResponseId(rawEvent);
+      if (responseId == null && discoveredId != null) {
+        responseId = discoveredId;
+        onResponseId(discoveredId);
+      }
       final type = rawEvent['type'];
       final response = rawEvent['response'];
-      if ((type == 'response.completed' || type == 'response.done') &&
+      if ((type == 'response.completed' ||
+              type == 'response.done' ||
+              type == 'response.incomplete') &&
           response is Map<String, dynamic>) {
         final usage = LlmUsageExtractor.extract(response);
         if (usage != null) {
@@ -228,6 +263,13 @@ class OpenAiResponsesRuntime extends ProtocolExecutionRuntime {
               'OpenAiResponsesRuntime',
               'stream usage extracted: inputTokens=${usage.inputTokens}, '
                   'cachedInputTokens=${usage.cachedInputTokens}');
+        }
+        final incompleteDetails = response['incomplete_details'];
+        final incompleteReason = incompleteDetails is Map
+            ? incompleteDetails['reason']?.toString()
+            : null;
+        if (incompleteReason == 'max_output_tokens') {
+          onOutputLength();
         }
       }
 
@@ -241,18 +283,9 @@ class OpenAiResponsesRuntime extends ProtocolExecutionRuntime {
           normalizedJson['response'] == null) {
         normalizedJson['response_id'] = responseId;
       }
-      Logger.temp(
-        'OpenAiResponsesRuntime',
-        'responses.stream.normalized_event',
-        reason: 'diagnose_provider_stream_shape_before_sdk_parse',
-        data: {
-          'eventType': normalizedJson['type'] ?? rawEvent['type'] ?? 'unknown',
-          'normalizedEventPreview': _previewJson(normalizedJson),
-        },
-      );
+      final oai.ResponseStreamEvent typedEvent;
       try {
-        final typedEvent = oai.ResponseStreamEvent.fromJson(normalizedJson);
-        normalizedEvents.add(typedEvent);
+        typedEvent = oai.ResponseStreamEvent.fromJson(normalizedJson);
       } catch (error) {
         Logger.e(
           'OpenAiResponsesRuntime',
@@ -281,17 +314,9 @@ class OpenAiResponsesRuntime extends ProtocolExecutionRuntime {
           );
         }
       }
-    }
 
-    if (responseId != null) {
-      yield StreamingMessageStartEvent(
-        messageId: responseId,
-        providerMetadata: {'response_id': responseId},
-      );
+      yield typedEvent;
     }
-    yield* _streamEventAdapter.adaptPreview(
-      Stream<oai.ResponseStreamEvent>.fromIterable(normalizedEvents),
-    );
   }
 
   Map<String, dynamic> _normalizeStreamingEventJson(

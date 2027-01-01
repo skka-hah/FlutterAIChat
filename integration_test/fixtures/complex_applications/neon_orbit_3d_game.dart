@@ -645,7 +645,8 @@ export default function Hud({
         style={{
           paddingTop: safeTop,
           paddingLeft: safeLeft,
-          paddingRight: 'calc(var(--app-safe-right, 0px) + 108px)',
+          paddingRight:
+              'calc(var(--app-safe-right, 0px) + var(--app-capsule-width, 124px) + 12px)',
           display: 'flex',
           alignItems: 'flex-start',
           justifyContent: 'space-between',

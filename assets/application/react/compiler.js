@@ -71,7 +71,7 @@
       }
     }
     const last = segments[segments.length - 1];
-    if (!(last.endsWith('.js') || last.endsWith('.jsx') || last.endsWith('.json'))) {
+    if (!(last.endsWith('.js') || last.endsWith('.jsx') || last.endsWith('.json') || last.endsWith('.css'))) {
       return null;
     }
     const normalized = segments.join('/');
@@ -98,7 +98,7 @@
       }
       const normalized = normalizeModulePath(rawKey);
       if (!normalized) {
-        throw new Diagnostic('react_invalid_module_path', 'Companion module paths must be relative .js, .jsx, or .json files.', null);
+        throw new Diagnostic('react_invalid_module_path', 'Companion module paths must be relative .js, .jsx, .css, or .json files.', null);
       }
       const lowerKey = normalized.toLowerCase();
       if (seenLower.has(lowerKey)) {
@@ -136,6 +136,7 @@
       `${candidate}.jsx`,
       `${candidate}.js`,
       `${candidate}.json`,
+      `${candidate}.css`,
       `${candidate}/index.jsx`,
       `${candidate}/index.js`,
     ];
@@ -143,6 +144,14 @@
       if (filesMap.has(key)) return key;
     }
     return null;
+  }
+
+  function formatMissingModuleMessage(specifier, filesMap) {
+    const available = Array.from(filesMap.keys());
+    const hint = available.length
+      ? ` Available files: ${available.join(', ')}. Include every imported relative module in "files".`
+      : ' No companion files were provided in "files". Either pass them in "files" or inline the code.';
+    return `Module not found: ${specifier}.${hint}`;
   }
 
   function createModuleBindingsPlugin({ isEntry, currentPath, allowThree, filesMap, discoveredDeps }) {
@@ -203,7 +212,7 @@
                     }
                     const resolvedId = resolveRelativeModule(currentPath, src, filesMap);
                     if (!resolvedId) {
-                      fail(entry, 'react_missing_module', `Module not found: ${src}`);
+                      fail(entry, 'react_missing_module', formatMissingModuleMessage(src, filesMap));
                     }
                     discoveredDeps.add(resolvedId);
                     entry.node.source = types.stringLiteral(resolvedId);
@@ -218,7 +227,7 @@
                 if (sourceValue.startsWith('./') || sourceValue.startsWith('../')) {
                   const resolvedId = resolveRelativeModule(currentPath, sourceValue, filesMap);
                   if (!resolvedId) {
-                    fail(entry, 'react_missing_module', `Module not found: ${sourceValue}`);
+                    fail(entry, 'react_missing_module', formatMissingModuleMessage(sourceValue, filesMap));
                   }
                   discoveredDeps.add(resolvedId);
                   entry.node.source = types.stringLiteral(resolvedId);
@@ -313,12 +322,15 @@
                   continue;
                 }
 
+                const r3fHint = /^@react-three\//.test(sourceValue)
+                  ? ' Do not import @react-three/fiber or @react-three/drei; use raw THREE from "three" and mountLoop from "artifact/3d".'
+                  : '';
                 fail(
                   entry,
                   'react_unknown_module',
                   allowThree
-                    ? 'Only static imports from react, react-dom/client, lucide-react, three, artifact/3d, and local relative modules are available.'
-                    : 'Only static imports from react, react-dom/client, lucide-react, and local relative modules are available.',
+                    ? `Unknown module "${sourceValue}".${r3fHint} Only static imports from react, react-dom/client, lucide-react, three, artifact/3d, and local relative modules are available.`
+                    : `Unknown module "${sourceValue}".${r3fHint} Only static imports from react, react-dom/client, lucide-react, and local relative modules are available.`,
                 );
               }
 
@@ -417,6 +429,18 @@
         if (compiledModules.has(moduleId)) continue;
         currentFile = moduleId;
         const moduleSource = filesMap.get(moduleId);
+
+        if (moduleId.endsWith('.css')) {
+          const serializedCss = JSON.stringify(moduleSource)
+            .replace(/</g, '\\u003c')
+            .replace(/\u2028/g, '\\u2028')
+            .replace(/\u2029/g, '\\u2029');
+          compiledModules.set(
+            moduleId,
+            `if(typeof document!=='undefined'&&document.head){const s=document.createElement('style');s.setAttribute('data-app-module',${JSON.stringify(moduleId)});s.textContent=${serializedCss};document.head.appendChild(s);}module.exports=${serializedCss};`,
+          );
+          continue;
+        }
 
         if (moduleId.endsWith('.json')) {
           let parsed;

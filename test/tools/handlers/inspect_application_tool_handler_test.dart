@@ -599,5 +599,66 @@ void main() {
       gate.complete(payload);
       expect(await first, payload);
     });
+
+    test(
+        'accepts OpenAI strict-schema placeholder target="" and zero coords on wait/tap actions',
+        () async {
+      final created = await createApp(
+        ownerGroupId: groupId,
+        arguments: {
+          'id': 'strict-actions',
+          'title': 'Strict Actions',
+          'description': 'Test strict-schema placeholders.',
+          'runtime': 'html',
+          'uses': const <String>[],
+          'source': '<button>明细</button>',
+        },
+      );
+      final sourcePath = created.data['sourcePath'] as String;
+      inspectorImpl = (request, {isCancelled}) async {
+        return const ApplicationHeadlessInspectionOutcome(
+          success: true,
+          reportJson: {'viewport': {'width': 390, 'height': 844}},
+          elapsedMs: 25,
+        );
+      };
+
+      final result = await runInspect(
+        targetGroupId: groupId,
+        rawArguments: {
+          'source_path': sourcePath,
+          'viewport': 'portrait',
+          'actions': [
+            {
+              'type': 'wait',
+              'target': '',
+              'value': '',
+              'from_x': 0,
+              'from_y': 0,
+              'to_x': 0,
+              'to_y': 0,
+              'ms': 500,
+            },
+            {
+              'type': 'tap',
+              'target': '明细',
+              'value': '',
+              'from_x': 0,
+              'from_y': 0,
+              'to_x': 0,
+              'to_y': 0,
+              'ms': 0,
+            },
+          ],
+        },
+      );
+
+      expect(result.status, ToolExecutionStatus.success);
+      expect(lastRequest, isNotNull);
+      expect(lastRequest!.actions, [
+        {'type': 'wait', 'ms': 500},
+        {'type': 'tap', 'target': '明细'},
+      ]);
+    });
   });
 }

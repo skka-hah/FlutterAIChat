@@ -98,6 +98,14 @@ class ApplicationHeadlessInspector {
   static void registerHostOverlay(OverlayState? Function()? resolver) {
     _hostOverlayResolver = resolver;
   }
+
+  /// Optional test-only hook allowing desktop headless suites to back
+  /// `inspect_application` with a real headless browser engine.
+  @visibleForTesting
+  static Future<ApplicationHeadlessInspectionOutcome> Function(
+    ApplicationHeadlessInspectionRequest request, {
+    bool Function()? isCancelled,
+  })? debugTestRunner;
   static const Duration maxDeadline = Duration(seconds: 10);
   static const Duration _readyWaitCap = Duration(milliseconds: 3500);
   static const Duration _bridgeReplyCap = Duration(milliseconds: 2500);
@@ -119,6 +127,10 @@ class ApplicationHeadlessInspector {
     ApplicationHeadlessInspectionRequest request, {
     bool Function()? isCancelled,
   }) async {
+    final override = debugTestRunner;
+    if (override != null) {
+      return override(request, isCancelled: isCancelled);
+    }
     final stopwatch = Stopwatch()..start();
 
     ApplicationHeadlessInspectionOutcome fail(

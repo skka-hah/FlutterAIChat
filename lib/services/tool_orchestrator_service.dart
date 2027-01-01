@@ -146,7 +146,13 @@ class ToolOrchestratorService {
           errorMessage: normalizedArguments.errorCode ?? 'invalid_arguments',
           data: {
             'reason': normalizedArguments.errorCode ?? 'invalid_arguments',
-            if (invocation.toolName == 'create_application' &&
+            if (const {
+                  'create_application',
+                  'create_application__guideline',
+                  'create_visualization',
+                  'create_visualization__guideline',
+                  'inspect_application',
+                }.contains(invocation.toolName) &&
                 normalizedArguments.errorContextText != null)
               'message': normalizedArguments.errorContextText,
           },

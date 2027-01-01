@@ -131,8 +131,9 @@ Object wrapLlmTransportError(
     );
   }
   if (error is HandshakeException || error is TlsException) {
+    final classified = LlmFailureClassifier.classify(error);
     return LlmNetworkException(
-      kind: LlmFailureKind.tlsHandshake,
+      kind: classified.kind,
       phase: phase,
       host: host,
       detail: error.toString(),

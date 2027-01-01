@@ -123,7 +123,7 @@ class CreateApplicationToolHandler extends ToolHandler {
               localizedDescription: LocalizedToolText(
                 english: _filesDescription,
                 chinese:
-                    '可选伴随模块映射（仅限 react 或 react-three），键为相对路径（如 engine.js、components/Hud.jsx、levels.json），值为源码字符串；最多 16 个文件且总计不超过 384 KiB。',
+                    '可选伴随模块映射（仅限 react 或 react-three），键为相对路径（如 engine.js、components/Hud.jsx、style.css、levels.json），值为源码字符串；最多 16 个文件且总计不超过 384 KiB。',
               ),
             ),
             'source': ToolArgumentProperty.string(
@@ -197,7 +197,7 @@ class CreateApplicationToolHandler extends ToolHandler {
     if (rawFiles != null) {
       if (rawFiles is! Map) {
         return invalid('files',
-            'Provide a JSON object mapping relative .js/.jsx/.json paths to source strings.');
+            'Provide a JSON object mapping relative .js/.jsx/.css/.json paths to source strings.');
       }
       if (rawFiles.isNotEmpty) {
         final effectiveRuntime = runtime ?? 'html';
@@ -221,7 +221,7 @@ class CreateApplicationToolHandler extends ToolHandler {
           final normalized = normalizeApplicationModulePath(key);
           if (normalized == null || !seenLower.add(normalized.toLowerCase())) {
             return invalid('files',
-                'Invalid or duplicate companion module path "$key". Use clean relative .js, .jsx, or .json paths.');
+                'Invalid or duplicate companion module path "$key". Use clean relative .js, .jsx, .css, or .json paths.');
           }
           totalBytes += utf8.encode(value).length;
           if (totalBytes > ArtifactSourcePublisher.maxCompanionTotalBytes) {
@@ -343,7 +343,7 @@ const _orientationDescription =
     'Optional preferred screen orientation while open. Defaults to auto. Choose portrait or landscape when gameplay or layout needs it.';
 
 const _filesDescription =
-    'Optional companion module map for react or react-three runtimes only. Keys are relative paths (e.g. engine.js, components/Hud.jsx, levels.json) and values are source strings; max 16 files and 384 KiB total.';
+    'Optional companion module map for react or react-three runtimes only. Keys are relative paths (e.g. engine.js, components/Hud.jsx, style.css, levels.json) and values are source strings; max 16 files and 384 KiB total.';
 
 const _source =
     'Inner HTML of #artifact-root for html or three, or entry JSX for react or react-three (which may import relative modules from files). Use the guide’s theme and controls.';

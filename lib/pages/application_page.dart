@@ -138,14 +138,23 @@ class _ApplicationPageState extends ConsumerState<ApplicationPage> {
     if (controller == null || session == null) return;
     final padding =
         _isImmersive ? MediaQuery.paddingOf(context) : EdgeInsets.zero;
+    final viewportSize = MediaQuery.sizeOf(context);
     final capsule = _isImmersive && _capsuleIsTopRight
         ? (
             width: _capsuleRect != null && _capsuleRect!.width > 0
-                ? (_capsuleRect!.width * 10).round() / 10
-                : 108.0,
+                ? (((viewportSize.width - _capsuleRect!.left - padding.right)
+                            .clamp(_capsuleRect!.width, viewportSize.width)) *
+                        10)
+                    .round() /
+                    10
+                : 124.0,
             height: _capsuleRect != null && _capsuleRect!.height > 0
-                ? (_capsuleRect!.height * 10).round() / 10
-                : 48.0,
+                ? (((_capsuleRect!.bottom - padding.top)
+                            .clamp(_capsuleRect!.height, viewportSize.height)) *
+                        10)
+                    .round() /
+                    10
+                : 52.0,
           )
         : (width: 0.0, height: 0.0);
     if (!force && padding == _lastSafeArea && capsule == _lastCapsuleClearance) {
