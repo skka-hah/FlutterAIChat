@@ -46,6 +46,7 @@ class PersonalTaskRepository {
     'session_unavailable',
     'execution_failed',
     'execution_timeout',
+    'window_missed',
   };
 
   final DatabaseHelper _database;
@@ -171,6 +172,7 @@ class PersonalTaskRepository {
         task,
         now: cutoff,
         expectedStatus: PersonalTaskStatus.planned,
+        failureCode: 'window_missed',
       );
     }
   }
@@ -291,6 +293,7 @@ class PersonalTaskRepository {
         'revision': revision + 1,
         'status': PersonalTaskStatus.planned.name,
         'enqueued_at': null,
+        'failure_code': null,
       };
       await tx.update(
         _table,
@@ -325,6 +328,58 @@ class PersonalTaskRepository {
         if (row case {'id': final int id, 'revision': final int revision})
           (id, revision),
     ];
+  }
+
+  /// Returns already-enqueued plans whose execution window is currently open.
+  /// Re-asserting them with `ExistingWorkPolicy.KEEP` recovers jobs silently
+  /// dropped by OEM battery managers without duplicating active runs.
+  Future<List<(int, int)>> dueEnqueuedSchedules({DateTime? now}) async {
+    final timestamp = (now ?? DateTime.now()).millisecondsSinceEpoch;
+    final db = await _database.database;
+    final rows = await db.query(
+      _table,
+      columns: ['id', 'revision'],
+      where: 'status = ? AND enqueued_at IS NOT NULL '
+          'AND run_at <= ? AND expires_at > ?',
+      whereArgs: [PersonalTaskStatus.planned.name, timestamp, timestamp],
+      orderBy: 'run_at ASC, id ASC',
+    );
+    return [
+      for (final row in rows)
+        if (row case {'id': final int id, 'revision': final int revision})
+          (id, revision),
+    ];
+  }
+
+  /// Whether any planned recurring or unexpired one-shot schedule needs
+  /// periodic watchdog monitoring.
+  Future<bool> hasActiveSchedules({DateTime? now}) async {
+    final timestamp = (now ?? DateTime.now()).millisecondsSinceEpoch;
+    final db = await _database.database;
+    final rows = await db.query(
+      _table,
+      columns: ['id'],
+      where: 'status = ? AND (recurrence != ? OR expires_at > ?)',
+      whereArgs: [
+        PersonalTaskStatus.planned.name,
+        PersonalTaskRecurrence.once.wireValue,
+        timestamp,
+      ],
+      limit: 1,
+    );
+    return rows.isNotEmpty;
+  }
+
+  /// Clears a prior missed/failed notice on an active planned revision once the
+  /// user triggers an explicit catch-up run.
+  Future<void> clearFailureNotice(int id, int revision) async {
+    final db = await _database.database;
+    await db.update(
+      _table,
+      {'failure_code': null},
+      where: '$_matchingState AND failure_code IS NOT NULL',
+      whereArgs: [id, revision, PersonalTaskStatus.planned.name],
+    );
   }
 
   /// Records acceptance of the matching plan idempotently.
@@ -376,6 +431,7 @@ class PersonalTaskRepository {
               existing,
               now: now,
               expectedStatus: PersonalTaskStatus.planned,
+              failureCode: 'window_missed',
             );
           }
         } else {

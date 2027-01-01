@@ -477,13 +477,22 @@ void main() {
     expect(afterSkip.status, PersonalTaskStatus.planned);
     expect(afterSkip.runAt, DateTime(2030, 1, 10, 8, 0)); // Thursday
     expect(afterSkip.enqueuedAt, isNull);
+    expect(afterSkip.failureCode, 'window_missed');
+    expect(afterSkip.missedLastWindow, isTrue);
 
-    // list() after expiry also advances without creating multiple catch-up runs.
+    await repository.clearFailureNotice(afterSkip.id, afterSkip.revision);
+    expect((await repository.get(task.id))?.failureCode, isNull);
+
+    // list() after expiry also advances without creating multiple catch-up runs
+    // and records window_missed for user visibility.
     final listed = await repository.list(now: DateTime(2030, 1, 14, 9, 0));
     expect(listed, hasLength(1));
     expect(listed.single.revision, 4);
     expect(listed.single.status, PersonalTaskStatus.planned);
     expect(listed.single.runAt, DateTime(2030, 1, 15, 8, 0)); // Tuesday
+    expect(listed.single.failureCode, 'window_missed');
+    expect(await repository.hasActiveSchedules(now: DateTime(2030, 1, 14, 9, 0)),
+        isTrue);
   });
 }
 

@@ -145,9 +145,10 @@ void main() {
     expect(updated.runAt.toUtc(), DateTime.utc(2035, 6, 4, 4, 50));
     expect(updated.model, isNull);
     expect(updated.enqueuedAt, isNull);
-    expect(calls.map((call) => call.method), ['schedule', 'cancel']);
+    expect(calls.map((call) => call.method),
+        ['schedule', 'cancel', 'ensureWatchdog']);
     expect(calls.first.arguments, payload(updated));
-    expect(calls.last.arguments, {
+    expect(calls[1].arguments, {
       'id': original.task.id,
       'revision': original.task.revision,
     });
@@ -159,7 +160,9 @@ void main() {
       isNull,
     );
     await tasks.load();
-    expect(calls.last.arguments, payload(updated));
+    final scheduleCalls =
+        calls.where((call) => call.method == 'schedule').toList();
+    expect(scheduleCalls.last.arguments, payload(updated));
     final visible = await tasks.loadChatTask(
       groupId: original.groupId,
       taskId: updated.id,
@@ -308,6 +311,7 @@ void main() {
     final late = await plan();
     final calls = <Object?>[];
     messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method != 'schedule') return null;
       calls.add(call.arguments);
       if (calls.length == 1) {
         await repository.cancel(first.id, first.revision);
@@ -347,6 +351,7 @@ void main() {
     final second = await plan();
     final calls = <Object?>[];
     messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method != 'schedule') return null;
       calls.add(call.arguments);
       if (calls.length == 1) {
         throw PlatformException(code: 'personal_task_schedule_failed');
@@ -365,7 +370,7 @@ void main() {
       () async {
     final calls = <Object?>[];
     messenger.setMockMethodCallHandler(channel, (call) async {
-      calls.add(call.arguments);
+      if (call.method == 'schedule') calls.add(call.arguments);
       return null;
     });
 
@@ -376,6 +381,10 @@ void main() {
       recurrence: PersonalTaskRecurrence.daily,
     );
     expect(created.recurrence, PersonalTaskRecurrence.daily);
+    expect(
+      created.expiresAt.difference(created.runAt),
+      PersonalTaskService.recurringExecutionWindow,
+    );
     expect(created.enqueuedAt, isNotNull);
 
     final chat = await chatPlan(now.add(const Duration(minutes: 5)));
@@ -402,7 +411,7 @@ void main() {
       title: '离线错过的日报',
       prompt: fixturePersonalTaskPrompt,
       runAt: missedRunAt,
-      expiresAt: missedRunAt.add(PersonalTaskService.executionWindow),
+      expiresAt: missedRunAt.add(PersonalTaskService.recurringExecutionWindow),
       recurrence: PersonalTaskRecurrence.daily,
     );
     calls.clear();
@@ -410,8 +419,73 @@ void main() {
     final advanced = loaded.firstWhere((item) => item.id == missed.id);
     expect(advanced.revision, missed.revision + 1);
     expect(advanced.status, PersonalTaskStatus.planned);
+    expect(advanced.missedLastWindow, isTrue);
+    expect(advanced.canCatchUpNow, isTrue);
     expect(advanced.runAt.isAfter(now), isTrue);
     expect(advanced.enqueuedAt, isNotNull);
     expect(calls, [payload(advanced)]);
+  });
+
+  test(
+      'syncs watchdog lifecycle, re-asserts due tasks on reconcile, and runs explicit catch-up without disturbing cadence',
+      () async {
+    final methods = <String>[];
+    final scheduledPayloads = <Object?>[];
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      methods.add(call.method);
+      if (call.method == 'schedule') scheduledPayloads.add(call.arguments);
+      return null;
+    });
+
+    final dueAt = now.subtract(const Duration(minutes: 5));
+    final daily = await service().schedule(
+      title: '每日市场简报',
+      prompt: fixturePersonalTaskPrompt,
+      runAt: dueAt,
+      recurrence: PersonalTaskRecurrence.daily,
+    );
+    expect(methods, ['schedule', 'ensureWatchdog']);
+    expect(
+      daily.expiresAt.difference(daily.runAt),
+      PersonalTaskService.recurringExecutionWindow,
+    );
+
+    // Reconcile with reassertDue re-submits an already-enqueued due plan safely.
+    scheduledPayloads.clear();
+    methods.clear();
+    await service().recoverPendingSchedules(reassertDue: true);
+    expect(scheduledPayloads, [payload(daily)]);
+    expect(methods, ['schedule', 'ensureWatchdog']);
+
+    // Expire and advance so the recurring task records window_missed.
+    final missedAt = now.subtract(const Duration(hours: 5));
+    final missed = await repository.plan(
+      title: '晨间简报',
+      prompt: fixturePersonalTaskPrompt,
+      runAt: missedAt,
+      expiresAt: missedAt.add(PersonalTaskService.recurringExecutionWindow),
+      recurrence: PersonalTaskRecurrence.daily,
+    );
+    await service().recoverPendingSchedules();
+    final afterMiss = (await repository.get(missed.id))!;
+    expect(afterMiss.missedLastWindow, isTrue);
+
+    // Explicit catch-up creates a one-shot run and clears the missed notice
+    // without modifying tomorrow's scheduled revision or runAt.
+    final catchUp = await service().runCatchUpNow(afterMiss);
+    expect(catchUp.id, isNot(afterMiss.id));
+    expect(catchUp.title, '晨间简报（补跑）');
+    expect(catchUp.recurrence, PersonalTaskRecurrence.once);
+    final cleared = (await repository.get(afterMiss.id))!;
+    expect(cleared.revision, afterMiss.revision);
+    expect(cleared.runAt, afterMiss.runAt);
+    expect(cleared.failureCode, isNull);
+
+    // Cancelling all active plans tears down the periodic watchdog.
+    methods.clear();
+    await service().cancel(daily);
+    await service().cancel(cleared);
+    await service().cancel(catchUp);
+    expect(methods.last, 'cancelWatchdog');
   });
 }

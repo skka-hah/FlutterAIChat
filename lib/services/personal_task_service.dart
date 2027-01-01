@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
 
 import '../models/llm/api_protocol_resolver.dart';
 import '../models/llm/llm_config.dart';
@@ -25,11 +26,24 @@ class PersonalTaskService {
       MethodChannel('com.skka.ai_chat/personal_tasks');
   static const int maxTitleLength = 120;
   static const int maxPromptLength = 8000;
+
+  /// Execution window for one-shot scheduled tasks.
   static const executionWindow = Duration(minutes: 30);
+
+  /// Wider execution window for recurring tasks to absorb OS Doze / OEM
+  /// scheduling delays without silently skipping the day's run.
+  static const recurringExecutionWindow = Duration(hours: 3);
+
+  /// Returns the execution window appropriate for [recurrence].
+  static Duration executionWindowFor(PersonalTaskRecurrence recurrence) =>
+      recurrence.isRecurring ? recurringExecutionWindow : executionWindow;
 
   // Chat and the task page have separate service instances but share one
   // Android scheduler. WorkManager also keeps unique work across restarts.
   static final _submissions = <(MethodChannel, int, int), Future<void>>{};
+  static AppLifecycleListener? _lifecycleListener;
+  static DateTime? _lastForegroundRecoveryAt;
+  static const _foregroundRecoveryThrottle = Duration(seconds: 30);
 
   final PersonalTaskRepository _repository;
   final MethodChannel _channel;
@@ -52,7 +66,24 @@ class PersonalTaskService {
     if (!await supported()) return null;
     final service = PersonalTaskService(repository: repository);
     unawaited(service._recoverSchedules());
+    _installLifecycleRecovery(service);
     return service;
+  }
+
+  static void _installLifecycleRecovery(PersonalTaskService service) {
+    _lifecycleListener?.dispose();
+    _lifecycleListener = AppLifecycleListener(
+      onResume: () {
+        final now = DateTime.now();
+        final last = _lastForegroundRecoveryAt;
+        if (last != null &&
+            now.difference(last) < _foregroundRecoveryThrottle) {
+          return;
+        }
+        _lastForegroundRecoveryAt = now;
+        unawaited(service.recoverPendingSchedules(reassertDue: true));
+      },
+    );
   }
 
   /// Loads the task backing a card without changing its schedule.
@@ -94,6 +125,7 @@ class PersonalTaskService {
         !ownsConversation()) {
       throw PersonalTaskEditFailure.stale;
     }
+    final effectiveRecurrence = edit.recurrence ?? current.recurrence;
     final task = await _repository.reviseForChat(
       groupId: groupId,
       taskId: taskId,
@@ -103,11 +135,11 @@ class PersonalTaskService {
       title: title,
       prompt: edit.prompt,
       runAt: edit.runAt,
-      expiresAt: edit.runAt.add(executionWindow),
+      expiresAt: edit.runAt.add(executionWindowFor(effectiveRecurrence)),
       recurrence: edit.recurrence,
       canEdit: ownsConversation,
     );
-    final scheduled = await _ensureScheduled(task);
+    final scheduled = await _ensureScheduled(task, syncWatchdog: false);
     if (task.revision != revision) {
       try {
         await _channel
@@ -119,6 +151,7 @@ class PersonalTaskService {
             data: {'taskId': task.id, 'revision': revision});
       }
     }
+    await _syncWatchdog();
     return scheduled;
   }
 
@@ -133,16 +166,26 @@ class PersonalTaskService {
     return null;
   }
 
-  /// Advances elapsed recurring tasks and submits any pending plans awaiting
-  /// platform scheduler acknowledgement.
-  Future<void> recoverPendingSchedules() => _recoverSchedules();
+  /// Advances elapsed recurring tasks, submits pending plans, optionally
+  /// re-asserts due schedules, and syncs the periodic WorkManager watchdog.
+  Future<void> recoverPendingSchedules({bool reassertDue = false}) =>
+      _recoverSchedules(reassertDue: reassertDue);
 
-  Future<void> _recoverSchedules() async {
+  Future<void> _recoverSchedules({bool reassertDue = false}) async {
     try {
       await _repository.advanceExpiredRecurring();
       for (final (id, revision) in await _repository.pendingSchedules()) {
         await _enqueue(id, revision);
       }
+      if (reassertDue) {
+        // Re-assert already-enqueued tasks whose execution window is open now.
+        // ExistingWorkPolicy.KEEP prevents duplicates while recovering tasks
+        // dropped by OEM power managers.
+        for (final (id, revision) in await _repository.dueEnqueuedSchedules()) {
+          await _reassertDue(id, revision);
+        }
+      }
+      await _syncWatchdog();
     } catch (_) {
       // Keep chat usable if the register cannot be read on this launch.
       Logger.w('PersonalTask', 'task.recovery_failed');
@@ -179,7 +222,8 @@ class PersonalTaskService {
     final normalizedTitle = title.trim();
     final textFailure = _taskTextFailure(normalizedTitle, prompt);
     if (textFailure != null) throw FormatException(textFailure.message);
-    if (!runAt.add(executionWindow).isAfter(DateTime.now())) {
+    final window = executionWindowFor(recurrence);
+    if (!runAt.add(window).isAfter(DateTime.now())) {
       throw const FormatException('请选择有效的执行时间');
     }
     final task = await _repository.plan(
@@ -187,7 +231,7 @@ class PersonalTaskService {
       prompt: prompt,
       model: model,
       runAt: runAt,
-      expiresAt: runAt.add(executionWindow),
+      expiresAt: runAt.add(window),
       recurrence: recurrence,
       requestId: requestId,
       canCreate: canCreate,
@@ -195,9 +239,43 @@ class PersonalTaskService {
     return _ensureScheduled(task);
   }
 
-  Future<PersonalTask> _ensureScheduled(PersonalTask task) async {
+  /// Explicitly triggers a one-time immediate catch-up run for a missed or
+  /// failed task without disturbing a recurring task's future schedule.
+  Future<PersonalTask> runCatchUpNow(PersonalTask task) async {
+    if (!task.canCatchUpNow) {
+      throw StateError('当前任务不需要补跑');
+    }
+    const suffix = '（补跑）';
+    final baseTitle = task.title.trim();
+    final catchUpTitle = baseTitle.endsWith(suffix)
+        ? baseTitle
+        : baseTitle.length + suffix.length <= maxTitleLength
+            ? '$baseTitle$suffix'
+            : '${baseTitle.substring(0, maxTitleLength - suffix.length)}$suffix';
+    final created = await schedule(
+      title: catchUpTitle,
+      prompt: task.prompt,
+      runAt: DateTime.now(),
+      recurrence: PersonalTaskRecurrence.once,
+      model: task.model,
+    );
+    if (task.status == PersonalTaskStatus.planned &&
+        task.recurrence.isRecurring &&
+        task.failureCode != null) {
+      await _repository.clearFailureNotice(task.id, task.revision);
+    }
+    return created;
+  }
+
+  Future<PersonalTask> _ensureScheduled(
+    PersonalTask task, {
+    bool syncWatchdog = true,
+  }) async {
     if (task.enqueuedAt == null && task.status == PersonalTaskStatus.planned) {
       await _enqueue(task.id, task.revision);
+    }
+    if (syncWatchdog) {
+      await _syncWatchdog();
     }
     try {
       return await _repository.get(task.id) ?? task;
@@ -212,6 +290,39 @@ class PersonalTaskService {
   Future<void> cancel(PersonalTask task) async {
     if (!await _repository.cancel(task.id, task.revision)) return;
     await _channel.invokeMethod<void>('cancel', _identity(task));
+    await _syncWatchdog();
+  }
+
+  Future<void> _reassertDue(int id, int revision) async {
+    try {
+      final task = await _repository.get(id);
+      if (task == null ||
+          task.revision != revision ||
+          task.status != PersonalTaskStatus.planned ||
+          !task.expiresAt.isAfter(DateTime.now())) {
+        return;
+      }
+      await _channel.invokeMethod<void>('schedule', {
+        ..._identity(task),
+        'earliestMs': task.runAt.millisecondsSinceEpoch,
+      }).timeout(const Duration(seconds: 10));
+    } catch (_) {
+      Logger.trace('PersonalTask', 'task.reassert_due_failed',
+          data: {'taskId': id, 'revision': revision});
+    }
+  }
+
+  Future<void> _syncWatchdog() async {
+    try {
+      final active = await _repository.hasActiveSchedules();
+      await _channel
+          .invokeMethod<void>(active ? 'ensureWatchdog' : 'cancelWatchdog')
+          .timeout(const Duration(seconds: 10));
+    } on MissingPluginException {
+      // Hosts without watchdog support keep single-task scheduling working.
+    } catch (_) {
+      Logger.trace('PersonalTask', 'task.watchdog_sync_failed');
+    }
   }
 
   Future<void> _enqueue(int id, int revision) {

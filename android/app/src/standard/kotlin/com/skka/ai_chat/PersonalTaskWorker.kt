@@ -22,20 +22,32 @@ private const val STARTUP_TIMEOUT_MS = 30_000L
 class PersonalTaskWorker(appContext: Context, parameters: WorkerParameters) :
     CoroutineWorker(appContext, parameters) {
     override suspend fun doWork(): Result = withContext(Dispatchers.Main.immediate) {
+        if (inputData.getString(PERSONAL_TASK_MODE_KEY) == PERSONAL_TASK_MODE_RECONCILE) {
+            val outcome = PersonalTaskWorkerHosts.reconcile {
+                executeColdPayload(mapOf(PERSONAL_TASK_MODE_KEY to PERSONAL_TASK_MODE_RECONCILE))
+            }
+            return@withContext when (outcome) {
+                PersonalTaskWorkOutcome.SUCCESS -> Result.success()
+                PersonalTaskWorkOutcome.RETRY -> Result.retry()
+                PersonalTaskWorkOutcome.FAILURE -> Result.failure()
+            }
+        }
         val identity = PersonalTaskIdentity.parse(
             inputData.getLong(PersonalTaskIdentity.ID, -1),
             inputData.getLong(PersonalTaskIdentity.REVISION, -1),
         ) ?: return@withContext Result.failure()
         val work = PersonalTaskWork(identity, runAttemptCount > 0)
-        when (PersonalTaskWorkerHosts.execute(work) { executeCold(work) }) {
+        when (PersonalTaskWorkerHosts.execute(work) { executeColdPayload(work.arguments) }) {
             PersonalTaskWorkOutcome.SUCCESS -> Result.success()
             PersonalTaskWorkOutcome.RETRY -> Result.retry()
             PersonalTaskWorkOutcome.FAILURE -> Result.failure()
         }
     }
 
-    private suspend fun executeCold(work: PersonalTaskWork): PersonalTaskWorkOutcome {
-        val protocol = PersonalTaskWorkerProtocol(work)
+    private suspend fun executeColdPayload(
+        payload: Map<String, Any>,
+    ): PersonalTaskWorkOutcome {
+        val protocol = PersonalTaskWorkerProtocol(payload)
         val loader = FlutterInjector.instance().flutterLoader()
         val engine = try {
             FlutterEngine(applicationContext)
@@ -92,8 +104,10 @@ internal data class PersonalTaskWork(val identity: PersonalTaskIdentity, val ret
 
 /** Delivers a single opaque job to Dart and accepts a bounded terminal outcome. */
 internal class PersonalTaskWorkerProtocol(
-    private val work: PersonalTaskWork,
+    private val payload: Map<String, Any>,
 ) : MethodChannel.MethodCallHandler {
+    constructor(work: PersonalTaskWork) : this(work.arguments)
+
     val taken = CompletableDeferred<Unit>()
     val outcome = CompletableDeferred<PersonalTaskWorkOutcome>()
 
@@ -105,7 +119,7 @@ internal class PersonalTaskWorkerProtocol(
                     return
                 }
                 taken.complete(Unit)
-                result.success(work.arguments)
+                result.success(payload)
             }
             "finishWork" -> {
                 val status = PersonalTaskWorkOutcome.parse((call.arguments as? Map<*, *>)?.get("status"))

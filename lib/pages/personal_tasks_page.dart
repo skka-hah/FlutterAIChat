@@ -33,6 +33,7 @@ class PersonalTasksPage extends StatefulWidget {
     required this.schedule,
     required this.cancel,
     required this.openResult,
+    this.runCatchUp,
   });
 
   /// Loads the foreground task register and its observed execution states.
@@ -41,7 +42,7 @@ class PersonalTasksPage extends StatefulWidget {
   /// Reads task states while the page is visible without retrying schedules.
   final Future<List<PersonalTask>> Function() readStatuses;
 
-  /// Stores an explicitly confirmed one-time plan.
+  /// Stores an explicitly confirmed one-time or recurring plan.
   final PersonalTaskSchedule schedule;
 
   /// Cancels the displayed revision of an unstarted plan.
@@ -49,6 +50,10 @@ class PersonalTasksPage extends StatefulWidget {
 
   /// Navigates to the saved result conversation.
   final Future<void> Function(int groupId) openResult;
+
+  /// Explicitly triggers a one-time immediate catch-up run for a missed or
+  /// failed task.
+  final Future<PersonalTask> Function(PersonalTask)? runCatchUp;
 
   @override
   State<PersonalTasksPage> createState() => _PersonalTasksPageState();
@@ -148,6 +153,7 @@ class _PersonalTasksPageState extends State<PersonalTasksPage> {
         readStatuses: widget.readStatuses,
         cancel: widget.cancel,
         openResult: widget.openResult,
+        runCatchUp: widget.runCatchUp,
       ),
     ));
     if (mounted) await _reload();
@@ -243,7 +249,7 @@ class _PersonalTasksPageState extends State<PersonalTasksPage> {
                         AppSettingsRow(
                           key: ValueKey('personal-task-${task.id}'),
                           title: task.title,
-                          description: _formatDateTime(context, task.runAt),
+                          description: _taskRowDescription(context, task),
                           trailing: Row(
                             mainAxisSize: MainAxisSize.min,
                             spacing: spacing.xs,
@@ -465,7 +471,7 @@ class _PersonalTaskSchedulePageState extends State<_PersonalTaskSchedulePage> {
                       Text(
                         _recurrence.isRecurring
                             ? '按${_recurrence.label}循环，每次在计划时间后的 '
-                                '${PersonalTaskService.executionWindow.inMinutes} 分钟内启动。'
+                                '${PersonalTaskService.recurringExecutionWindow.inHours} 小时内启动。'
                             : '所选时间后的 '
                                 '${PersonalTaskService.executionWindow.inMinutes} 分钟内启动一次。',
                         style: context.captionStyle,
@@ -531,18 +537,21 @@ class _PersonalTaskSchedulePageState extends State<_PersonalTaskSchedulePage> {
 }
 
 class _PersonalTaskDetailPage extends StatefulWidget {
-  const _PersonalTaskDetailPage(
-      {required this.task,
-      required this.load,
-      required this.readStatuses,
-      required this.cancel,
-      required this.openResult});
+  const _PersonalTaskDetailPage({
+    required this.task,
+    required this.load,
+    required this.readStatuses,
+    required this.cancel,
+    required this.openResult,
+    this.runCatchUp,
+  });
 
   final PersonalTask task;
   final Future<List<PersonalTask>> Function() load;
   final Future<List<PersonalTask>> Function() readStatuses;
   final Future<void> Function(PersonalTask) cancel;
   final Future<void> Function(int groupId) openResult;
+  final Future<PersonalTask> Function(PersonalTask)? runCatchUp;
 
   @override
   State<_PersonalTaskDetailPage> createState() =>
@@ -629,6 +638,16 @@ class _PersonalTaskDetailPageState extends State<_PersonalTaskDetailPage> {
     }, '未能确认取消结果，请刷新后重试。');
   }
 
+  Future<void> _runCatchUp() async {
+    final handler = widget.runCatchUp;
+    if (handler == null) return;
+    final selected = _task;
+    await _operate('正在安排补跑', () async {
+      await handler(selected);
+      return _reloadTask();
+    }, '未能安排补跑，请重试。');
+  }
+
   @override
   Widget build(BuildContext context) {
     final spec = context.appThemeSpec;
@@ -636,6 +655,8 @@ class _PersonalTaskDetailPageState extends State<_PersonalTaskDetailPage> {
     final result = _task.resultGroupId ??
         (_task.resultTurnId == null ? null : _task.originGroupId);
     final canCancel = _task.status == PersonalTaskStatus.planned;
+    final canCatchUp = widget.runCatchUp != null && _task.canCatchUpNow;
+    final failureNote = _taskFailureNote(_task);
     final page = AppPageScaffold(
       title: _task.title,
       headerStyle: AppPageHeaderStyle.nested,
@@ -676,16 +697,19 @@ class _PersonalTaskDetailPageState extends State<_PersonalTaskDetailPage> {
                   SizedBox(height: spacing.xxs),
                   Text('执行窗口截止 ${_formatDateTime(context, _task.expiresAt)}',
                       style: context.captionStyle),
-                  if (_task.status == PersonalTaskStatus.failed) ...[
+                  if (failureNote != null) ...[
                     SizedBox(height: spacing.xs),
                     Text(
-                        switch (_task.failureCode) {
-                          'session_unavailable' => '原对话已不可用。',
-                          'model_unavailable' => '对话模型不可用。',
-                          'execution_timeout' => '任务执行超时。',
-                          _ => '任务未能完成。',
-                        },
-                        style: context.captionStyle),
+                      failureNote,
+                      key: const ValueKey('personal-task-failure-note'),
+                      style: context.uiType(
+                        13,
+                        color: _task.missedLastWindow ||
+                                _task.status == PersonalTaskStatus.expired
+                            ? spec.workflowWarning
+                            : spec.secondaryText,
+                      ),
+                    ),
                   ],
                   if (_error case final message?) ...[
                     SizedBox(height: spacing.sm),
@@ -705,7 +729,7 @@ class _PersonalTaskDetailPageState extends State<_PersonalTaskDetailPage> {
                       ),
                     ),
                   ],
-                  if (canCancel || result != null) ...[
+                  if (canCancel || canCatchUp || result != null) ...[
                     SizedBox(height: spacing.sm),
                     Wrap(
                       spacing: spacing.sm,
@@ -727,6 +751,12 @@ class _PersonalTaskDetailPageState extends State<_PersonalTaskDetailPage> {
                             child: Text(_task.originGroupId == result
                                 ? '查看原对话'
                                 : '打开结果'),
+                          ),
+                        if (canCatchUp)
+                          OutlinedButton(
+                            key: const ValueKey('personal-task-catch-up'),
+                            onPressed: _busy ? null : _runCatchUp,
+                            child: const Text('立即补跑一次'),
                           ),
                         if (canCancel)
                           OutlinedButton(
@@ -924,6 +954,42 @@ class _TaskNotice extends StatelessWidget {
       ),
     );
   }
+}
+
+String _taskRowDescription(BuildContext context, PersonalTask task) {
+  final scheduled = _formatDateTime(context, task.runAt);
+  if (task.status == PersonalTaskStatus.planned &&
+      task.recurrence.isRecurring &&
+      task.failureCode != null) {
+    final hint = task.missedLastWindow ? '上次错过执行窗口' : '上次执行未成功';
+    return '$scheduled · $hint';
+  }
+  return scheduled;
+}
+
+String? _taskFailureNote(PersonalTask task) {
+  if (task.status == PersonalTaskStatus.expired) {
+    return '原执行窗口内未能启动（可能因设备休眠或离线），可立即补跑一次。';
+  }
+  if (task.status == PersonalTaskStatus.failed) {
+    return switch (task.failureCode) {
+      'session_unavailable' => '原对话已不可用。',
+      'model_unavailable' => '对话模型不可用。',
+      'execution_timeout' => '任务执行超时。',
+      _ => '任务未能完成。',
+    };
+  }
+  if (task.status == PersonalTaskStatus.planned &&
+      task.recurrence.isRecurring &&
+      task.failureCode != null) {
+    return switch (task.failureCode) {
+      'window_missed' => '上次因设备休眠或离线错过执行窗口，已自动排期至下次。',
+      'model_unavailable' => '上次执行时模型不可用，已自动排期至下次。',
+      'execution_timeout' => '上次执行超时，已自动排期至下次。',
+      _ => '上次执行未能完成，已自动排期至下次。',
+    };
+  }
+  return null;
 }
 
 String _formatDateTime(BuildContext context, DateTime value) {

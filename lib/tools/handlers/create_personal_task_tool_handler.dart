@@ -176,7 +176,9 @@ class CreatePersonalTaskToolHandler extends ToolHandler {
         recurrence == null) {
       return _failure('invalid_personal_task_plan', '任务计划无效');
     }
-    if (!runAt.add(PersonalTaskService.executionWindow).isAfter(context.now)) {
+    if (!runAt
+        .add(PersonalTaskService.executionWindowFor(recurrence))
+        .isAfter(context.now)) {
       return _failure('personal_task_window_expired', '任务执行窗口已过，请重新安排');
     }
 

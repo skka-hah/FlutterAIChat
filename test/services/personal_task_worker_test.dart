@@ -22,6 +22,7 @@ import 'package:ai_chat/services/personal_task_service.dart';
 import 'package:ai_chat/services/personal_task_worker.dart';
 import 'package:ai_chat/services/session_runtime_marker_service.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 import 'package:shared_preferences/shared_preferences.dart';
@@ -473,5 +474,64 @@ void main() {
     expect(failed.status, PersonalTaskStatus.failed);
     expect(failed.failureCode, 'model_unavailable');
     expect(await database.getAllGroups(), isEmpty);
+  });
+
+  test('cold worker reconcile mode heals pending and due schedules without running a model',
+      () async {
+    final messenger =
+        TestWidgetsFlutterBinding.ensureInitialized().defaultBinaryMessenger;
+    const workerChannel = MethodChannel('com.skka.ai_chat/personal_task_worker');
+    const schedulingChannel = PersonalTaskService.platformChannel;
+    final scheduledCalls = <Map<Object?, Object?>>[];
+    final watchdogCalls = <String>[];
+    String? finishedStatus;
+    messenger.setMockMethodCallHandler(workerChannel, (call) async {
+      if (call.method == 'takeWork') return {'mode': 'reconcile'};
+      if (call.method == 'finishWork') {
+        finishedStatus = (call.arguments as Map)['status'] as String?;
+        return null;
+      }
+      return null;
+    });
+    messenger.setMockMethodCallHandler(schedulingChannel, (call) async {
+      if (call.method == 'schedule') {
+        scheduledCalls.add(call.arguments as Map<Object?, Object?>);
+      } else if (call.method == 'ensureWatchdog' ||
+          call.method == 'cancelWatchdog') {
+        watchdogCalls.add(call.method);
+      }
+      return null;
+    });
+    addTearDown(() {
+      messenger.setMockMethodCallHandler(workerChannel, null);
+      messenger.setMockMethodCallHandler(schedulingChannel, null);
+    });
+
+    final now = DateTime.now();
+    final missedAt = now.subtract(const Duration(hours: 5));
+    final recurring = await repository.plan(
+      title: '每日定时简报',
+      prompt: fixturePersonalTaskPrompt,
+      model: binding,
+      runAt: missedAt,
+      expiresAt: missedAt.add(PersonalTaskService.recurringExecutionWindow),
+      recurrence: PersonalTaskRecurrence.daily,
+    );
+
+    final model = PersonalTaskFixtureModel();
+    await runPersonalTaskWorker(
+      database: database,
+      settings: settings,
+      createModel: (_) => model,
+    );
+
+    expect(finishedStatus, 'success');
+    expect(model.requests, isEmpty);
+    final healed = (await repository.get(recurring.id))!;
+    expect(healed.revision, recurring.revision + 1);
+    expect(healed.missedLastWindow, isTrue);
+    expect(healed.enqueuedAt, isNotNull);
+    expect(scheduledCalls, hasLength(1));
+    expect(watchdogCalls, ['ensureWatchdog']);
   });
 }

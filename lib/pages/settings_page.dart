@@ -334,6 +334,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
         schedule: service.schedule,
         cancel: service.cancel,
         openResult: _openPersonalTaskResult,
+        runCatchUp: service.runCatchUpNow,
       ),
     ));
   }

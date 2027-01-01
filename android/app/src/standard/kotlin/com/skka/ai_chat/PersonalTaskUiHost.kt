@@ -49,6 +49,24 @@ internal class PersonalTaskUiHost(messenger: BinaryMessenger, context: () -> Con
         }
     }
 
+    suspend fun reconcile(): PersonalTaskWorkOutcome {
+        val result = CompletableDeferred<PersonalTaskWorkOutcome>()
+        channel.invokeMethod("reconcileScheduled", null, object : MethodChannel.Result {
+            override fun success(value: Any?) {
+                result.complete(PersonalTaskWorkOutcome.parse(value) ?: PersonalTaskWorkOutcome.SUCCESS)
+            }
+
+            override fun error(code: String, message: String?, details: Any?) {
+                result.complete(PersonalTaskWorkOutcome.RETRY)
+            }
+
+            override fun notImplemented() {
+                result.complete(PersonalTaskWorkOutcome.SUCCESS)
+            }
+        })
+        return result.await()
+    }
+
     fun coldWorkerReleased(work: PersonalTaskWork) {
         channel.invokeMethod("coldWorkerReleased", work.arguments)
     }
@@ -80,6 +98,13 @@ internal object PersonalTaskWorkerHosts {
     fun detach(oldHost: PersonalTaskUiHost) {
         if (host === oldHost) host = null
     }
+
+    suspend fun reconcile(cold: suspend () -> PersonalTaskWorkOutcome): PersonalTaskWorkOutcome =
+        workerSlot.withLock {
+            val current = host
+            if (current != null) return@withLock current.reconcile()
+            cold()
+        }
 
     suspend fun execute(work: PersonalTaskWork, cold: suspend () -> PersonalTaskWorkOutcome):
         PersonalTaskWorkOutcome = workerSlot.withLock {

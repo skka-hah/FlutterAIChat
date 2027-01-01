@@ -451,28 +451,36 @@ Future<void> runPersonalTaskWorker({
   var status = 'retry';
   try {
     final work = await channel.invokeMapMethod<String, Object?>('takeWork');
-    final identity = personalTaskWorkIdentity(work);
-    if (identity == null) {
-      status = 'failure';
-    } else {
+    if (work?['mode'] == 'reconcile') {
       await Logger.initialize();
       final repository = PersonalTaskRepository(database ?? DatabaseHelper());
-      final worker = PersonalTaskWorker(
-        repository: repository,
-        settings: settings ??
-            AppSettingsRepository(await SharedPreferences.getInstance()),
-        runs: AgentRunManager(maxConcurrentRuns: 1),
-        createModel: createModel,
-      );
-      final (id, revision) = identity;
-      status =
-          await worker.execute(id, revision, retried: work?['retried'] == true);
-      if (status == 'success') {
-        try {
-          await PersonalTaskService(repository: repository)
-              .recoverPendingSchedules();
-        } catch (_) {
-          // Cold engine may run without the scheduling channel attached.
+      await PersonalTaskService(repository: repository)
+          .recoverPendingSchedules(reassertDue: true);
+      status = 'success';
+    } else {
+      final identity = personalTaskWorkIdentity(work);
+      if (identity == null) {
+        status = 'failure';
+      } else {
+        await Logger.initialize();
+        final repository = PersonalTaskRepository(database ?? DatabaseHelper());
+        final worker = PersonalTaskWorker(
+          repository: repository,
+          settings: settings ??
+              AppSettingsRepository(await SharedPreferences.getInstance()),
+          runs: AgentRunManager(maxConcurrentRuns: 1),
+          createModel: createModel,
+        );
+        final (id, revision) = identity;
+        status = await worker.execute(id, revision,
+            retried: work?['retried'] == true);
+        if (status == 'success') {
+          try {
+            await PersonalTaskService(repository: repository)
+                .recoverPendingSchedules();
+          } catch (_) {
+            // Cold engine may run without the scheduling channel attached.
+          }
         }
       }
     }
@@ -519,6 +527,10 @@ Future<void> registerPersonalTaskWorkerHost({
   }
 
   channel.setMethodCallHandler((call) async {
+    if (call.method == 'reconcileScheduled') {
+      await service.recoverPendingSchedules(reassertDue: true);
+      return 'success';
+    }
     final payload = call.arguments;
     final identity = personalTaskWorkIdentity(payload);
     if (identity == null) {

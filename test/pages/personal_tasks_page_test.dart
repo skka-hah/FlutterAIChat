@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:ai_chat/models/llm/api_protocol_resolver.dart';
 import 'package:ai_chat/models/personal_task.dart';
+import 'package:ai_chat/services/personal_task_service.dart';
 import 'package:ai_chat/models/session/turn_model_binding.dart';
 import 'package:ai_chat/pages/personal_tasks_page.dart';
 import 'package:ai_chat/theme/app_theme.dart';
@@ -271,6 +272,56 @@ void main() {
     await _tapAndSettle(tester, find.byKey(_openResult));
     expect(opened, [205]);
   });
+
+  testWidgets(
+      'surfaces missed recurring window notice and triggers explicit catch-up',
+      (tester) async {
+    final tomorrow = DateTime.now().add(const Duration(days: 1));
+    var current = _task(
+      26,
+      '每日早报',
+      PersonalTaskStatus.planned,
+      tomorrow,
+      revision: 3,
+      recurrence: PersonalTaskRecurrence.daily,
+      failureCode: 'window_missed',
+    );
+    final caughtUp = <int>[];
+    await _open(
+      tester,
+      load: () async => [current],
+      runCatchUp: (task) async {
+        caughtUp.add(task.id);
+        current = _task(
+          task.id,
+          task.title,
+          PersonalTaskStatus.planned,
+          tomorrow,
+          revision: task.revision,
+          recurrence: task.recurrence,
+        );
+        return _task(
+          99,
+          '${task.title}（补跑）',
+          PersonalTaskStatus.planned,
+          DateTime.now(),
+        );
+      },
+    );
+
+    expect(find.textContaining('上次错过执行窗口'), findsOneWidget);
+    await _tapAndSettle(tester, find.byKey(const ValueKey('personal-task-26')));
+    expect(
+        find.byKey(const ValueKey('personal-task-failure-note')), findsOneWidget);
+    final catchUpButton = find.byKey(const ValueKey('personal-task-catch-up'));
+    expect(catchUpButton, findsOneWidget);
+
+    await _tapAndSettle(tester, catchUpButton);
+    expect(caughtUp, [26]);
+    expect(find.byKey(const ValueKey('personal-task-failure-note')),
+        findsNothing);
+    expect(find.byKey(const ValueKey('personal-task-catch-up')), findsNothing);
+  });
 }
 
 Future<void> _open(
@@ -280,6 +331,7 @@ Future<void> _open(
   PersonalTaskSchedule? schedule,
   Future<void> Function(PersonalTask)? cancel,
   Future<void> Function(int)? openResult,
+  Future<PersonalTask> Function(PersonalTask)? runCatchUp,
 }) async {
   await tester.binding.setSurfaceSize(const Size(390, 844));
   addTearDown(() => tester.binding.setSurfaceSize(null));
@@ -298,6 +350,7 @@ Future<void> _open(
               fail('Unexpected schedule'),
       cancel: cancel ?? (_) async => fail('Unexpected cancel'),
       openResult: openResult ?? (_) async => fail('Unexpected result open'),
+      runCatchUp: runCatchUp,
     ),
   ));
   await tester.pumpAndSettle();
@@ -347,6 +400,7 @@ PersonalTask _task(
   int? resultGroupId,
   String prompt = '整理输入文字。',
   PersonalTaskRecurrence recurrence = PersonalTaskRecurrence.once,
+  String? failureCode,
 }) =>
     PersonalTask(
       id: id,
@@ -360,9 +414,10 @@ PersonalTask _task(
         endpoint: 'test-endpoint',
       ),
       runAt: runAt,
-      expiresAt: runAt.add(const Duration(minutes: 30)),
+      expiresAt: runAt.add(PersonalTaskService.executionWindowFor(recurrence)),
       enqueuedAt: runAt.subtract(const Duration(minutes: 1)),
       status: status,
       recurrence: recurrence,
       resultGroupId: resultGroupId,
+      failureCode: failureCode,
     );

@@ -200,6 +200,17 @@ class PersonalTask {
   /// Bounded failure identifier suitable for mapping to a user-facing message.
   final String? failureCode;
 
+  /// Whether the previous recurring execution missed its scheduling window.
+  bool get missedLastWindow => failureCode == 'window_missed';
+
+  /// Whether the user can explicitly trigger a one-time catch-up run now.
+  bool get canCatchUpNow =>
+      status == PersonalTaskStatus.expired ||
+      status == PersonalTaskStatus.failed ||
+      (status == PersonalTaskStatus.planned &&
+          recurrence.isRecurring &&
+          failureCode != null);
+
   /// A task can be changed only while no execution has claimed it.
   bool get canEdit =>
       status == PersonalTaskStatus.planned ||

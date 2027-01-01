@@ -102,6 +102,31 @@ class PersonalTaskWorkerTest {
         }
     }
 
+    @Test fun reconcileDelegatesToLiveHostOrColdPayloadProtocol() = runBlocking {
+        val protocol = PersonalTaskWorkerProtocol(
+            mapOf(PERSONAL_TASK_MODE_KEY to PERSONAL_TASK_MODE_RECONCILE)
+        )
+        assertEquals(
+            mapOf(PERSONAL_TASK_MODE_KEY to PERSONAL_TASK_MODE_RECONCILE),
+            protocol.call("takeWork").value,
+        )
+        assertTrue(protocol.call("finishWork", mapOf("status" to "success")).responded)
+        assertEquals(PersonalTaskWorkOutcome.SUCCESS, protocol.outcome.await())
+
+        val messenger = HostMessenger()
+        val host = PersonalTaskUiHost(messenger) { error("Unexpected context access") }
+        try {
+            assertNull(messenger.call("registerWorkerHost"))
+            assertEquals(
+                PersonalTaskWorkOutcome.SUCCESS,
+                PersonalTaskWorkerHosts.reconcile { error("Unexpected cold reconcile") },
+            )
+            assertEquals(listOf("reconcileScheduled"), messenger.calls.map { it.method })
+        } finally {
+            host.detach()
+        }
+    }
+
     private fun PersonalTaskWorkerProtocol.call(method: String, arguments: Any? = null): Reply =
         Reply().also { onMethodCall(MethodCall(method, arguments), it) }
 
