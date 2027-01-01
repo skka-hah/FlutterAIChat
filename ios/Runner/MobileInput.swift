@@ -12,7 +12,8 @@ final class MobileInput: NSObject, UIDocumentPickerDelegate {
   private static let characterLimit = 24000
   private static let types = [
     "com.adobe.pdf", "org.openxmlformats.wordprocessingml.document",
-    "org.openxmlformats.spreadsheetml.sheet", "public.plain-text",
+    "org.openxmlformats.spreadsheetml.sheet",
+    "org.openxmlformats.presentationml.presentation", "public.plain-text",
     "public.comma-separated-values-text", "net.daringfireball.markdown"
   ]
 
@@ -36,8 +37,21 @@ final class MobileInput: NSObject, UIDocumentPickerDelegate {
         let pasteboard = UIPasteboard.general
         if let type = pasteboard.types.first(where: { Self.types.contains($0) && $0 != "public.plain-text" }),
            let data = pasteboard.data(forPasteboardType: type) {
-          let ext = type == Self.types[0] ? "pdf" : type == Self.types[1] ? "docx" :
-                    type == Self.types[2] ? "xlsx" : type == Self.types[4] ? "csv" : "md"
+          let ext: String
+          switch type {
+          case "com.adobe.pdf":
+            ext = "pdf"
+          case "org.openxmlformats.wordprocessingml.document":
+            ext = "docx"
+          case "org.openxmlformats.spreadsheetml.sheet":
+            ext = "xlsx"
+          case "org.openxmlformats.presentationml.presentation":
+            ext = "pptx"
+          case "public.comma-separated-values-text":
+            ext = "csv"
+          default:
+            ext = "md"
+          }
           self.reply(result) { [try Self.extract(data, name: "Clipboard." + ext)] }
         } else if let image = pasteboard.image {
           self.reply(result) {
