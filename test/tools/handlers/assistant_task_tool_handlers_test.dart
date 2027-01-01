@@ -23,6 +23,7 @@ void main() {
     required String requestId,
     required String prompt,
     required LLMConfig model,
+    bool includeAttachments = true,
     String? title,
     int? taskId,
     required bool Function() ownsExecution,
@@ -68,12 +69,14 @@ void main() {
   test('delegates new work with the owning model and projects acceptance',
       () async {
     const prompt = 'Research public transit passes.\nCompare weekend prices.';
+    bool? capturedIncludeAttachments;
     final handler = DelegateAssistantTaskToolHandler(
       ownsExecution: () => true,
       delegate: ({
         required requestId,
         required prompt,
         required model,
+        includeAttachments = true,
         title,
         taskId,
         required ownsExecution,
@@ -85,6 +88,7 @@ void main() {
         expect(title, 'Transit passes');
         expect(taskId, isNull);
         expect(ownsExecution(), isTrue);
+        capturedIncludeAttachments = includeAttachments;
         return const AssistantTaskReceipt(
           taskId: 7,
           title: 'Transit passes',
@@ -107,6 +111,7 @@ void main() {
     });
     final result = await execute(handler, prepared.normalizedArguments);
 
+    expect(capturedIncludeAttachments, isTrue);
     expect(result.status, ToolExecutionStatus.success);
     expect(
         result.data, {'taskId': 7, 'title': 'Transit passes', 'queued': false});
@@ -114,6 +119,20 @@ void main() {
         projector.projectToContextText(result),
         allOf(contains('taskId: 7'),
             contains('Execution status is not confirmed')));
+
+    final optOut = await handler.normalizeArguments(
+      rawArguments: {
+        'title': 'Transit passes',
+        'prompt': prompt,
+        'includeAttachments': false,
+      },
+      userMessage: prompt,
+      history: const [],
+      now: now,
+    );
+    expect(optOut.isValid, isTrue);
+    await execute(handler, optOut.normalizedArguments);
+    expect(capturedIncludeAttachments, isFalse);
   });
 
   test('continues by exact task ID and forwards cancellation to the host',
@@ -127,6 +146,7 @@ void main() {
         required requestId,
         required prompt,
         required model,
+        includeAttachments = true,
         title,
         taskId,
         required ownsExecution,
@@ -164,9 +184,10 @@ void main() {
     ]) {
       final schema = handler.definition.toPlannerJsonSchema();
       final properties = schema['properties'] as Map;
-      expect(properties.keys, [targetArgument, 'prompt']);
+      expect(properties.keys, [targetArgument, 'prompt', 'includeAttachments']);
       expect(properties[targetArgument]['type'], targetType);
       expect(properties['prompt']['type'], 'string');
+      expect(properties['includeAttachments']['type'], 'boolean');
       expect(schema['required'], [targetArgument, 'prompt']);
       expect(schema['additionalProperties'], isFalse);
     }
@@ -184,6 +205,7 @@ void main() {
       {...valid, 'taskId': null},
       {'prompt': valid['prompt']},
       {...valid, 'model': 'not-authorized'},
+      {...valid, 'includeAttachments': 'yes'},
       {...valid, 'title': 'a' * 121},
       {...valid, 'prompt': 'a' * 8001},
     ]) {
@@ -212,6 +234,7 @@ void main() {
         required requestId,
         required prompt,
         required model,
+        includeAttachments = true,
         title,
         taskId,
         required ownsExecution,

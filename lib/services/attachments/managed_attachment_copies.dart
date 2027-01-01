@@ -205,6 +205,7 @@ class ManagedAttachmentCopies {
     'chat_turns': ['provider_state_json', 'user_input', 'final_response_text'],
     'message_attachments': ['provider_file_ref_json'],
     'session_context_snapshots': ['summary_text'],
+    'assistant_task_requests': ['attachments_json', 'prompt'],
   };
 
   static Set<String> _needles(String path) {

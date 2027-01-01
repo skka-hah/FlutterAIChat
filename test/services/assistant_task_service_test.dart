@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:ai_chat/database/database_helper.dart';
 import 'package:ai_chat/models/agent/chat_turn_step.dart';
+import 'package:ai_chat/models/chat/chat_attachment.dart';
 import 'package:ai_chat/models/chat_message.dart';
 import 'package:ai_chat/models/chat_turn.dart';
 import 'package:ai_chat/models/tool/tool_result.dart';
@@ -10,6 +11,7 @@ import 'package:ai_chat/repositories/chat_event_repository.dart';
 import 'package:ai_chat/repositories/chat_turn_repository.dart';
 import 'package:ai_chat/services/agent_run_manager.dart';
 import 'package:ai_chat/services/assistant_task_service.dart';
+import 'package:ai_chat/services/session_runtime_marker_service.dart';
 import 'package:ai_chat/storage/chat_storage.dart';
 import 'package:ai_chat/storage/web_chat_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -33,6 +35,7 @@ void main() {
       late ChatEventRepository events;
       late AgentRunManager runs;
       late List<({int groupId, int requestId, String prompt})> dispatches;
+      late Map<int, List<ChatAttachment>> dispatchedAttachments;
       late Future<void> Function(int groupId, int requestId, String prompt)
           dispatchBehavior;
       late AssistantTaskService service;
@@ -68,6 +71,7 @@ void main() {
             prompt: prompt,
           ));
         };
+        dispatchedAttachments = {};
         service = AssistantTaskService(
           repository: repository,
           turns: turns,
@@ -77,8 +81,11 @@ void main() {
             required groupId,
             required requestId,
             required prompt,
-          }) =>
-              dispatchBehavior(groupId, requestId, prompt),
+            attachments = const [],
+          }) async {
+            dispatchedAttachments[requestId] = attachments;
+            await dispatchBehavior(groupId, requestId, prompt);
+          },
         );
         addTearDown(service.dispose);
       });
@@ -442,6 +449,103 @@ void main() {
         ));
         await service.markDispatched(dispatches.last.requestId, doneTurnId);
         expect(await service.retryTask(created.taskId), isFalse);
+      });
+
+      test(
+          'forwards current-turn image and document attachments and preserves them across manual retry',
+          () async {
+        final home = await service.openHome();
+        final homeId = home.id!;
+        final imageAttachment = ChatAttachment.image(
+          localId: 'home_img_1',
+          fileName: 'chart.png',
+          mimeType: 'image/png',
+          status: ChatAttachmentStatus.ready,
+          localPath: '/workspaces/.default/attachments/persisted/chart.png',
+        );
+        final pdfAttachment = ChatAttachment(
+          localId: 'home_pdf_1',
+          kind: ChatAttachmentKind.document,
+          source: ChatAttachmentSource.localFile,
+          fileName: 'report.pdf',
+          mimeType: 'application/pdf',
+          status: ChatAttachmentStatus.ready,
+          providerFileRefJson: const {
+            'text': 'Q4 revenue grew 24% year-over-year.',
+            'truncated': false,
+          },
+        );
+        final originTurnId = await storage.insertTurn(ChatTurn(
+          groupId: homeId,
+          status: ChatTurnStatus.running,
+          userInput: '帮我后台分析这份财报和图表',
+          providerStateJson: {
+            SessionRuntimeMarkerService.runtimeContextKey: {
+              'user_attachments': [
+                imageAttachment.toJson(),
+                pdfAttachment.toJson(),
+              ],
+            },
+          },
+        ));
+        final stepWithAttachments = await storage.insertTurnStep(ChatTurnStep(
+          turnId: originTurnId,
+          stepIndex: 0,
+          toolName: 'delegate_assistant_task',
+          toolArgsJson: const {},
+          status: ChatTurnStepStatus.running,
+        ));
+        final stepWithoutAttachments =
+            await storage.insertTurnStep(ChatTurnStep(
+          turnId: originTurnId,
+          stepIndex: 1,
+          toolName: 'delegate_assistant_task',
+          toolArgsJson: const {},
+          status: ChatTurnStepStatus.running,
+        ));
+
+        final withFiles = await service.delegate(
+          assistantGroupId: homeId,
+          sourceTurnId: originTurnId,
+          callId: '$originTurnId:$stepWithAttachments',
+          title: '财报深度分析',
+          prompt: '结合附件中的财报和图表给出关键指标摘要',
+          ownsExecution: () => true,
+        );
+        await pumpEventQueue();
+        final firstDispatch = dispatches.last;
+        final forwarded = dispatchedAttachments[firstDispatch.requestId]!;
+        expect(forwarded, hasLength(2));
+        expect(forwarded[0].kind, ChatAttachmentKind.image);
+        expect(forwarded[0].localId, isNot('home_img_1'));
+        expect(forwarded[0].localPath, imageAttachment.localPath);
+        expect(forwarded[1].kind, ChatAttachmentKind.document);
+        expect(forwarded[1].documentText, contains('Q4 revenue grew 24%'));
+
+        // Explicit opt-out omits current-turn attachments.
+        await service.delegate(
+          assistantGroupId: homeId,
+          sourceTurnId: originTurnId,
+          callId: '$originTurnId:$stepWithoutAttachments',
+          title: '独立调研',
+          prompt: '顺便查一下明天北京天气',
+          includeAttachments: false,
+          ownsExecution: () => true,
+        );
+        await pumpEventQueue();
+        expect(dispatchedAttachments[dispatches.last.requestId], isEmpty);
+
+        // Retrying an interrupted task re-dispatches its saved attachments.
+        await service.markInterrupted(firstDispatch.requestId);
+        expect(await service.retryTask(withFiles.taskId), isTrue);
+        await pumpEventQueue();
+        final retriedRequestId = dispatches.last.requestId;
+        expect(retriedRequestId, isNot(firstDispatch.requestId));
+        final retriedAttachments = dispatchedAttachments[retriedRequestId]!;
+        expect(retriedAttachments, hasLength(2));
+        expect(retriedAttachments[0].localId, isNot(forwarded[0].localId));
+        expect(
+            retriedAttachments[1].documentText, contains('Q4 revenue grew 24%'));
       });
     });
   }

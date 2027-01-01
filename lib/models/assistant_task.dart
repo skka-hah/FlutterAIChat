@@ -1,3 +1,5 @@
+import 'chat/chat_attachment.dart';
+
 /// Durable handoff state for one request sent through the personal assistant.
 enum AssistantTaskRequestState {
   queued,
@@ -15,6 +17,7 @@ class AssistantTask {
     required this.requestState,
     required this.latestRequestId,
     required this.latestPrompt,
+    this.latestAttachments = const <ChatAttachment>[],
     this.latestTurnId,
   });
 
@@ -38,6 +41,9 @@ class AssistantTask {
 
   /// Input saved for inspection if handoff was interrupted.
   final String latestPrompt;
+
+  /// Attachments forwarded with the latest request (images and documents).
+  final List<ChatAttachment> latestAttachments;
 
   /// Exact initial execution turn for the latest dispatched request.
   final int? latestTurnId;

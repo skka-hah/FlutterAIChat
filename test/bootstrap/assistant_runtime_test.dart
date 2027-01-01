@@ -43,8 +43,12 @@ void main() {
         storage: storage,
         turns: ChatTurnRepository(storage),
         runs: AgentRunManager(),
-        dispatch: (
-            {required groupId, required requestId, required prompt}) async {
+        dispatch: ({
+          required groupId,
+          required requestId,
+          required prompt,
+          attachments = const [],
+        }) async {
           fail('Opening or restoring the assistant must not dispatch work.');
         },
       );

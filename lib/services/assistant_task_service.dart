@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 
 import '../models/assistant_task.dart';
+import '../models/chat/chat_attachment.dart';
 import '../models/chat_event.dart';
 import '../models/chat_group.dart';
 import '../models/chat_message.dart';
@@ -14,6 +15,7 @@ import '../repositories/chat_event_repository.dart';
 import '../repositories/chat_turn_repository.dart';
 import '../utils/logger.dart';
 import 'agent_run_manager.dart';
+import 'session_runtime_marker_service.dart';
 
 /// Status shown in the assistant, based on the accepted request and its turn.
 enum AssistantTaskViewStatus {
@@ -81,6 +83,7 @@ typedef AssistantTaskDispatch = Future<void> Function({
   required int groupId,
   required int requestId,
   required String prompt,
+  List<ChatAttachment> attachments,
 });
 
 /// Owns the assistant catalog and hands accepted work off to local chat.
@@ -147,6 +150,7 @@ class AssistantTaskService extends ChangeNotifier {
     required String callId,
     required String prompt,
     required bool Function() ownsExecution,
+    bool includeAttachments = true,
     String? title,
     int? taskId,
     SessionRuntimeConfig? newTaskRuntime,
@@ -154,11 +158,18 @@ class AssistantTaskService extends ChangeNotifier {
     if (assistantGroupId != _homeId || !ownsExecution()) {
       throw StateError('Assistant request owner is unavailable');
     }
+    final sourceAttachments = includeAttachments
+        ? await _loadSourceTurnAttachments(
+            assistantGroupId: assistantGroupId,
+            sourceTurnId: sourceTurnId,
+          )
+        : const <ChatAttachment>[];
     final accepted = await _repository.enqueue(
       assistantGroupId: assistantGroupId,
       sourceTurnId: sourceTurnId,
       callId: callId,
       prompt: prompt,
+      attachments: sourceAttachments,
       title: title,
       taskId: taskId,
       isActive: ownsExecution,
@@ -168,7 +179,18 @@ class AssistantTaskService extends ChangeNotifier {
     _workerGroupIds.add(task.groupId);
     if (accepted.created) {
       if (ownsExecution()) {
-        unawaited(_handOff(task.groupId, accepted.requestId, prompt));
+        final forwarded = _cloneForWorkerDispatch(
+          task.latestAttachments,
+          requestId: accepted.requestId,
+        );
+        unawaited(
+          _handOff(
+            task.groupId,
+            accepted.requestId,
+            prompt,
+            attachments: forwarded,
+          ),
+        );
       } else {
         await markInterrupted(accepted.requestId);
       }
@@ -268,11 +290,16 @@ class AssistantTaskService extends ChangeNotifier {
         return false;
       }
       _workerGroupIds.add(retried.task.groupId);
+      final forwarded = _cloneForWorkerDispatch(
+        retried.task.latestAttachments,
+        requestId: retried.requestId,
+      );
       unawaited(
         _handOff(
           retried.task.groupId,
           retried.requestId,
           retried.task.latestPrompt,
+          attachments: forwarded,
         ),
       );
       notifyListeners();
@@ -336,9 +363,19 @@ class AssistantTaskService extends ChangeNotifier {
     );
   }
 
-  Future<void> _handOff(int groupId, int requestId, String prompt) async {
+  Future<void> _handOff(
+    int groupId,
+    int requestId,
+    String prompt, {
+    List<ChatAttachment> attachments = const <ChatAttachment>[],
+  }) async {
     try {
-      await _dispatch(groupId: groupId, requestId: requestId, prompt: prompt);
+      await _dispatch(
+        groupId: groupId,
+        requestId: requestId,
+        prompt: prompt,
+        attachments: attachments,
+      );
     } catch (_) {
       Logger.w('AssistantTask', 'task.dispatch_failed');
       try {
@@ -347,6 +384,47 @@ class AssistantTaskService extends ChangeNotifier {
         Logger.w('AssistantTask', 'task.receipt_update_failed');
       }
     }
+  }
+
+  Future<List<ChatAttachment>> _loadSourceTurnAttachments({
+    required int assistantGroupId,
+    required int sourceTurnId,
+  }) async {
+    final turn = await _turns.getTurn(sourceTurnId);
+    if (turn == null || turn.groupId != assistantGroupId) {
+      return const <ChatAttachment>[];
+    }
+    final runtimeContext = turn
+        .providerStateJson?[SessionRuntimeMarkerService.runtimeContextKey];
+    if (runtimeContext is! Map) return const <ChatAttachment>[];
+    final raw = runtimeContext['user_attachments'];
+    if (raw is! List) return const <ChatAttachment>[];
+    final attachments = <ChatAttachment>[];
+    for (final item in raw) {
+      if (item is! Map) continue;
+      try {
+        final parsed = ChatAttachment.fromJson(Map<String, dynamic>.from(item));
+        if (parsed.status != ChatAttachmentStatus.failed) {
+          attachments.add(parsed);
+        }
+      } catch (_) {
+        // Ignore malformed legacy attachment records.
+      }
+    }
+    return attachments;
+  }
+
+  List<ChatAttachment> _cloneForWorkerDispatch(
+    List<ChatAttachment> attachments, {
+    required int requestId,
+  }) {
+    if (attachments.isEmpty) return const <ChatAttachment>[];
+    return [
+      for (final (index, item) in attachments.indexed)
+        item.copyWith(
+          localId: 'assistant_req_${requestId}_${index}_${item.localId}',
+        ),
+    ];
   }
 
   /// Binds the request only after its target turn exists.

@@ -72,6 +72,7 @@ typedef AssistantTaskDelegator = Future<AssistantTaskReceipt> Function({
   required String requestId,
   required String prompt,
   required LLMConfig model,
+  bool includeAttachments,
   String? title,
   int? taskId,
   required bool Function() ownsExecution,
@@ -119,6 +120,7 @@ class DelegateAssistantTaskToolHandler extends _AssistantTaskAssignmentHandler {
               ),
             ),
             'prompt': _promptArgument,
+            'includeAttachments': _includeAttachmentsArgument,
           },
           required: ['title', 'prompt'],
           additionalProperties: false,
@@ -157,6 +159,7 @@ class ContinueAssistantTaskToolHandler extends _AssistantTaskAssignmentHandler {
               ),
             ),
             'prompt': _promptArgument,
+            'includeAttachments': _includeAttachmentsArgument,
           },
           required: ['taskId', 'prompt'],
           additionalProperties: false,
@@ -178,7 +181,12 @@ abstract class _AssistantTaskAssignmentHandler extends ToolHandler {
   final String _targetArgument;
 
   bool _validDestination(Map<String, dynamic> arguments) {
-    if (arguments.length != 2) return false;
+    final allowedKeys = {'prompt', _targetArgument, 'includeAttachments'};
+    if (arguments.keys.any((key) => !allowedKeys.contains(key))) return false;
+    if (arguments.containsKey('includeAttachments') &&
+        arguments['includeAttachments'] is! bool) {
+      return false;
+    }
     final target = arguments[_targetArgument];
     return _targetArgument == 'title'
         ? target is String && _validTitle(target.trim())
@@ -205,7 +213,8 @@ abstract class _AssistantTaskAssignmentHandler extends ToolHandler {
       return ToolArgumentResolution.invalid(
         errorCode: 'invalid_assistant_task_destination',
         errorSummary: '请提供有效的任务名称或编号',
-        errorContextText: 'Provide only prompt and a valid $_targetArgument.',
+        errorContextText:
+            'Provide prompt, a valid $_targetArgument, and optional boolean includeAttachments.',
       );
     }
     if (!_ownsExecution()) {
@@ -220,6 +229,8 @@ abstract class _AssistantTaskAssignmentHandler extends ToolHandler {
         final String title => title.trim(),
         final target => target,
       },
+      if (rawArguments.containsKey('includeAttachments'))
+        'includeAttachments': rawArguments['includeAttachments'] as bool,
     });
   }
 
@@ -240,12 +251,15 @@ abstract class _AssistantTaskAssignmentHandler extends ToolHandler {
     }
     final taskId = context.arguments['taskId'] as int?;
     final title = (context.arguments['title'] as String?)?.trim();
+    final includeAttachments =
+        context.arguments['includeAttachments'] as bool? ?? true;
     final AssistantTaskReceipt receipt;
     try {
       receipt = await _delegate(
         requestId: requestId,
         prompt: prompt,
         model: execution.model,
+        includeAttachments: includeAttachments,
         title: title,
         taskId: taskId,
         ownsExecution: ownsTurn,
@@ -567,35 +581,52 @@ const _promptArgument = ToolArgumentProperty.string(
   ),
 );
 
+const _includeAttachmentsArgument = ToolArgumentProperty(
+  type: 'boolean',
+  description:
+      'Whether to forward images and documents attached to the current user turn (default true). Set false only if the delegated work does not need them.',
+  localizedDescription: LocalizedToolText(
+    english:
+        'Whether to forward images and documents attached to the current user turn (default true). Set false only if the delegated work does not need them.',
+    chinese: '是否把当前轮次用户附加的图片和文档一并交给任务会话（默认 true）。仅在任务不需要这些附件时设为 false。',
+  ),
+);
+
 const _delegateEnglish =
     'Answer quick questions directly in this conversation. Delegate independent '
     'new work that benefits from running separately, or new work the user '
     'explicitly hands off. Use a separate call for each new assignment. Supply '
     'title and prompt, including relevant instructions and user-supplied text. '
-    'New task conversations receive only the supplied text from this conversation. '
-    'Background tasks can work with text and research the public web. Keep work '
-    'that depends on attachments, external writes, or a scheduled start out of '
-    'this tool. Use continue_assistant_task for existing tasks. A receipt '
-    'confirms acceptance only. After a task finishes, use '
-    'get_assistant_task_result to read its output and synthesize results across '
-    'tasks.';
+    'Current-turn image and document attachments are forwarded automatically '
+    'unless includeAttachments is set to false. Delegated task conversations '
+    'reuse normal local chat capabilities (web research, visualizations and '
+    'apps, image generation, workspace files, skills, subagents, calendar, and '
+    'enabled MCP tools) under existing approval policies; actions needing '
+    'confirmation pause and notify the user. For scheduled future starts, use '
+    'create_personal_task when available. Use continue_assistant_task for '
+    'existing tasks. A receipt confirms acceptance only. After a task finishes, '
+    'use get_assistant_task_result to read its output and synthesize results '
+    'across tasks.';
 const _delegateChinese = '简短问题在当前对话直接回答。适合独立执行的新工作或用户明确交办的新工作可以委派，每项调用一次。'
-    '提供 title 和 prompt，将相关指令与用户提供的文本写入 prompt。新任务从本对话仅收到这段文本。'
-    '后台任务支持文本与公开网页调研。依赖附件、外部写操作或定时启动的工作请走相应能力。'
+    '提供 title 和 prompt，将相关指令与用户提供的文本写入 prompt。除非显式将 includeAttachments 设为 false，'
+    '当前轮次的图片和文档附件会自动一并传递给任务会话。后台任务复用普通本地对话的全部工具能力'
+    '（网页调研、可视化与小应用、生图、工作区文件、Skill、子任务、日历及已启用 MCP），并沿用现有审批策略，'
+    '需要确认的操作会挂起并通知用户。定时或周期启动的工作在可用时走 create_personal_task。'
     '跟进已有任务使用 continue_assistant_task。回执只确认已接收。'
     '任务完成后，可用 get_assistant_task_result 读取输出并综合多项任务结果。';
 
 const _continueEnglish =
     'Follow up on an existing assistant task. Resolve its exact ID from a receipt '
     'or list_assistant_tasks, and ask only if the target remains ambiguous. '
-    'Send taskId and the follow-up instructions in prompt. The target has its own '
-    'prior context and receives only the supplied text from this conversation. '
-    'Tasks support text and public web research. A receipt confirms acceptance '
-    'only. Use get_assistant_task_result if you need to inspect a task\'s latest '
-    'outcome before or after following up.';
+    'Send taskId and the follow-up instructions in prompt. Current-turn image '
+    'and document attachments are forwarded automatically unless '
+    'includeAttachments is set to false. The target has its own prior context '
+    'and reuses normal local chat capabilities under existing approval policies. '
+    'A receipt confirms acceptance only. Use get_assistant_task_result if you '
+    'need to inspect a task\'s latest outcome before or after following up.';
 const _continueChinese = '跟进已有助手任务。先从回执或 list_assistant_tasks 确定准确任务 ID，'
-    '仍无法辨认时再询问。提供 taskId 和包含补充要求的 prompt。目标任务有独立历史，从本对话仅收到这段文本。'
-    '任务支持文本与公开网页调研。回执只确认已接收。'
+    '仍无法辨认时再询问。提供 taskId 和包含补充要求的 prompt。除非将 includeAttachments 设为 false，'
+    '当前轮次的图片和文档附件会自动传递。目标任务有独立历史并复用普通本地对话的工具与审批能力。回执只确认已接收。'
     '如需在跟进前后查看任务的最新结果，可使用 get_assistant_task_result。';
 
 const _listEnglish =

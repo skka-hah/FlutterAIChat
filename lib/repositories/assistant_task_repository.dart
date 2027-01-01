@@ -1,8 +1,11 @@
+import 'dart:convert';
+
 import 'package:sqflite/sqflite.dart';
 
 import '../database/database_helper.dart';
 import '../models/agent/chat_turn_step.dart';
 import '../models/assistant_task.dart';
+import '../models/chat/chat_attachment.dart';
 import '../models/chat_group.dart';
 import '../models/chat_turn.dart';
 import '../models/session/session_runtime_config.dart';
@@ -40,6 +43,7 @@ abstract class AssistantTaskRepository {
     required int sourceTurnId,
     required String callId,
     required String prompt,
+    List<ChatAttachment> attachments = const <ChatAttachment>[],
     String? title,
     int? taskId,
     SessionRuntimeConfig? newTaskRuntime,
@@ -88,13 +92,33 @@ void _requireActive(bool Function() isActive) {
   if (!isActive()) throw StateError('The assistant request has stopped');
 }
 
+String? _encodeAttachments(List<ChatAttachment> attachments) {
+  if (attachments.isEmpty) return null;
+  return jsonEncode(attachments.map((item) => item.toJson()).toList());
+}
+
+List<ChatAttachment> _decodeAttachments(Object? raw) {
+  if (raw == null) return const <ChatAttachment>[];
+  try {
+    final decoded = raw is String ? jsonDecode(raw) : raw;
+    if (decoded is! List) return const <ChatAttachment>[];
+    return decoded
+        .whereType<Map>()
+        .map((item) => ChatAttachment.fromJson(Map<String, dynamic>.from(item)))
+        .toList(growable: false);
+  } catch (_) {
+    return const <ChatAttachment>[];
+  }
+}
+
 class _SqliteAssistantTaskRepository implements AssistantTaskRepository {
   _SqliteAssistantTaskRepository(this._database);
 
   static const _requests = 'assistant_task_requests';
   static const _selectTasks = '''
     SELECT task.id, task.assistant_group_id, task.group_id, task.title,
-      request.id AS request_id, request.prompt, request.state, request.turn_id
+      request.id AS request_id, request.prompt, request.attachments_json,
+      request.state, request.turn_id
     FROM assistant_tasks task
     JOIN assistant_home home ON home.group_id = task.assistant_group_id
     JOIN chat_groups owner ON owner.id = home.group_id
@@ -166,6 +190,7 @@ class _SqliteAssistantTaskRepository implements AssistantTaskRepository {
     required int sourceTurnId,
     required String callId,
     required String prompt,
+    List<ChatAttachment> attachments = const <ChatAttachment>[],
     String? title,
     int? taskId,
     SessionRuntimeConfig? newTaskRuntime,
@@ -254,6 +279,7 @@ class _SqliteAssistantTaskRepository implements AssistantTaskRepository {
         'source_turn_id': sourceTurnId,
         'source_step_id': stepId,
         'prompt': prompt,
+        'attachments_json': _encodeAttachments(attachments),
         'state': AssistantTaskRequestState.queued.name,
       });
       final task = await _getTask(tx, assistantGroupId, targetTaskId);
@@ -284,6 +310,7 @@ class _SqliteAssistantTaskRepository implements AssistantTaskRepository {
         'source_turn_id': null,
         'source_step_id': null,
         'prompt': target.latestPrompt,
+        'attachments_json': _encodeAttachments(target.latestAttachments),
         'state': AssistantTaskRequestState.queued.name,
       });
       final updated = await _getTask(tx, assistantGroupId, target.id);
@@ -373,6 +400,7 @@ class _SqliteAssistantTaskRepository implements AssistantTaskRepository {
             AssistantTaskRequestState.values.byName(row['state'] as String),
         latestRequestId: row['request_id'] as int,
         latestPrompt: row['prompt'] as String,
+        latestAttachments: _decodeAttachments(row['attachments_json']),
         latestTurnId: row['turn_id'] as int?,
       );
 }
@@ -460,6 +488,7 @@ class _WebAssistantTaskRepository implements AssistantTaskRepository {
     required int sourceTurnId,
     required String callId,
     required String prompt,
+    List<ChatAttachment> attachments = const <ChatAttachment>[],
     String? title,
     int? taskId,
     SessionRuntimeConfig? newTaskRuntime,
@@ -573,6 +602,8 @@ class _WebAssistantTaskRepository implements AssistantTaskRepository {
         'source_step_id': stepId,
         'turn_id': null,
         'prompt': prompt,
+        if (attachments.isNotEmpty)
+          'attachments': attachments.map((item) => item.toJson()).toList(),
         'state': AssistantTaskRequestState.queued.name,
       });
       final task = _getTask(
@@ -619,6 +650,9 @@ class _WebAssistantTaskRepository implements AssistantTaskRepository {
           'source_step_id': null,
           'turn_id': null,
           'prompt': target.latestPrompt,
+          if (target.latestAttachments.isNotEmpty)
+            'attachments':
+                target.latestAttachments.map((item) => item.toJson()).toList(),
           'state': AssistantTaskRequestState.queued.name,
         });
         final updated = _getTask(
@@ -769,6 +803,7 @@ class _WebAssistantTaskRepository implements AssistantTaskRepository {
             .byName(latest['state'] as String),
         latestRequestId: latest['id'] as int,
         latestPrompt: latest['prompt'] as String,
+        latestAttachments: _decodeAttachments(latest['attachments']),
         latestTurnId: latest['turn_id'] as int?,
       ));
     }

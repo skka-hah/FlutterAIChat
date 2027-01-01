@@ -153,11 +153,20 @@ Future<_AssistantHarness<P>> _createHarness<P extends BaseLLM>(
     turns: turns,
     events: events,
     runs: runs,
-    dispatch: ({required groupId, required requestId, required prompt}) =>
+    dispatch: ({
+      required groupId,
+      required requestId,
+      required prompt,
+      attachments = const [],
+    }) =>
         (container.read(chatSendCoordinatorProvider)
                 as DefaultChatSendCoordinator)
             .sendAssistantTask(
-                groupId: groupId, requestId: requestId, prompt: prompt),
+          groupId: groupId,
+          requestId: requestId,
+          prompt: prompt,
+          attachments: attachments,
+        ),
   );
 
   container = ProviderContainer(overrides: [
@@ -178,6 +187,7 @@ Future<_AssistantHarness<P>> _createHarness<P extends BaseLLM>(
             required String prompt,
             required LLMConfig model,
             required bool Function() ownsExecution,
+            bool includeAttachments = true,
             String? title,
             int? taskId,
           }) async {
@@ -186,6 +196,7 @@ Future<_AssistantHarness<P>> _createHarness<P extends BaseLLM>(
               sourceTurnId: owner.turnId!,
               callId: requestId,
               prompt: prompt,
+              includeAttachments: includeAttachments,
               title: title,
               taskId: taskId,
               ownsExecution: ownsExecution,

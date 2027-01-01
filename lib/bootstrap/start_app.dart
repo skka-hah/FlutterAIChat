@@ -188,13 +188,18 @@ Future<AppRuntime> _initializeRuntime(
       required groupId,
       required requestId,
       required prompt,
+      attachments = const [],
     }) async {
       final coordinator = container.read(chatSendCoordinatorProvider);
       if (coordinator is! DefaultChatSendCoordinator) {
         throw StateError('Local assistant dispatch is unavailable');
       }
       await coordinator.sendAssistantTask(
-          groupId: groupId, requestId: requestId, prompt: prompt);
+        groupId: groupId,
+        requestId: requestId,
+        prompt: prompt,
+        attachments: attachments,
+      );
     },
   );
   final assistantProfile = buildRuntimeAssistantProfileStore(
@@ -282,6 +287,7 @@ Future<AppRuntime> _initializeRuntime(
       required String prompt,
       required LLMConfig model,
       required bool Function() ownsExecution,
+      bool includeAttachments = true,
       String? title,
       int? taskId,
     }) async {
@@ -294,6 +300,7 @@ Future<AppRuntime> _initializeRuntime(
         sourceTurnId: owner!.turnId!,
         callId: requestId,
         prompt: prompt,
+        includeAttachments: includeAttachments,
         title: title,
         taskId: taskId,
         ownsExecution: ownsExecution,

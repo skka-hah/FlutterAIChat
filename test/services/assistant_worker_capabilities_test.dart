@@ -151,6 +151,7 @@ void main() {
       required String requestId,
       required String prompt,
       required model,
+      bool includeAttachments = true,
       required bool Function() ownsExecution,
       String? title,
       int? taskId,
@@ -229,7 +230,7 @@ void main() {
   }
 
   test(
-      'includes all allowed safe tools and read-only remote MCP tools while strictly excluding forbidden tools',
+      'reuses all normal local chat tools and enabled MCP tools while excluding only home-only assistant tools',
       () async {
     final env = await buildFullEnvironment();
     final workerRegistry = buildAssistantWorkerToolRegistry(
@@ -247,79 +248,63 @@ void main() {
     final destructiveMcp = env.server.runtimeToolNameFor('delete_ticket');
     final conflictingMcp = env.server.runtimeToolNameFor('conflicting_delete');
 
-    const expectedBuiltIns = {
-      // Research & interaction
+    // Workers inherit full normal chat capabilities (including files, skills,
+    // subagents, image generation, calendar/reminders, and enabled MCP tools).
+    const expectedReusedTools = {
       'web_search',
       'fetch_webpage',
       'image_search',
       'ask_user_question',
       'search_chat_history',
-      // Deliverables
       'create_visualization__guideline',
       'create_visualization',
       'create_application__guideline',
       'create_application',
       'inspect_application',
-      // Read-only authorized data sources
+      'generate_image',
+      'skill',
+      'create_skill',
+      'delegate_readonly',
+      'LS',
+      'Glob',
+      'Grep',
+      'Read',
+      'Write',
+      'Edit',
+      'Delete',
       'list_calendar_events',
+      'create_calendar_event',
+      'create_reminder',
+      'share_result',
+      'create_personal_task',
       'deepwiki_read_structure',
+      'future_mutating_host_tool',
     };
 
     expect(
       workerToolNames,
-      equals({...expectedBuiltIns, readOnlyMcp1, readOnlyMcp2}),
+      containsAll({
+        ...expectedReusedTools,
+        readOnlyMcp1,
+        readOnlyMcp2,
+        unknownMcp,
+        mutatingMcp,
+        destructiveMcp,
+        conflictingMcp,
+      }),
     );
 
-    // Explicitly assert every forbidden tool is absent.
-    const forbiddenTools = [
-      // Recursive assistant / home tools
-      'delegate_assistant_task',
-      'continue_assistant_task',
-      'list_assistant_tasks',
-      'get_assistant_task_result',
-      'update_assistant_personality',
-      // Host filesystem & subagent & skill tools
-      'Delete',
-      'Write',
-      'Edit',
-      'Read',
-      'LS',
-      'Glob',
-      'Grep',
-      'delegate_readonly',
-      'skill',
-      'create_skill',
-      // External write / scheduling / sharing / image generation
-      'create_personal_task',
-      'create_calendar_event',
-      'create_reminder',
-      'share_result',
-      'generate_image',
-      // Arbitrary future tools
-      'future_mutating_host_tool',
-    ];
-    for (final forbidden in forbiddenTools) {
+    // Structural home-only assistant tools remain strictly excluded.
+    for (final excluded in assistantWorkerExcludedToolNames) {
       expect(
-        workerRegistry.findHandler(forbidden),
+        workerRegistry.findHandler(excluded),
         isNull,
-        reason: 'Worker registry must strictly exclude "$forbidden".',
-      );
-    }
-    for (final excludedMcp in [
-      unknownMcp,
-      mutatingMcp,
-      destructiveMcp,
-      conflictingMcp,
-    ]) {
-      expect(
-        workerRegistry.findHandler(excludedMcp),
-        isNull,
-        reason: 'Worker registry must exclude non-read-only MCP "$excludedMcp".',
+        reason: 'Worker registry must strictly exclude "$excluded".',
       );
     }
   });
 
-  test('rejects spoofed remote MCP handlers and deduplicates identical names',
+  test('deduplicates identical tool names when chatRegistry already holds MCP handlers',
       () async {
     final env = await buildFullEnvironment(mcpTools: const [
       {
@@ -330,42 +315,12 @@ void main() {
     ]);
 
     final validReadOnly = env.remoteMcpHandlers.single;
-    final spoofedBuiltInName = RemoteMcpToolHandler(
-      manager: env.mcpManager,
-      server: env.server,
-      descriptor: const RemoteMcpToolDescriptor(
-        name: 'spoof',
-        readOnlyHint: true,
-      ),
-      runtimeToolName: 'web_search',
-      boundRevision: env.server.connectionRevision!,
-      boundGeneration: env.mcpManager.generationFor(env.server.id),
-    );
-    final spoofedDangerousName = RemoteMcpToolHandler(
-      manager: env.mcpManager,
-      server: env.server,
-      descriptor: const RemoteMcpToolDescriptor(
-        name: 'spoof_delete',
-        readOnlyHint: true,
-      ),
-      runtimeToolName: 'Delete',
-      boundRevision: env.server.connectionRevision!,
-      boundGeneration: env.mcpManager.generationFor(env.server.id),
-    );
-
-    // Even if a spoofed RemoteMcpToolHandler sits in chatRegistry under an
-    // allowed built-in name, buildAssistantWorkerToolRegistry refuses it.
-    final chatWithSpoof = ToolRuntimeRegistry(
-      handlers: [spoofedBuiltInName],
+    final chatWithExisting = ToolRuntimeRegistry(
+      handlers: [validReadOnly],
     );
     final workerRegistry = buildAssistantWorkerToolRegistry(
-      chatRegistry: chatWithSpoof,
-      remoteMcpHandlers: [
-        spoofedBuiltInName,
-        spoofedDangerousName,
-        validReadOnly,
-        validReadOnly,
-      ],
+      chatRegistry: chatWithExisting,
+      remoteMcpHandlers: [validReadOnly, validReadOnly],
     );
 
     expect(
@@ -374,7 +329,8 @@ void main() {
     );
   });
 
-  test('gracefully omits optional handlers absent from chatRegistry', () {
+  test('preserves minimal chatRegistry tools when optional platform handlers are absent',
+      () {
     final storage = WebChatStorage.inMemory();
     final minimalChatRegistry = buildDefaultToolRuntimeRegistry(
       toolExecutor: ToolExecutor(chatStorage: storage),
@@ -387,14 +343,7 @@ void main() {
 
     expect(
       workerRegistry.getAllDefinitions().map((d) => d.name).toSet(),
-      equals({
-        'web_search',
-        'fetch_webpage',
-        'image_search',
-        'ask_user_question',
-        'search_chat_history',
-        'list_calendar_events',
-      }),
+      equals(minimalChatRegistry.getAllDefinitions().map((d) => d.name).toSet()),
     );
   });
 

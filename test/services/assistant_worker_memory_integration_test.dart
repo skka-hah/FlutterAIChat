@@ -188,11 +188,20 @@ void main() {
       turns: turns,
       events: events,
       runs: runs,
-      dispatch: ({required groupId, required requestId, required prompt}) =>
+      dispatch: ({
+        required groupId,
+        required requestId,
+        required prompt,
+        attachments = const [],
+      }) =>
           (container.read(chatSendCoordinatorProvider)
                   as DefaultChatSendCoordinator)
               .sendAssistantTask(
-                  groupId: groupId, requestId: requestId, prompt: prompt),
+            groupId: groupId,
+            requestId: requestId,
+            prompt: prompt,
+            attachments: attachments,
+          ),
     );
 
     container = ProviderContainer(overrides: [

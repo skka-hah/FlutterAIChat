@@ -21,7 +21,7 @@ import '../utils/logger.dart';
 
 class DatabaseHelper with LocalChatHistory implements TurnEventReader {
   static const String _tag = 'DatabaseHelper';
-  static const int schemaVersion = 26;
+  static const int schemaVersion = 27;
   static final DatabaseHelper _instance = DatabaseHelper._internal();
   final String _databaseName;
   Database? _database;
@@ -209,6 +209,15 @@ class DatabaseHelper with LocalChatHistory implements TurnEventReader {
               );
             }
           }
+          if (oldVersion >= 24 && oldVersion < 27) {
+            final columns =
+                await db.rawQuery('PRAGMA table_info(assistant_task_requests)');
+            if (!columns.any((column) => column['name'] == 'attachments_json')) {
+              await db.execute(
+                'ALTER TABLE assistant_task_requests ADD COLUMN attachments_json TEXT',
+              );
+            }
+          }
         },
       );
     } catch (e, stackTrace) {
@@ -347,6 +356,7 @@ class DatabaseHelper with LocalChatHistory implements TurnEventReader {
           REFERENCES chat_turn_steps(id) ON DELETE SET NULL,
         turn_id INTEGER REFERENCES chat_turns(id) ON DELETE SET NULL,
         prompt TEXT NOT NULL,
+        attachments_json TEXT,
         state TEXT NOT NULL CHECK (state IN ('queued', 'dispatched', 'interrupted'))
       )
     ''');

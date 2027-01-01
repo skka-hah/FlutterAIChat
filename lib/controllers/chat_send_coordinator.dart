@@ -358,6 +358,7 @@ class DefaultChatSendCoordinator implements ChatSendCoordinator {
     required int groupId,
     required int requestId,
     required String prompt,
+    List<ChatAttachment> attachments = const <ChatAttachment>[],
   }) async {
     final assistant = _ref.read(assistantTaskServiceProvider);
     final db = _ref.read(databaseProvider);
@@ -369,6 +370,7 @@ class DefaultChatSendCoordinator implements ChatSendCoordinator {
     await _dispatchToGroup(
       SendMessageRequest(
         text: prompt,
+        attachments: attachments,
         dispatchMode: SendMessageDispatchMode.queue,
         assistantRequestId: requestId,
       ),
