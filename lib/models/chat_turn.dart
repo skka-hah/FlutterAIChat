@@ -5,6 +5,7 @@ enum ChatTurnProviderStyle {
   openaiChatCompletions,
   openaiResponses,
   anthropicMessages,
+  geminiGenerateContent,
 }
 
 enum ChatTurnStatus {

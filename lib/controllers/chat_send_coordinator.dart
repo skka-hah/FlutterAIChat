@@ -1530,6 +1530,15 @@ class DefaultChatSendCoordinator implements ChatSendCoordinator {
           ],
           'interruptedPartialRecovery': true,
         },
+      ChatTurnProviderStyle.geminiGenerateContent => {
+          'role': 'model',
+          'parts': [
+            {
+              'text': text,
+            },
+          ],
+          'interruptedPartialRecovery': true,
+        },
     };
   }
 

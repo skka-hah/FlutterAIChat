@@ -25,6 +25,7 @@ import '../storage/chat_storage.dart';
 import '../utils/logger.dart';
 import 'chat_service.dart';
 import 'interrupted_turn_context.dart';
+import 'multimodal_context_governor.dart';
 import 'prompt/prompt_locale.dart';
 import 'prompt/runtime_user_context_service.dart';
 import 'prompt/user_context_message_builder.dart';
@@ -214,6 +215,7 @@ class SessionContextService {
     RuntimeUserContextService? runtimeUserContextService,
     UserContextMessageBuilder? userContextMessageBuilder,
     ToolResultContextProjector? toolResultContextProjector,
+    MultimodalContextGovernor? multimodalContextGovernor,
     AppSettingsRepository? settingsRepository,
     SessionRuntimeConfigRepository? runtimeConfigRepository,
     SessionLlmConfigResolver? runtimeConfigResolver,
@@ -231,6 +233,8 @@ class SessionContextService {
             userContextMessageBuilder ?? const UserContextMessageBuilder(),
         _toolResultContextProjector =
             toolResultContextProjector ?? const ToolResultContextProjector(),
+        _multimodalContextGovernor =
+            multimodalContextGovernor ?? const MultimodalContextGovernor(),
         _settingsRepository = settingsRepository,
         _runtimeConfigRepository = runtimeConfigRepository,
         _runtimeConfigResolver = runtimeConfigResolver;
@@ -246,6 +250,7 @@ class SessionContextService {
   final RuntimeUserContextService _runtimeUserContextService;
   final UserContextMessageBuilder _userContextMessageBuilder;
   final ToolResultContextProjector _toolResultContextProjector;
+  final MultimodalContextGovernor _multimodalContextGovernor;
   final AppSettingsRepository? _settingsRepository;
   final SessionRuntimeConfigRepository? _runtimeConfigRepository;
   final SessionLlmConfigResolver? _runtimeConfigResolver;
@@ -436,8 +441,13 @@ class SessionContextService {
       );
     }
 
-    // (3) recent history segments (already pre-projected into carriers)
-    for (final segment in state.recentSegments) {
+    // (3) recent history segments (governed so older visual turns decay into
+    // compact text stubs instead of re-sending multi-MB inline images)
+    final governedRecentSegments =
+        _multimodalContextGovernor.applyHistoryVisualDecay(
+      state.recentSegments,
+    );
+    for (final segment in governedRecentSegments) {
       carriers.addAll(segment.carriers);
     }
 
@@ -861,8 +871,10 @@ class SessionContextService {
       recentTurnsTokens: 0,
       currentTurnTokens: currentTurnTokens,
     );
+    final governedHistorySegments =
+        _multimodalContextGovernor.applyHistoryVisualDecay(historySegments);
     var recentSegments = _selectRecentCompletedTurns(
-      historySegments: historySegments,
+      historySegments: governedHistorySegments,
       prefix: prefixBudget,
       compactionConfig: compactionConfig,
     );
@@ -886,11 +898,13 @@ class SessionContextService {
               groupId, historyTurns.sublist(0, start), config.promptLocale),
         );
       }
+      final governedFullHistory =
+          _multimodalContextGovernor.applyHistoryVisualDecay(historySegments);
       final compactionResult = await _compactHistory(
         groupId: groupId,
         config: config,
         existingSnapshot: activeSummary,
-        historySegments: historySegments,
+        historySegments: governedFullHistory,
         initialRecentSegments: recentSegments,
         resolvedBudget: resolvedBudget,
         fixedPrefixTokens: fixedPrefixTokens(),
@@ -908,7 +922,7 @@ class SessionContextService {
       } else {
         // Active compaction is necessary. Include the full uncovered prefix
         // so that persisting a new boundary cannot skip unprocessed history.
-        recentSegments = historySegments;
+        recentSegments = governedFullHistory;
       }
       // Summarization may outlive consent or the selected notes. Revalidate
       // cached selections without another side request or history query.
@@ -1233,15 +1247,69 @@ class SessionContextService {
     ];
   }
 
-  List<ChatMessage> _projectHistoryMessages(List<ChatEvent> events) =>
-      _contextProjector.encodeContextItems([
-        for (final event in events)
-          if (SkillInvocationGuard.summaryLabel(event) case final label?)
-            ModelContextItem.systemMessage(label, timestamp: event.createdAt)
-          else if (_contextProjector.projectEventToContextItem(event)
-              case final item?)
-            item,
-      ]);
+  List<ChatMessage> _projectHistoryMessages(List<ChatEvent> events) {
+    final items = <ModelContextItem>[];
+    for (final event in events) {
+      if (SkillInvocationGuard.summaryLabel(event) case final label?) {
+        items.add(
+          ModelContextItem.systemMessage(label, timestamp: event.createdAt),
+        );
+        continue;
+      }
+      final item = _contextProjector.projectEventToContextItem(event);
+      final imageAttachments = _imageAttachmentsForSummary(event);
+      final mediaFacts =
+          MultimodalContextGovernor.formatMediaFactsForSummary(imageAttachments);
+      if (item != null) {
+        if (mediaFacts.isEmpty) {
+          items.add(item);
+        } else {
+          items.add(
+            ModelContextItem(
+              type: item.type,
+              text: '${item.text}\n$mediaFacts',
+              timestamp: item.timestamp,
+              toolName: item.toolName,
+              providerCallId: item.providerCallId,
+            ),
+          );
+        }
+      } else if (mediaFacts.isNotEmpty) {
+        items.add(
+          ModelContextItem.userMessage(
+            mediaFacts,
+            timestamp: event.createdAt,
+          ),
+        );
+      }
+    }
+    return _contextProjector.encodeContextItems(items);
+  }
+
+  List<ChatAttachment> _imageAttachmentsForSummary(ChatEvent event) {
+    final seenIds = <String>{};
+    final images = <ChatAttachment>[];
+    void addAll(Iterable<ChatAttachment> candidates) {
+      for (final attachment in candidates) {
+        if (attachment.kind != ChatAttachmentKind.image) continue;
+        if (seenIds.add(attachment.localId)) {
+          images.add(attachment);
+        }
+      }
+    }
+
+    if (event.eventType == ChatEventType.userMessage) {
+      addAll(_attachmentsFromEvent(event));
+    } else if (event.eventType == ChatEventType.toolResult ||
+        event.eventType == ChatEventType.toolError) {
+      addAll(
+        _toolResultCarrierProjection(event, _toolResultContextProjector)
+            .attachments,
+      );
+      addAll(_attachmentsFromEvent(event));
+    }
+    return images;
+  }
 
   static List<ChatAttachment> _attachmentsFromEvent(ChatEvent event) {
     final raw = event.payloadJson?['attachments'];

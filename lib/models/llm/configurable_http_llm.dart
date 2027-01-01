@@ -23,6 +23,7 @@ import '../llm/resolved_model_budget.dart';
 import '../../services/session_summary_service.dart';
 import 'adapters/api_style_adapter.dart';
 import 'adapters/chat_completions_adapter.dart';
+import 'adapters/gemini_generate_content_adapter.dart';
 import 'adapters/sdk_anthropic_messages_adapter.dart';
 import 'adapters/sdk_chat_completions_adapter.dart';
 import 'adapters/sdk_responses_adapter.dart';
@@ -41,6 +42,7 @@ import 'planner_invariant_validator.dart';
 import 'streaming_decision_accumulator.dart';
 import 'streaming_message_event.dart';
 import 'runtime/anthropic_messages_runtime.dart';
+import 'runtime/gemini_generate_content_runtime.dart';
 import 'runtime/llm_http_transport.dart';
 import 'runtime/openai_chat_completions_runtime.dart';
 import 'runtime/openai_responses_runtime.dart';
@@ -75,6 +77,7 @@ class ConfigurableHttpLLM implements BaseLLM, RuntimeConfigurableBaseLlm {
     ApiStyle.chatCompletions: SdkChatCompletionsAdapter(),
     ApiStyle.responses: SdkResponsesAdapter(),
     ApiStyle.anthropicMessages: SdkAnthropicMessagesAdapter(),
+    ApiStyle.geminiGenerateContent: GeminiGenerateContentAdapter(),
   };
 
   final AppSettingsRepository _settingsRepository;
@@ -150,6 +153,10 @@ class ConfigurableHttpLLM implements BaseLLM, RuntimeConfigurableBaseLlm {
                   connectTimeout: connectTimeout ?? kDefaultLlmConnectTimeout,
                 ),
                 ApiStyle.anthropicMessages: AnthropicMessagesRuntime(
+                  httpClient: httpClient,
+                  connectTimeout: connectTimeout ?? kDefaultLlmConnectTimeout,
+                ),
+                ApiStyle.geminiGenerateContent: GeminiGenerateContentRuntime(
                   httpClient: httpClient,
                   connectTimeout: connectTimeout ?? kDefaultLlmConnectTimeout,
                 ),
@@ -1001,6 +1008,10 @@ class ConfigurableHttpLLM implements BaseLLM, RuntimeConfigurableBaseLlm {
           strategy: LlmCacheStrategy.providerHints,
           markStableSystemPrefix: true,
         );
+      case ApiStyle.geminiGenerateContent:
+        return const LlmCacheRequestOptions(
+          strategy: LlmCacheStrategy.observeOnly,
+        );
     }
   }
 
@@ -1210,6 +1221,8 @@ class ConfigurableHttpLLM implements BaseLLM, RuntimeConfigurableBaseLlm {
         return ChatTurnProviderStyle.openaiChatCompletions;
       case ApiStyle.anthropicMessages:
         return ChatTurnProviderStyle.anthropicMessages;
+      case ApiStyle.geminiGenerateContent:
+        return ChatTurnProviderStyle.geminiGenerateContent;
     }
   }
 
