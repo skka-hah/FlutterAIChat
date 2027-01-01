@@ -16,6 +16,8 @@
 		B348009720260101F3BC0002 /* AppleSpeechBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = B348009720260101F3BC0001 /* AppleSpeechBridge.swift */; };
 		A206DECF24193010B3AB0002 /* ChatNavigationButton.swift in Sources */ = {isa = PBXBuildFile; fileRef = A206DECF24193010B3AB0001 /* ChatNavigationButton.swift */; };
 		B348009720260101F3BC0004 /* AppleOfflineRecognizer.swift in Sources */ = {isa = PBXBuildFile; fileRef = B348009720260101F3BC0003 /* AppleOfflineRecognizer.swift */; };
+		D0C08B1720270101A1B20002 /* DocumentHostBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0C08B1720270101A1B20001 /* DocumentHostBridge.swift */; };
+		E1D08B1720270101A1B20004 /* MediaHostBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1D08B1720270101A1B20003 /* MediaHostBridge.swift */; };
 		79AF860A24D23DDFF534D961 /* Pods_RunnerTests.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 23D1A31F3164A6E08D9CDA8D /* Pods_RunnerTests.framework */; };
 		97C146FC1CF9000F007C117D /* Main.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = 97C146FA1CF9000F007C117D /* Main.storyboard */; };
 		97C146FE1CF9000F007C117D /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 97C146FD1CF9000F007C117D /* Assets.xcassets */; };
@@ -64,6 +66,8 @@
 		B348009720260101F3BC0001 /* AppleSpeechBridge.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = AppleSpeechBridge.swift; sourceTree = "<group>"; };
 		A206DECF24193010B3AB0001 /* ChatNavigationButton.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = ChatNavigationButton.swift; sourceTree = "<group>"; };
 		B348009720260101F3BC0003 /* AppleOfflineRecognizer.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = AppleOfflineRecognizer.swift; sourceTree = "<group>"; };
+		D0C08B1720270101A1B20001 /* DocumentHostBridge.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = DocumentHostBridge.swift; sourceTree = "<group>"; };
+		E1D08B1720270101A1B20003 /* MediaHostBridge.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = MediaHostBridge.swift; sourceTree = "<group>"; };
 		7AFA3C8E1D35360C0083082E /* Release.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; name = Release.xcconfig; path = Flutter/Release.xcconfig; sourceTree = "<group>"; };
 		9740EEB21CF90195004384FC /* Debug.xcconfig */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text.xcconfig; name = Debug.xcconfig; path = Flutter/Debug.xcconfig; sourceTree = "<group>"; };
 		9740EEB31CF90195004384FC /* Generated.xcconfig */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text.xcconfig; name = Generated.xcconfig; path = Flutter/Generated.xcconfig; sourceTree = "<group>"; };
@@ -152,6 +156,8 @@
 				B348009720260101F3BC0001 /* AppleSpeechBridge.swift */,
 				A206DECF24193010B3AB0001 /* ChatNavigationButton.swift */,
 				B348009720260101F3BC0003 /* AppleOfflineRecognizer.swift */,
+				D0C08B1720270101A1B20001 /* DocumentHostBridge.swift */,
+				E1D08B1720270101A1B20003 /* MediaHostBridge.swift */,
 				74858FAD1ED2DC5600515810 /* Runner-Bridging-Header.h */,
 			);
 			path = Runner;
@@ -427,6 +433,8 @@
 				B348009720260101F3BC0002 /* AppleSpeechBridge.swift in Sources */,
 				A206DECF24193010B3AB0002 /* ChatNavigationButton.swift in Sources */,
 				B348009720260101F3BC0004 /* AppleOfflineRecognizer.swift in Sources */,
+				D0C08B1720270101A1B20002 /* DocumentHostBridge.swift in Sources */,
+				E1D08B1720270101A1B20004 /* MediaHostBridge.swift in Sources */,
 				1498D2341E8E89220040F4C2 /* GeneratedPluginRegistrant.m in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;

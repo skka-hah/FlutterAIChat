@@ -15,6 +15,8 @@ import WebKit
   private var mobileInput: MobileInput?
   private var speechBridge: AppleSpeechBridge?
   private var hostToolsBridge: HostToolsBridge?
+  private var documentHostBridge: DocumentHostBridge?
+  private var mediaHostBridge: MediaHostBridge?
 
   override func application(_ app: UIApplication, open url: URL,
       options: [UIApplication.OpenURLOptionsKey: Any] = [:]) -> Bool {
@@ -34,6 +36,8 @@ import WebKit
     applicationSnapshot = ApplicationSnapshot(controller)
     speechBridge = AppleSpeechBridge(controller)
     hostToolsBridge = HostToolsBridge(controller)
+    documentHostBridge = DocumentHostBridge(controller)
+    mediaHostBridge = MediaHostBridge(controller)
   }
 
   /// Accept system document handoffs through either application or scene callbacks.

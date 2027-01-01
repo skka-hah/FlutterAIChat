@@ -75,6 +75,10 @@ String resolveToolDisplayName(String toolName) {
       return '搜索扩展工具';
     case 'call_tool':
       return '调用扩展工具';
+    case 'inspect_document':
+      return '深度查阅文档';
+    case 'inspect_video':
+      return '查看视频';
     default:
       final trimmed = toolName.trim();
       if (trimmed.startsWith('mcp__')) {

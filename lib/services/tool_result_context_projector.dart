@@ -6,6 +6,8 @@ import '../models/skill/invoked_skill_context.dart';
 import '../models/skill/skill_read_cursor.dart';
 import 'attachments/image_payload_normalizer.dart';
 import 'chat_history_sources.dart';
+import 'documents/document_inspection_result_formatter.dart';
+import 'media/video_inspection_result_formatter.dart';
 import 'skills/invoked_skill_reminder_builder.dart';
 import 'tool_search_result_formatter.dart';
 import 'turn_delivery.dart';
@@ -31,6 +33,9 @@ class ToolResultContextProjector {
 
   /// Maximum number of model-visible images attached from one tool result.
   static const maxMultimodalAttachmentsPerResult = 3;
+
+  /// Maximum number of model-visible keyframes attached from `inspect_video`.
+  static const maxVideoMultimodalAttachmentsPerResult = 6;
 
   const ToolResultContextProjector({
     InvokedSkillReminderBuilder invokedSkillReminderBuilder =
@@ -100,6 +105,9 @@ class ToolResultContextProjector {
         _projectFileResult(result),
       'skill' => _projectSkillResult(result),
       'tool_search' => ToolSearchResultFormatter.projectResult(result),
+      'inspect_document' =>
+        DocumentInspectionResultFormatter.projectResult(result),
+      'inspect_video' => VideoInspectionResultFormatter.projectResult(result),
       'list_calendar_events' => _projectCalendarEvents(result),
       _ when name.startsWith('mcp__') => _projectRemoteMcpResult(result),
       _ when name.startsWith('phone_') => _projectPhoneResult(result),
@@ -116,9 +124,12 @@ class ToolResultContextProjector {
     if (raw is! List || raw.isEmpty) {
       return const <ChatAttachment>[];
     }
+    final maxAttachments = result.toolName.trim() == 'inspect_video'
+        ? maxVideoMultimodalAttachmentsPerResult
+        : maxMultimodalAttachmentsPerResult;
     final attachments = <ChatAttachment>[];
     for (final item in raw) {
-      if (attachments.length >= maxMultimodalAttachmentsPerResult) {
+      if (attachments.length >= maxAttachments) {
         break;
       }
       if (item is! Map) continue;

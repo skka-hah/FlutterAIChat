@@ -17,6 +17,8 @@ class MainActivity : FlutterActivity() {
     private var conversationFileSave: ConversationFileSave? = null
     private var calendarReader: CalendarReader? = null
     private var locationBridge: LocationBridge? = null
+    private var documentHostBridge: DocumentHostBridge? = null
+    private var mediaHostBridge: MediaHostBridge? = null
 
     override fun onRequestPermissionsResult(
         requestCode: Int, permissions: Array<out String>, grantResults: IntArray
@@ -72,6 +74,8 @@ class MainActivity : FlutterActivity() {
         conversationFileSave = ConversationFileSave(this, flutterEngine.dartExecutor.binaryMessenger)
         calendarReader = CalendarReader(this)
         locationBridge = LocationBridge(this)
+        documentHostBridge = DocumentHostBridge(applicationContext, flutterEngine.dartExecutor.binaryMessenger)
+        mediaHostBridge = MediaHostBridge(flutterEngine.dartExecutor.binaryMessenger)
         inlineWebViewTouches = InlineWebViewTouches(flutterEngine)
 
         productChannels.attach(flutterEngine.dartExecutor.binaryMessenger) { applicationContext }
@@ -153,6 +157,10 @@ class MainActivity : FlutterActivity() {
         calendarReader = null
         locationBridge?.dispose()
         locationBridge = null
+        documentHostBridge?.dispose()
+        documentHostBridge = null
+        mediaHostBridge?.dispose()
+        mediaHostBridge = null
         super.cleanUpFlutterEngine(flutterEngine)
     }
 

@@ -30,6 +30,8 @@ import 'handlers/glob_tool_handler.dart';
 import 'handlers/grep_tool_handler.dart';
 import 'handlers/image_search_tool_handler.dart';
 import 'handlers/inspect_application_tool_handler.dart';
+import 'handlers/inspect_document_tool_handler.dart';
+import 'handlers/inspect_video_tool_handler.dart';
 import 'handlers/list_calendar_events_tool_handler.dart';
 import 'handlers/ls_tool_handler.dart';
 import 'handlers/read_tool_handler.dart';
@@ -67,6 +69,8 @@ ToolRuntimeRegistry buildDefaultToolRuntimeRegistry({
   UpdateAssistantPersonalityToolHandler? updateAssistantPersonalityHandler,
   CreateSkillToolHandler? createSkillHandler,
   List<ToolHandler> extraHandlers = const <ToolHandler>[],
+  InspectDocumentToolHandler? inspectDocumentHandler,
+  InspectVideoToolHandler? inspectVideoHandler,
   bool enableDeferredToolDiscovery = false,
   ToolPolicyService? toolPolicyService,
   String Function()? runtimePlatformProvider,
@@ -218,6 +222,8 @@ ToolRuntimeRegistry buildDefaultToolRuntimeRegistry({
     GlobToolHandler(),
     GrepToolHandler(),
     ReadToolHandler(),
+    inspectDocumentHandler ?? InspectDocumentToolHandler(),
+    inspectVideoHandler ?? InspectVideoToolHandler(),
     DeleteToolHandler(),
     WriteToolHandler(
         applicationPublisher: supportsApps ? applicationPublisher : null),
