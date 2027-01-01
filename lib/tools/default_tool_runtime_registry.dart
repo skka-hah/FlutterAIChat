@@ -59,6 +59,7 @@ ToolRuntimeRegistry buildDefaultToolRuntimeRegistry({
   DelegateAssistantTaskToolHandler? delegateAssistantTaskHandler,
   ContinueAssistantTaskToolHandler? continueAssistantTaskHandler,
   ListAssistantTasksToolHandler? listAssistantTasksHandler,
+  GetAssistantTaskResultToolHandler? getAssistantTaskResultHandler,
   UpdateAssistantPersonalityToolHandler? updateAssistantPersonalityHandler,
   CreateSkillToolHandler? createSkillHandler,
 }) {
@@ -93,6 +94,7 @@ ToolRuntimeRegistry buildDefaultToolRuntimeRegistry({
     if (delegateAssistantTaskHandler != null) delegateAssistantTaskHandler,
     if (continueAssistantTaskHandler != null) continueAssistantTaskHandler,
     if (listAssistantTasksHandler != null) listAssistantTasksHandler,
+    if (getAssistantTaskResultHandler != null) getAssistantTaskResultHandler,
     if (updateAssistantPersonalityHandler != null)
       updateAssistantPersonalityHandler,
     if (createSkillHandler != null) createSkillHandler,

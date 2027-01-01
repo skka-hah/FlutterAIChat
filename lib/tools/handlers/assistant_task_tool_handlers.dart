@@ -46,6 +46,27 @@ class AssistantTaskSummary {
   final String status;
 }
 
+/// Durable readback snapshot for one delegated assistant task.
+class AssistantTaskResultDetail {
+  const AssistantTaskResultDetail({
+    required this.taskId,
+    required this.title,
+    required this.status,
+    this.resultText,
+    this.truncated = false,
+    this.sources = const [],
+    this.errorReason,
+  });
+
+  final int taskId;
+  final String title;
+  final String status;
+  final String? resultText;
+  final bool truncated;
+  final List<String> sources;
+  final String? errorReason;
+}
+
 /// Accepts an assignment under its stable call ID and rechecks ownership at commit.
 typedef AssistantTaskDelegator = Future<AssistantTaskReceipt> Function({
   required String requestId,
@@ -59,6 +80,12 @@ typedef AssistantTaskDelegator = Future<AssistantTaskReceipt> Function({
 /// Reads recently touched tasks for the owning assistant home, newest first.
 typedef AssistantTaskLister = Future<List<AssistantTaskSummary>> Function({
   required int limit,
+});
+
+/// Reads durable status and bounded final output for one owned assistant task.
+typedef AssistantTaskResultReader = Future<AssistantTaskResultDetail?>
+    Function({
+  required int taskId,
 });
 
 /// Enqueues independent work in a new assistant task.
@@ -341,6 +368,161 @@ class ListAssistantTasksToolHandler extends ToolHandler {
   }
 }
 
+/// Reads the durable status and bounded output of a delegated assistant task.
+class GetAssistantTaskResultToolHandler extends ToolHandler {
+  GetAssistantTaskResultToolHandler({
+    required AssistantTaskResultReader readResult,
+    required bool Function() ownsExecution,
+  })  : _readResult = readResult,
+        _ownsExecution = ownsExecution;
+
+  static const name = 'get_assistant_task_result';
+
+  /// Maximum number of Unicode scalars returned for a task's final answer.
+  static const maxResultRunes = 4000;
+
+  static const _maxSources = 8;
+  static const _maxSourceTitleRunes = 160;
+  static const _maxErrorReasonRunes = 300;
+
+  final AssistantTaskResultReader _readResult;
+  final bool Function() _ownsExecution;
+
+  @override
+  ToolDefinition get definition => const ToolDefinition(
+        name: name,
+        title: 'Read task result',
+        localizedTitle: LocalizedToolText(
+          english: 'Read task result',
+          chinese: '读取任务结果',
+        ),
+        descriptionForModel: _resultEnglish,
+        localizedDescriptionForModel: LocalizedToolText(
+          english: _resultEnglish,
+          chinese: _resultChinese,
+        ),
+        isConcurrencySafe: true,
+        canReadAlongsideQuestion: true,
+        supportedPlatforms: _platforms,
+        argumentSchema: ToolArgumentSchema(
+          properties: {
+            'taskId': ToolArgumentProperty.integer(
+              description: 'Exact ID from the receipt or recent task list.',
+              localizedDescription: LocalizedToolText(
+                english: 'Exact ID from the receipt or recent task list.',
+                chinese: '从回执或最近任务列表取得的准确任务 ID。',
+              ),
+            ),
+          },
+          required: ['taskId'],
+          additionalProperties: false,
+        ),
+      );
+
+  bool _validArguments(Map<String, dynamic> arguments) {
+    if (arguments.length != 1) return false;
+    final taskId = arguments['taskId'];
+    return taskId is int && taskId > 0;
+  }
+
+  @override
+  Future<ToolArgumentResolution> normalizeArguments({
+    required Map<String, dynamic> rawArguments,
+    required String userMessage,
+    required List<ChatMessage> history,
+    required DateTime now,
+  }) async {
+    if (!_validArguments(rawArguments)) {
+      return ToolArgumentResolution.invalid(
+        errorCode: 'invalid_assistant_task_result_lookup',
+        errorSummary: '请提供有效的任务编号',
+        errorContextText: 'Provide only a positive integer taskId.',
+      );
+    }
+    return ToolArgumentResolution.valid({
+      'taskId': rawArguments['taskId'],
+    });
+  }
+
+  @override
+  Future<ToolResult> execute(ToolExecutionContext context) async {
+    bool ownsTurn() => _ownsCall(context) && _ownsExecution();
+    if (!ownsTurn()) {
+      return _failure(name, _ownerUnavailable, '当前对话已无法读取任务结果');
+    }
+    if (!_validArguments(context.arguments)) {
+      return _failure(
+        name,
+        'invalid_assistant_task_result_lookup',
+        '请提供有效的任务编号',
+      );
+    }
+    final taskId = context.arguments['taskId'] as int;
+    final AssistantTaskResultDetail? detail;
+    try {
+      detail = await _readResult(taskId: taskId);
+    } catch (_) {
+      return _failure(name, 'assistant_task_result_lookup_failed', '未能读取任务结果');
+    }
+    if (!ownsTurn()) {
+      return _failure(name, _ownerUnavailable, '当前对话已无法读取任务结果');
+    }
+    if (detail == null) {
+      return _failure(name, 'assistant_task_not_found', '未找到对应的助手任务');
+    }
+    if (detail.taskId != taskId ||
+        !_validTitle(detail.title) ||
+        !_validStatus(detail.status)) {
+      return _failure(name, 'assistant_task_result_lookup_failed', '未能读取任务结果');
+    }
+
+    String? resultText;
+    var truncated = detail.truncated;
+    final rawResult = detail.resultText?.trim();
+    if (rawResult != null && rawResult.isNotEmpty) {
+      final bounded = _boundRunes(rawResult, maxResultRunes);
+      resultText = bounded.text;
+      truncated = truncated || bounded.truncated;
+    }
+
+    final sources = <String>[];
+    for (final source in detail.sources.take(_maxSources)) {
+      final trimmed = source.trim();
+      if (trimmed.isEmpty) continue;
+      sources.add(_boundRunes(trimmed, _maxSourceTitleRunes).text);
+    }
+
+    final rawError = detail.errorReason?.trim();
+    final errorReason = rawError == null || rawError.isEmpty
+        ? null
+        : _boundRunes(rawError, _maxErrorReasonRunes).text;
+
+    return ToolResult(
+      toolName: name,
+      status: ToolExecutionStatus.success,
+      summary: _summaryForStatus(detail.status),
+      data: {
+        'taskId': detail.taskId,
+        'title': detail.title.trim(),
+        'status': detail.status.trim(),
+        if (resultText != null) 'resultText': resultText,
+        'truncated': truncated,
+        if (sources.isNotEmpty) 'sources': sources,
+        if (errorReason != null) 'errorReason': errorReason,
+      },
+    );
+  }
+
+  static String _summaryForStatus(String status) => switch (status) {
+        'completed' => '已读取任务结果',
+        'failed' => '已读取任务失败状态',
+        'interrupted' => '已读取任务中断状态',
+        'awaitingUser' => '任务正在等待用户回复',
+        'running' || 'queued' => '任务尚未完成',
+        _ => '已读取任务状态',
+      };
+}
+
 const _platforms = ['android', 'ios', 'web', 'macos', 'windows', 'linux'];
 const _ownerUnavailable = 'assistant_task_owner_unavailable';
 
@@ -371,6 +553,12 @@ ToolResult _failure(String name, String code, String summary) => ToolResult(
       errorMessage: code,
     );
 
+({String text, bool truncated}) _boundRunes(String raw, int limit) {
+  final runes = raw.runes.take(limit + 1).toList(growable: false);
+  if (runes.length <= limit) return (text: raw, truncated: false);
+  return (text: String.fromCharCodes(runes.take(limit)), truncated: true);
+}
+
 const _promptArgument = ToolArgumentProperty.string(
   description: 'Full work instructions or follow-up, up to 8000 characters.',
   localizedDescription: LocalizedToolText(
@@ -388,27 +576,47 @@ const _delegateEnglish =
     'Background tasks can work with text and research the public web. Keep work '
     'that depends on attachments, external writes, or a scheduled start out of '
     'this tool. Use continue_assistant_task for existing tasks. A receipt '
-    'confirms acceptance only.';
+    'confirms acceptance only. After a task finishes, use '
+    'get_assistant_task_result to read its output and synthesize results across '
+    'tasks.';
 const _delegateChinese = '简短问题在当前对话直接回答。适合独立执行的新工作或用户明确交办的新工作可以委派，每项调用一次。'
     '提供 title 和 prompt，将相关指令与用户提供的文本写入 prompt。新任务从本对话仅收到这段文本。'
     '后台任务支持文本与公开网页调研。依赖附件、外部写操作或定时启动的工作请走相应能力。'
-    '跟进已有任务使用 continue_assistant_task。回执只确认已接收。';
+    '跟进已有任务使用 continue_assistant_task。回执只确认已接收。'
+    '任务完成后，可用 get_assistant_task_result 读取输出并综合多项任务结果。';
 
 const _continueEnglish =
     'Follow up on an existing assistant task. Resolve its exact ID from a receipt '
     'or list_assistant_tasks, and ask only if the target remains ambiguous. '
     'Send taskId and the follow-up instructions in prompt. The target has its own '
     'prior context and receives only the supplied text from this conversation. '
-    'Tasks support text and public web research. A receipt confirms acceptance only.';
+    'Tasks support text and public web research. A receipt confirms acceptance '
+    'only. Use get_assistant_task_result if you need to inspect a task\'s latest '
+    'outcome before or after following up.';
 const _continueChinese = '跟进已有助手任务。先从回执或 list_assistant_tasks 确定准确任务 ID，'
     '仍无法辨认时再询问。提供 taskId 和包含补充要求的 prompt。目标任务有独立历史，从本对话仅收到这段文本。'
-    '任务支持文本与公开网页调研。回执只确认已接收。';
+    '任务支持文本与公开网页调研。回执只确认已接收。'
+    '如需在跟进前后查看任务的最新结果，可使用 get_assistant_task_result。';
 
 const _listEnglish =
     'Read titles, IDs and statuses for recently touched tasks in this assistant '
-    'home. Use this to resolve older follow-ups when a receipt does not identify '
-    'the target. Use an exact task ID for updates and ask only if the intended '
-    'task remains unclear. A missing entry in this bounded list does not prove '
-    'that a task was never created.';
-const _listChinese = '读取当前助手主页最近的任务标题、ID 与状态。回执无法定位之前的跟进对象时用此工具查找。'
-    '用准确任务 ID 跟进，仍无法辨认时再询问。列表有数量上限，缺少条目无法证明任务从未创建。';
+    'home. Use this to check task progress or resolve task IDs before calling '
+    'continue_assistant_task or get_assistant_task_result. Use an exact task ID '
+    'for updates or result reads, and ask only if the intended task remains '
+    'unclear. A missing entry in this bounded list does not prove that a task '
+    'was never created.';
+const _listChinese = '读取当前助手主页最近的任务标题、ID 与状态。用于查看任务进度，或在调用 '
+    'continue_assistant_task、get_assistant_task_result 前确定准确任务 ID。'
+    '用准确任务 ID 跟进或读取结果，仍无法辨认时再询问。列表有数量上限，缺少条目无法证明任务从未创建。';
+
+const _resultEnglish =
+    'Read the durable status and bounded final output of a delegated assistant '
+    'task by exact taskId. Use this to inspect completed or failed tasks, report '
+    'outcomes to the user, or synthesize results across multiple tasks. Resolve '
+    'unknown IDs with list_assistant_tasks first. Returned output is bounded and '
+    'may be truncated; for tasks still running or awaiting user input, report '
+    'the current status rather than guessing results.';
+const _resultChinese =
+    '按准确 taskId 读取已交办助手任务的持久状态和有界最终结果。用于查看已完成或失败的任务、向用户汇报结果，'
+    '或综合多项任务的产出。未知编号先用 list_assistant_tasks 查询。返回输出有长度上限，可能被截断；'
+    '若任务仍在运行或等待用户输入，请如实说明当前状态而不要猜测结果。';

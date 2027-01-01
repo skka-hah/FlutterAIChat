@@ -350,6 +350,69 @@ void main() {
         expect(task.latestTurnId, turn);
         expect(task.requestState, AssistantTaskRequestState.dispatched);
       });
+
+      test(
+          'enqueueRetry creates repeated manual retries without breaking source uniqueness',
+          () async {
+        final home = (await repository.openHome()).id!;
+        final origin = await source(home);
+        final first =
+            await enqueue(home, origin, prompt: 'Inspect transit fares');
+        await expectLater(
+          repository.enqueueRetry(
+              assistantGroupId: home, taskId: first.task.id),
+          throwsStateError,
+        );
+
+        await repository.markInterrupted(first.requestId);
+        final retry1 = await repository.enqueueRetry(
+          assistantGroupId: home,
+          taskId: first.task.id,
+        );
+        expect(retry1.requestId, isNot(first.requestId));
+        expect(retry1.task.id, first.task.id);
+        expect(retry1.task.groupId, first.task.groupId);
+        expect(retry1.task.title, first.task.title);
+        expect(retry1.task.latestPrompt, 'Inspect transit fares');
+        expect(retry1.task.latestRequestId, retry1.requestId);
+        expect(retry1.task.latestTurnId, isNull);
+        expect(retry1.task.requestState, AssistantTaskRequestState.queued);
+
+        final turn1 = (await source(first.task.groupId)).turnId;
+        await repository.markDispatched(retry1.requestId, turnId: turn1);
+
+        final retry2 = await repository.enqueueRetry(
+          assistantGroupId: home,
+          taskId: first.task.id,
+        );
+        expect(retry2.requestId, isNot(retry1.requestId));
+        expect(retry2.task.latestPrompt, 'Inspect transit fares');
+        expect(retry2.task.latestTurnId, isNull);
+        expect(retry2.task.requestState, AssistantTaskRequestState.queued);
+
+        // Original tool step idempotency stays intact after multiple manual retries.
+        final replay =
+            await enqueue(home, origin, prompt: 'Inspect transit fares');
+        expect(replay.created, isFalse);
+        expect(replay.requestId, first.requestId);
+
+        // Foreign home or deleted worker chat cannot retry.
+        await expectLater(
+          repository.enqueueRetry(
+            assistantGroupId: first.task.groupId,
+            taskId: first.task.id,
+          ),
+          throwsStateError,
+        );
+        await storage.deleteGroup(first.task.groupId);
+        await expectLater(
+          repository.enqueueRetry(
+            assistantGroupId: home,
+            taskId: first.task.id,
+          ),
+          throwsStateError,
+        );
+      });
     });
   }
 }

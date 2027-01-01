@@ -46,6 +46,12 @@ abstract class AssistantTaskRepository {
     required bool Function() isActive,
   });
 
+  /// Records a manual retry request for an existing task using its latest prompt.
+  Future<({AssistantTask task, int requestId})> enqueueRetry({
+    required int assistantGroupId,
+    required int taskId,
+  });
+
   /// Binds a queued handoff to a durable turn owned by its execution chat.
   Future<void> markDispatched(int requestId, {required int turnId});
 
@@ -253,6 +259,35 @@ class _SqliteAssistantTaskRepository implements AssistantTaskRepository {
       final task = await _getTask(tx, assistantGroupId, targetTaskId);
       _requireActive(isActive);
       return (task: task!, requestId: requestId, created: true);
+    });
+  }
+
+  @override
+  Future<({AssistantTask task, int requestId})> enqueueRetry({
+    required int assistantGroupId,
+    required int taskId,
+  }) async {
+    final db = await _database.database;
+    return db.transaction((tx) async {
+      final target = await _getTask(tx, assistantGroupId, taskId);
+      if (target == null) {
+        throw StateError('The delegated task is unavailable');
+      }
+      if (target.requestState == AssistantTaskRequestState.queued) {
+        throw StateError('The assistant request is already queued');
+      }
+      if (target.latestPrompt.trim().isEmpty) {
+        throw StateError('The delegated task prompt is unavailable');
+      }
+      final requestId = await tx.insert(_requests, {
+        'task_id': target.id,
+        'source_turn_id': null,
+        'source_step_id': null,
+        'prompt': target.latestPrompt,
+        'state': AssistantTaskRequestState.queued.name,
+      });
+      final updated = await _getTask(tx, assistantGroupId, target.id);
+      return (task: updated!, requestId: requestId);
     });
   }
 
@@ -551,6 +586,50 @@ class _WebAssistantTaskRepository implements AssistantTaskRepository {
       return (task: task!, requestId: requestId, created: true);
     });
   }
+
+  @override
+  Future<({AssistantTask task, int requestId})> enqueueRetry({
+    required int assistantGroupId,
+    required int taskId,
+  }) =>
+      _storage.runAssistantTransaction((tx) async {
+        final target = _getTask(
+          tx.groups,
+          tx.assistantState,
+          assistantGroupId,
+          taskId,
+        );
+        if (target == null) {
+          throw StateError('The delegated task is unavailable');
+        }
+        if (target.requestState == AssistantTaskRequestState.queued) {
+          throw StateError('The assistant request is already queued');
+        }
+        if (target.latestPrompt.trim().isEmpty) {
+          throw StateError('The delegated task prompt is unavailable');
+        }
+        final requests = (tx.assistantState['requests'] as List)
+            .cast<Map<String, dynamic>>();
+        final requestId = tx.assistantState['nextRequestId'] as int;
+        tx.assistantState['nextRequestId'] = requestId + 1;
+        requests.add({
+          'id': requestId,
+          'task_id': target.id,
+          'source_turn_id': null,
+          'source_step_id': null,
+          'turn_id': null,
+          'prompt': target.latestPrompt,
+          'state': AssistantTaskRequestState.queued.name,
+        });
+        final updated = _getTask(
+          tx.groups,
+          tx.assistantState,
+          assistantGroupId,
+          target.id,
+        );
+        tx.markAssistantDirty();
+        return (task: updated!, requestId: requestId);
+      });
 
   @override
   Future<void> markDispatched(int requestId, {required int turnId}) =>

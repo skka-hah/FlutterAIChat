@@ -174,6 +174,7 @@ Future<AppRuntime> _initializeRuntime(
   );
   final traceRecorder = ChatTraceRecorder();
   final turnRepository = ChatTurnRepository(storage);
+  final eventRepository = ChatEventRepository(storage);
   final checkpoints = await turnRepository.interruptAbandonedTurns(
     recovery: ChatRecoveryRepository(preferences),
   );
@@ -182,6 +183,7 @@ Future<AppRuntime> _initializeRuntime(
     enabled: enablePersonalAssistant,
     storage: storage,
     turns: turnRepository,
+    events: eventRepository,
     runs: runManager,
     dispatch: ({
       required groupId,
@@ -249,7 +251,6 @@ Future<AppRuntime> _initializeRuntime(
     }
   }
   final turnStepRepository = ChatTurnStepRepository(storage);
-  final eventRepository = ChatEventRepository(storage);
   final webSearchCache = WebSearchCache();
 
   TurnHarness createTurnHarness(int groupId) {
@@ -401,6 +402,24 @@ Future<AppRuntime> _initializeRuntime(
                       title: item.task.title,
                       status: item.status.name),
               ],
+            ),
+      getAssistantTaskResultHandler: !assistantHome
+          ? null
+          : GetAssistantTaskResultToolHandler(
+              ownsExecution: ownsTaskExecution,
+              readResult: ({required taskId}) async {
+                final result = await assistant.readResult(taskId);
+                if (result == null) return null;
+                return AssistantTaskResultDetail(
+                  taskId: result.taskId,
+                  title: result.title,
+                  status: result.status.name,
+                  resultText: result.resultText,
+                  truncated: result.truncated,
+                  sources: result.sources,
+                  errorReason: result.errorReason,
+                );
+              },
             ),
       updateAssistantPersonalityHandler:
           !assistantHome || assistantProfile == null

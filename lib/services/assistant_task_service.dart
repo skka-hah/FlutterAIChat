@@ -3,10 +3,14 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 
 import '../models/assistant_task.dart';
+import '../models/chat_event.dart';
 import '../models/chat_group.dart';
+import '../models/chat_message.dart';
 import '../models/chat_turn.dart';
 import '../models/session/session_runtime_config.dart';
+import '../models/tool/tool_result.dart';
 import '../repositories/assistant_task_repository.dart';
+import '../repositories/chat_event_repository.dart';
 import '../repositories/chat_turn_repository.dart';
 import '../utils/logger.dart';
 import 'agent_run_manager.dart';
@@ -23,10 +27,53 @@ enum AssistantTaskViewStatus {
 
 /// A durable task with the current status of its most recent request.
 class AssistantTaskView {
-  const AssistantTaskView({required this.task, required this.status});
+  const AssistantTaskView({
+    required this.task,
+    required this.status,
+    this.resultPreview,
+  });
 
   final AssistantTask task;
   final AssistantTaskViewStatus status;
+
+  /// Concise single-line preview of the completed output or failure hint.
+  final String? resultPreview;
+
+  bool get canCancel => switch (status) {
+        AssistantTaskViewStatus.queued ||
+        AssistantTaskViewStatus.running ||
+        AssistantTaskViewStatus.awaitingUser =>
+          true,
+        AssistantTaskViewStatus.completed ||
+        AssistantTaskViewStatus.failed ||
+        AssistantTaskViewStatus.interrupted =>
+          false,
+      };
+
+  bool get canRetry =>
+      status == AssistantTaskViewStatus.interrupted ||
+      status == AssistantTaskViewStatus.failed;
+}
+
+/// Durable readback snapshot for one delegated assistant task.
+class AssistantTaskResult {
+  const AssistantTaskResult({
+    required this.taskId,
+    required this.title,
+    required this.status,
+    this.resultText,
+    this.truncated = false,
+    this.sources = const [],
+    this.errorReason,
+  });
+
+  final int taskId;
+  final String title;
+  final AssistantTaskViewStatus status;
+  final String? resultText;
+  final bool truncated;
+  final List<String> sources;
+  final String? errorReason;
 }
 
 /// Hands a saved request to the normal local send queue for its exact owner.
@@ -38,21 +85,35 @@ typedef AssistantTaskDispatch = Future<void> Function({
 
 /// Owns the assistant catalog and hands accepted work off to local chat.
 class AssistantTaskService extends ChangeNotifier {
+  /// Maximum number of Unicode scalars returned in a task result excerpt.
+  static const maxResultRunes = 4000;
+
+  /// Maximum number of Unicode scalars shown in a task view preview.
+  static const maxPreviewRunes = 140;
+
+  static const _maxSourceCount = 8;
+  static const _maxSourceTitleRunes = 160;
+  static const _maxErrorReasonRunes = 300;
+
   AssistantTaskService({
     required AssistantTaskRepository repository,
     required ChatTurnRepository turns,
+    ChatEventRepository? events,
     required AgentRunManager runs,
     required AssistantTaskDispatch dispatch,
   })  : _repository = repository,
         _turns = turns,
+        _events = events,
         _runs = runs,
         _dispatch = dispatch;
 
   final AssistantTaskRepository _repository;
   final ChatTurnRepository _turns;
+  final ChatEventRepository? _events;
   final AgentRunManager _runs;
   final AssistantTaskDispatch _dispatch;
   final _workerGroupIds = <int>{};
+  final _retryingTaskIds = <int>{};
   int? _homeId;
 
   int? get homeGroupId => _homeId;
@@ -120,6 +181,161 @@ class AssistantTaskService extends ChangeNotifier {
     );
   }
 
+  /// Cancels an active or queued delegated task owned by the assistant home.
+  Future<bool> cancelTask(int taskId) async {
+    final homeId = _homeId;
+    if (homeId == null) return false;
+    final task =
+        await _repository.getTask(assistantGroupId: homeId, taskId: taskId);
+    if (task == null) return false;
+
+    var changed = false;
+    final active = _runs.mainTurnForGroup(task.groupId);
+    if (active != null) {
+      if (active.phase == AgentRunPhase.suspended) {
+        final suspendedTurnId = active.turnId;
+        if (suspendedTurnId != null) {
+          final turn = await _turns.getTurn(suspendedTurnId);
+          if (turn != null &&
+              turn.groupId == task.groupId &&
+              (turn.status == ChatTurnStatus.awaitingUserInteraction ||
+                  turn.status == ChatTurnStatus.awaitingToolConfirmation)) {
+            await _turns.markCancelled(
+              suspendedTurnId,
+              stopReason: 'cancelled_by_user',
+            );
+            _runs.releaseSuspendedTurn(
+              groupId: task.groupId,
+              turnId: suspendedTurnId,
+            );
+            changed = true;
+          } else if (_runs.releaseSuspendedTurn(
+            groupId: task.groupId,
+            turnId: suspendedTurnId,
+          )) {
+            changed = true;
+          }
+        }
+      } else if (_runs.cancel(active.runId)) {
+        changed = true;
+      }
+    }
+
+    if (task.requestState == AssistantTaskRequestState.queued) {
+      await _repository.markInterrupted(task.latestRequestId);
+      changed = true;
+    } else if (!changed &&
+        active == null &&
+        task.requestState == AssistantTaskRequestState.dispatched) {
+      final latest = await _resolveLatestTurn(task);
+      if (latest != null &&
+          (latest.turn.status == ChatTurnStatus.awaitingUserInteraction ||
+              latest.turn.status == ChatTurnStatus.awaitingToolConfirmation)) {
+        await _turns.markCancelled(
+          latest.turn.id!,
+          stopReason: 'cancelled_by_user',
+        );
+        changed = true;
+      }
+    }
+
+    if (changed) notifyListeners();
+    return changed;
+  }
+
+  /// Explicitly retries an interrupted or failed delegated task by user action.
+  /// Never call during startup recovery.
+  Future<bool> retryTask(int taskId) async {
+    final homeId = _homeId;
+    if (homeId == null || !_retryingTaskIds.add(taskId)) return false;
+    try {
+      final task =
+          await _repository.getTask(assistantGroupId: homeId, taskId: taskId);
+      if (task == null) return false;
+      if (_runs.mainTurnForGroup(task.groupId) != null) return false;
+      final resolved = await _resolveTaskState(task);
+      if (resolved.status != AssistantTaskViewStatus.interrupted &&
+          resolved.status != AssistantTaskViewStatus.failed) {
+        return false;
+      }
+      final ({AssistantTask task, int requestId}) retried;
+      try {
+        retried = await _repository.enqueueRetry(
+          assistantGroupId: homeId,
+          taskId: taskId,
+        );
+      } on StateError {
+        return false;
+      }
+      _workerGroupIds.add(retried.task.groupId);
+      unawaited(
+        _handOff(
+          retried.task.groupId,
+          retried.requestId,
+          retried.task.latestPrompt,
+        ),
+      );
+      notifyListeners();
+      return true;
+    } finally {
+      _retryingTaskIds.remove(taskId);
+    }
+  }
+
+  /// Reads the durable status and bounded output of a task owned by this home.
+  Future<AssistantTaskResult?> readResult(int taskId) async {
+    final homeId = _homeId;
+    if (homeId == null) return null;
+    final task =
+        await _repository.getTask(assistantGroupId: homeId, taskId: taskId);
+    if (task == null) return null;
+
+    final resolved = await _resolveTaskState(task);
+    final eventsRepo = _events;
+    final events = eventsRepo != null && resolved.turnIds.isNotEmpty
+        ? await eventsRepo.listEventsForTurns(
+            task.groupId,
+            resolved.turnIds.toSet(),
+          )
+        : const <ChatEvent>[];
+
+    String? resultText;
+    var truncated = false;
+    String? errorReason;
+    if (resolved.status == AssistantTaskViewStatus.completed) {
+      final raw = _extractCompletedText(
+        task.groupId,
+        resolved.latestTurn,
+        events,
+      );
+      if (raw != null) {
+        final bounded = _boundRunes(raw, maxResultRunes);
+        resultText = bounded.text;
+        truncated = bounded.truncated;
+      }
+    } else {
+      final rawReason = _extractErrorReason(
+        task,
+        resolved.status,
+        resolved.latestTurn,
+        events,
+      );
+      if (rawReason != null) {
+        errorReason = _boundRunes(rawReason, _maxErrorReasonRunes).text;
+      }
+    }
+
+    return AssistantTaskResult(
+      taskId: task.id,
+      title: task.title,
+      status: resolved.status,
+      resultText: resultText,
+      truncated: truncated,
+      sources: _extractSourceTitles(task.groupId, events),
+      errorReason: errorReason,
+    );
+  }
+
   Future<void> _handOff(int groupId, int requestId, String prompt) async {
     try {
       await _dispatch(groupId: groupId, requestId: requestId, prompt: prompt);
@@ -166,50 +382,289 @@ class AssistantTaskService extends ChangeNotifier {
   }
 
   Future<AssistantTaskView> _view(AssistantTask task) async {
-    final active = _runs.mainTurnForGroup(task.groupId);
-    final status = switch (task.requestState) {
-      AssistantTaskRequestState.queued =>
-        active?.phase == AgentRunPhase.suspended
-            ? AssistantTaskViewStatus.awaitingUser
-            : AssistantTaskViewStatus.queued,
-      AssistantTaskRequestState.interrupted =>
-        AssistantTaskViewStatus.interrupted,
-      AssistantTaskRequestState.dispatched => await _readTurnStatus(task),
-    };
-    return AssistantTaskView(task: task, status: status);
+    final resolved = await _resolveTaskState(task);
+    final preview = await _buildResultPreview(
+      task,
+      resolved.status,
+      resolved.latestTurn,
+    );
+    return AssistantTaskView(
+      task: task,
+      status: resolved.status,
+      resultPreview: preview,
+    );
   }
 
-  Future<AssistantTaskViewStatus> _readTurnStatus(AssistantTask task) async {
-    final rootId = task.latestTurnId;
-    if (rootId == null) return AssistantTaskViewStatus.interrupted;
-    final root = await _turns.getTurn(rootId);
-    if (root == null || root.groupId != task.groupId) {
-      return AssistantTaskViewStatus.interrupted;
+  Future<String?> _buildResultPreview(
+    AssistantTask task,
+    AssistantTaskViewStatus status,
+    ChatTurn? latestTurn,
+  ) async {
+    final eventsRepo = _events;
+    switch (status) {
+      case AssistantTaskViewStatus.completed:
+        var text = _nonEmptyTrimmed(latestTurn?.finalResponseText);
+        if (text == null && eventsRepo != null && latestTurn?.id != null) {
+          final events = await eventsRepo.listEventsForTurns(
+            task.groupId,
+            {latestTurn!.id!},
+          );
+          text = _extractCompletedText(task.groupId, latestTurn, events);
+        }
+        return text == null ? null : _formatPreview(text);
+      case AssistantTaskViewStatus.failed:
+        var hint = _nonEmptyTrimmed(latestTurn?.errorMessage) ??
+            (latestTurn?.status == ChatTurnStatus.maxIterationsReached
+                ? 'max_iterations_reached'
+                : null);
+        if (hint == null && eventsRepo != null && latestTurn?.id != null) {
+          final events = await eventsRepo.listEventsForTurns(
+            task.groupId,
+            {latestTurn!.id!},
+          );
+          hint = _extractFailureEventText(task.groupId, events);
+        }
+        return hint == null ? null : _formatPreview(hint);
+      case AssistantTaskViewStatus.interrupted:
+        final hint = _nonEmptyTrimmed(latestTurn?.stopReason) ??
+            _nonEmptyTrimmed(latestTurn?.errorMessage);
+        return hint == null ? null : _formatPreview(hint);
+      case AssistantTaskViewStatus.queued:
+      case AssistantTaskViewStatus.running:
+      case AssistantTaskViewStatus.awaitingUser:
+        return null;
     }
+  }
+
+  Future<
+      ({
+        AssistantTaskViewStatus status,
+        ChatTurn? latestTurn,
+        List<int> turnIds,
+      })> _resolveTaskState(AssistantTask task) async {
+    final active = _runs.mainTurnForGroup(task.groupId);
+    switch (task.requestState) {
+      case AssistantTaskRequestState.queued:
+        return (
+          status: active?.phase == AgentRunPhase.suspended
+              ? AssistantTaskViewStatus.awaitingUser
+              : AssistantTaskViewStatus.queued,
+          latestTurn: null,
+          turnIds: const <int>[],
+        );
+      case AssistantTaskRequestState.interrupted:
+        return (
+          status: AssistantTaskViewStatus.interrupted,
+          latestTurn: null,
+          turnIds: const <int>[],
+        );
+      case AssistantTaskRequestState.dispatched:
+        final latest = await _resolveLatestTurn(task);
+        if (latest == null) {
+          return (
+            status: AssistantTaskViewStatus.interrupted,
+            latestTurn: null,
+            turnIds: const <int>[],
+          );
+        }
+        final status =
+            latest.turn.stopReason == ChatTurn.compactionContinuationReason
+                ? AssistantTaskViewStatus.running
+                : switch (latest.turn.status) {
+                    ChatTurnStatus.running => AssistantTaskViewStatus.running,
+                    ChatTurnStatus.awaitingToolConfirmation ||
+                    ChatTurnStatus.awaitingUserInteraction =>
+                      AssistantTaskViewStatus.awaitingUser,
+                    ChatTurnStatus.completed =>
+                      AssistantTaskViewStatus.completed,
+                    ChatTurnStatus.failed ||
+                    ChatTurnStatus.maxIterationsReached =>
+                      AssistantTaskViewStatus.failed,
+                    ChatTurnStatus.cancelled =>
+                      AssistantTaskViewStatus.interrupted,
+                  };
+        return (status: status, latestTurn: latest.turn, turnIds: latest.ids);
+    }
+  }
+
+  Future<({ChatTurn turn, List<int> ids})?> _resolveLatestTurn(
+    AssistantTask task,
+  ) async {
+    final rootId = task.latestTurnId;
+    if (rootId == null) return null;
+    final root = await _turns.getTurn(rootId);
+    if (root == null || root.groupId != task.groupId) return null;
     ChatTurn turn = root;
+    var ids = <int>[rootId];
     if (turn.stopReason == ChatTurn.compactionContinuationReason) {
       final candidates = await _turns.getTurnsByGroup(task.groupId);
       for (final candidate in candidates.reversed) {
-        if (candidate.id! > rootId &&
-            (await _turns.taskTurnIds(candidate)).contains(rootId)) {
+        final candidateId = candidate.id;
+        if (candidateId == null || candidateId <= rootId) continue;
+        final chain = (await _turns.taskTurnIds(candidate)).toList(
+          growable: false,
+        );
+        if (chain.contains(rootId)) {
           turn = candidate;
+          ids = chain;
           break;
         }
       }
     }
-    if (turn.stopReason == ChatTurn.compactionContinuationReason) {
-      return AssistantTaskViewStatus.running;
+    return (turn: turn, ids: ids);
+  }
+
+  static String? _extractCompletedText(
+    int groupId,
+    ChatTurn? latestTurn,
+    List<ChatEvent> events,
+  ) {
+    final direct = _nonEmptyTrimmed(latestTurn?.finalResponseText);
+    if (direct != null) return direct;
+    final latestTurnId = latestTurn?.id;
+    for (final event in events.reversed) {
+      if (event.groupId != groupId ||
+          event.eventType != ChatEventType.finalAnswer ||
+          event.role != MessageRole.assistant ||
+          event.isFailedAnswer) {
+        continue;
+      }
+      if (latestTurnId != null && event.turnId != latestTurnId) continue;
+      final content = _nonEmptyTrimmed(event.content);
+      if (content != null) return content;
     }
-    return switch (turn.status) {
-      ChatTurnStatus.running => AssistantTaskViewStatus.running,
-      ChatTurnStatus.awaitingToolConfirmation ||
-      ChatTurnStatus.awaitingUserInteraction =>
-        AssistantTaskViewStatus.awaitingUser,
-      ChatTurnStatus.completed => AssistantTaskViewStatus.completed,
-      ChatTurnStatus.failed ||
-      ChatTurnStatus.maxIterationsReached =>
-        AssistantTaskViewStatus.failed,
-      ChatTurnStatus.cancelled => AssistantTaskViewStatus.interrupted,
-    };
+    for (final event in events.reversed) {
+      if (event.groupId != groupId ||
+          event.eventType != ChatEventType.finalAnswer ||
+          event.role != MessageRole.assistant ||
+          event.isFailedAnswer) {
+        continue;
+      }
+      final content = _nonEmptyTrimmed(event.content);
+      if (content != null) return content;
+    }
+    return null;
+  }
+
+  static String? _extractErrorReason(
+    AssistantTask task,
+    AssistantTaskViewStatus status,
+    ChatTurn? latestTurn,
+    List<ChatEvent> events,
+  ) {
+    switch (status) {
+      case AssistantTaskViewStatus.failed:
+        return _nonEmptyTrimmed(latestTurn?.errorMessage) ??
+            (latestTurn?.status == ChatTurnStatus.maxIterationsReached
+                ? 'max_iterations_reached'
+                : null) ??
+            _extractFailureEventText(task.groupId, events) ??
+            'task_failed';
+      case AssistantTaskViewStatus.interrupted:
+        if (task.requestState == AssistantTaskRequestState.interrupted) {
+          return 'handoff_interrupted';
+        }
+        return _nonEmptyTrimmed(latestTurn?.stopReason) ??
+            _nonEmptyTrimmed(latestTurn?.errorMessage) ??
+            'task_interrupted';
+      case AssistantTaskViewStatus.queued:
+      case AssistantTaskViewStatus.running:
+      case AssistantTaskViewStatus.awaitingUser:
+      case AssistantTaskViewStatus.completed:
+        return null;
+    }
+  }
+
+  static String? _extractFailureEventText(int groupId, List<ChatEvent> events) {
+    for (final event in events.reversed) {
+      if (event.groupId != groupId) continue;
+      if (event.isFailedAnswer) {
+        final content = _nonEmptyTrimmed(event.content);
+        if (content != null) return content;
+      }
+      if (event.eventType == ChatEventType.error) {
+        final content = _nonEmptyTrimmed(event.content);
+        if (content != null) return content;
+      }
+    }
+    return null;
+  }
+
+  static List<String> _extractSourceTitles(
+    int groupId,
+    List<ChatEvent> events,
+  ) {
+    if (events.isEmpty) return const [];
+    final titles = <String>[];
+    final seen = <String>{};
+    for (final event in events) {
+      if (event.groupId != groupId ||
+          event.eventType != ChatEventType.toolResult) {
+        continue;
+      }
+      final payload = event.payloadJson;
+      if (payload == null ||
+          payload['status'] != ToolExecutionStatus.success.name) {
+        continue;
+      }
+      final data = payload['data'];
+      if (data is! Map) continue;
+      final toolName = payload['toolName'];
+      String? rawTitle;
+      if (toolName == 'create_application' ||
+          toolName == 'create_visualization') {
+        rawTitle = _nonEmptyTrimmed(data['title']) ??
+            _nonEmptyTrimmed(data['artifactId']);
+      } else if (toolName == 'fetch_webpage') {
+        rawTitle = _nonEmptyTrimmed(data['title']);
+        if (rawTitle == null) {
+          final rawUrl = _nonEmptyTrimmed(data['finalUrl']) ??
+              _nonEmptyTrimmed(data['url']);
+          final uri = rawUrl == null ? null : Uri.tryParse(rawUrl);
+          if (uri != null && uri.host.isNotEmpty) {
+            rawTitle = uri.host;
+          }
+        }
+      }
+      if (rawTitle == null) continue;
+      final clean = _collapseWhitespace(rawTitle);
+      if (clean.isEmpty) continue;
+      final bounded = _boundRunes(clean, _maxSourceTitleRunes).text;
+      if (seen.add(bounded)) {
+        titles.add(bounded);
+        if (titles.length >= _maxSourceCount) break;
+      }
+    }
+    return List<String>.unmodifiable(titles);
+  }
+
+  static String? _nonEmptyTrimmed(Object? value) {
+    if (value is! String) return null;
+    final trimmed = value.trim();
+    return trimmed.isEmpty ? null : trimmed;
+  }
+
+  static String _collapseWhitespace(String value) =>
+      value.replaceAll(RegExp(r'\s+'), ' ').trim();
+
+  static String _formatPreview(String raw) {
+    final singleLine = _collapseWhitespace(raw);
+    final runes = singleLine.runes.take(maxPreviewRunes + 1).toList(
+          growable: false,
+        );
+    if (runes.length <= maxPreviewRunes) return singleLine;
+    return '${String.fromCharCodes(runes.take(maxPreviewRunes - 1))}…';
+  }
+
+  static ({String text, bool truncated}) _boundRunes(String raw, int limit) {
+    final trimmed = raw.trim();
+    final runes = trimmed.runes.take(limit + 1).toList(growable: false);
+    if (runes.length <= limit) {
+      return (text: trimmed, truncated: false);
+    }
+    return (
+      text: String.fromCharCodes(runes.take(limit)),
+      truncated: true,
+    );
   }
 }

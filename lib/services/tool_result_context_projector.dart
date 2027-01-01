@@ -45,6 +45,7 @@ class ToolResultContextProjector {
       'continue_assistant_task' =>
         _projectAssistantTaskReceipt(result),
       'list_assistant_tasks' => _projectAssistantTaskList(result),
+      'get_assistant_task_result' => _projectAssistantTaskResult(result),
       'update_assistant_personality' => result.data['profileUpdated'] == true
           ? 'The assistant personality profile was saved.'
           : null,
@@ -435,6 +436,54 @@ class ToolResultContextProjector {
         ? 'No recent assistant tasks were returned.'
         : 'Recent assistant tasks in this home (bounded list):\n'
             '${entries.join('\n')}';
+  }
+
+  String? _projectAssistantTaskResult(ToolResult result) {
+    final taskId = result.data['taskId'];
+    final title = _boundedText(result.data['title'], 120);
+    final status = _boundedText(result.data['status'], 64);
+    if (taskId is! int || taskId <= 0 || title == null || status == null) {
+      return null;
+    }
+    final lines = <String>[
+      'Delegated assistant task result (read-only snapshot):',
+      'taskId: $taskId, title: ${jsonEncode(title)}, status: ${jsonEncode(status)}',
+    ];
+    final errorReason = _boundedText(result.data['errorReason'], 300);
+    if (errorReason != null) {
+      lines.add('errorReason: ${jsonEncode(errorReason)}');
+    }
+    final rawSources = result.data['sources'];
+    if (rawSources is List && rawSources.isNotEmpty) {
+      final sourceLabels = rawSources
+          .take(8)
+          .map((item) => _boundedText(item, 160))
+          .whereType<String>()
+          .toList(growable: false);
+      if (sourceLabels.isNotEmpty) {
+        lines.add(
+          'Sources/artifacts: ${sourceLabels.map(jsonEncode).join(', ')}',
+        );
+      }
+    }
+    final resultText = _boundedText(result.data['resultText'], 4000);
+    if (resultText != null) {
+      lines.add('Final output:');
+      lines.add(resultText);
+      if (result.data['truncated'] == true &&
+          !resultText.endsWith('[truncated]')) {
+        lines.add('[task output truncated]');
+      }
+    } else if (status == 'completed') {
+      lines.add('Final output: (no text output recorded)');
+    } else if (status == 'awaitingUser') {
+      lines.add(
+        'The task is waiting for user input or confirmation in its own task chat.',
+      );
+    } else if (status == 'queued' || status == 'running') {
+      lines.add('The task has not finished yet.');
+    }
+    return lines.join('\n');
   }
 
   String? _projectCreatedSkill(ToolResult result) {

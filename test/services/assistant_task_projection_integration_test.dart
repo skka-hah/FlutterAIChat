@@ -64,12 +64,223 @@ const _workerAsk = '先问用户要哪种说明格式';
 const _followUpWhileWaiting = '接着那项，再记上来源';
 const _discardedInput = '在确认格式后，续办时补充来源';
 const _assistantReceipt = '已接收交办。';
+const _synthesizePrompt = '帮我汇总两个已交办任务的结果';
+const _taskATitle = '调研方案A';
+const _taskBTitle = '调研方案B';
+const _taskAInput = '调研方案A的价格';
+const _taskBInput = '调研方案B的退款规则';
+const _taskAAnswer = '方案A周末票价为 18 欧元。';
+const _taskBAnswer = '方案B发车前 24 小时可免费退票。';
+const _synthesizedAnswer = '综合结果：方案A周末票价 18 欧元；方案B发车前 24 小时免费退票。';
 const _renamedAssistant = '星澜';
 const _profileMarker = 'assistant-home-only-profile-marker';
 const _profileMarkdown = '# Preferences\n\n- $_profileMarker';
 const _providerId = 'assistant-test-provider';
 const _modelId = 'assistant-test-model';
 const _waitLimit = Duration(seconds: 6);
+
+typedef _AssistantHarness<P extends BaseLLM> = ({
+  DatabaseHelper storage,
+  ChatTurnStepRepository steps,
+  AgentRunManager runs,
+  AssistantTaskService service,
+  ProviderContainer container,
+  P planner,
+  ChatGroup home,
+  int homeId,
+});
+
+Future<_AssistantHarness<P>> _createHarness<P extends BaseLLM>(
+  P Function(DatabaseHelper storage) buildPlanner,
+) async {
+  final filename =
+      'assistant-flow-${DateTime.now().microsecondsSinceEpoch}.db';
+  final storage = DatabaseHelper(databaseName: filename);
+  final db = await storage.database;
+  addTearDown(() async {
+    await db.close();
+    await databaseFactory
+        .deleteDatabase(path.join(await getDatabasesPath(), filename));
+  });
+  final profileRoot =
+      await Directory.systemTemp.createTemp('assistant-profile-flow-');
+  addTearDown(() => profileRoot.delete(recursive: true));
+  final profileStore =
+      AssistantProfileStore(rootDirectoryProvider: () async => profileRoot);
+  await profileStore.save(
+    _profileMarkdown,
+    expectedRevision: (await profileStore.read()).revision,
+  );
+  SharedPreferences.setMockInitialValues({});
+  final preferences = await SharedPreferences.getInstance();
+  final settings = AppSettingsRepository(
+    preferences,
+    localDefaultsLoader: () async => const LlmLocalDefaults(
+      defaultProviderId: _providerId,
+      defaultModelId: _modelId,
+      providers: [
+        LlmProviderConfig(
+          id: _providerId,
+          name: 'Test provider',
+          apiKey: 'assistant-test-key',
+          baseUrl: 'https://assistant-test.example/v1',
+          apiStyle: ApiStyle.chatCompletions,
+          models: [LlmProviderModel(id: _modelId, name: 'Test model')],
+        ),
+      ],
+    ),
+  );
+  final turns = ChatTurnRepository(storage);
+  final steps = ChatTurnStepRepository(storage);
+  final events = ChatEventRepository(storage);
+  final runs = AgentRunManager(maxConcurrentRuns: 2);
+  final planner = buildPlanner(storage);
+  final chatService = ChatService(llm: planner);
+  final sessionContext = SessionContextService(
+    chatTurnRepository: turns,
+    chatEventRepository: events,
+    snapshotRepository: SessionContextSnapshotRepository(storage),
+    chatStorage: storage,
+    contextProjector: SessionContextProjector(),
+    tokenBudgetService: SessionTokenBudgetService(),
+    summaryService: SessionSummaryService(chatService: chatService),
+    chatService: chatService,
+    settingsRepository: settings,
+  );
+  late ProviderContainer container;
+  final service = AssistantTaskService(
+    repository: AssistantTaskRepository(storage),
+    turns: turns,
+    events: events,
+    runs: runs,
+    dispatch: ({required groupId, required requestId, required prompt}) =>
+        (container.read(chatSendCoordinatorProvider)
+                as DefaultChatSendCoordinator)
+            .sendAssistantTask(
+                groupId: groupId, requestId: requestId, prompt: prompt),
+  );
+
+  container = ProviderContainer(overrides: [
+    databaseProvider.overrideWith((ref) => storage),
+    sharedPreferencesProvider.overrideWith((ref) => preferences),
+    appSettingsRepositoryProvider.overrideWith((ref) => settings),
+    agentRunManagerProvider.overrideWithValue(runs),
+    assistantTaskServiceProvider.overrideWith((ref) => service),
+    assistantProfileStoreProvider.overrideWithValue(profileStore),
+    chatServiceProvider.overrideWith((ref) => chatService),
+    turnHarnessFactoryProvider.overrideWith((ref) => (groupId) {
+          final owner = runs.mainTurnForGroup(groupId)!;
+          final policy = ToolPolicyService(repository: settings);
+          bool ownsExecution() =>
+              identical(runs.mainTurnForGroup(groupId), owner);
+          Future<AssistantTaskReceipt> assign({
+            required String requestId,
+            required String prompt,
+            required LLMConfig model,
+            required bool Function() ownsExecution,
+            String? title,
+            int? taskId,
+          }) async {
+            final accepted = await service.delegate(
+              assistantGroupId: groupId,
+              sourceTurnId: owner.turnId!,
+              callId: requestId,
+              prompt: prompt,
+              title: title,
+              taskId: taskId,
+              ownsExecution: ownsExecution,
+              newTaskRuntime: _runtime(groupId),
+            );
+            return AssistantTaskReceipt(
+              taskId: accepted.taskId,
+              title: accepted.title,
+              queued: accepted.queued,
+            );
+          }
+
+          final registry = ToolRuntimeRegistry(handlers: [
+            if (groupId == service.homeGroupId) ...[
+              DelegateAssistantTaskToolHandler(
+                ownsExecution: ownsExecution,
+                delegate: assign,
+              ),
+              ContinueAssistantTaskToolHandler(
+                ownsExecution: ownsExecution,
+                delegate: assign,
+              ),
+              ListAssistantTasksToolHandler(
+                ownsExecution: ownsExecution,
+                list: ({required limit}) async => [
+                  for (final item in await service.list(limit: limit))
+                    AssistantTaskSummary(
+                      taskId: item.task.id,
+                      title: item.task.title,
+                      status: item.status.name,
+                    ),
+                ],
+              ),
+              GetAssistantTaskResultToolHandler(
+                ownsExecution: ownsExecution,
+                readResult: ({required taskId}) async {
+                  final result = await service.readResult(taskId);
+                  if (result == null) return null;
+                  return AssistantTaskResultDetail(
+                    taskId: result.taskId,
+                    title: result.title,
+                    status: result.status.name,
+                    resultText: result.resultText,
+                    truncated: result.truncated,
+                    sources: result.sources,
+                    errorReason: result.errorReason,
+                  );
+                },
+              ),
+            ] else
+              AskUserQuestionToolHandler(),
+          ]);
+          return TurnHarness(
+            plannerService: AgentPlannerService(
+              llm: planner,
+              toolPolicyService: policy,
+              availableTools: registry.getAllDefinitions(),
+            ),
+            turnRepository: turns,
+            turnStepRepository: steps,
+            eventRepository: events,
+            sessionContextService: sessionContext,
+            transcriptBuilderService:
+                TranscriptBuilderService(eventRepository: events),
+            turnVerifier: TurnVerifier(),
+            toolCallService: ToolCallService(
+              toolExecutor: ToolExecutor(chatStorage: storage),
+              toolPolicyService: policy,
+              runtimeRegistry: registry,
+            ),
+            chatStorage: storage,
+            followUpDispatchQueue:
+                ref.read(followUpDispatchQueueProvider(groupId)),
+          );
+        }),
+  ]);
+  addTearDown(container.dispose);
+
+  final home = await service.openHome();
+  final homeId = home.id!;
+  final runtime = _runtime(homeId);
+  await storage.insertSessionRuntimeConfig(runtime);
+  container.read(currentGroupProvider.notifier).state = home;
+  container.read(currentSessionRuntimeConfigProvider.notifier).state = runtime;
+  return (
+    storage: storage,
+    steps: steps,
+    runs: runs,
+    service: service,
+    container: container,
+    planner: planner,
+    home: home,
+    homeId: homeId,
+  );
+}
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -81,158 +292,19 @@ void main() {
 
   test('assistant queues follow-ups and settles them when the worker stops',
       () async {
-    final filename =
-        'assistant-flow-${DateTime.now().microsecondsSinceEpoch}.db';
-    final storage = DatabaseHelper(databaseName: filename);
-    final db = await storage.database;
-    addTearDown(() async {
-      await db.close();
-      await databaseFactory
-          .deleteDatabase(path.join(await getDatabasesPath(), filename));
-    });
-    final profileRoot =
-        await Directory.systemTemp.createTemp('assistant-profile-flow-');
-    addTearDown(() => profileRoot.delete(recursive: true));
-    final profileStore =
-        AssistantProfileStore(rootDirectoryProvider: () async => profileRoot);
-    await profileStore.save(_profileMarkdown,
-        expectedRevision: (await profileStore.read()).revision);
-    SharedPreferences.setMockInitialValues({});
-    final preferences = await SharedPreferences.getInstance();
-    final settings = AppSettingsRepository(
-      preferences,
-      localDefaultsLoader: () async => const LlmLocalDefaults(
-        defaultProviderId: _providerId,
-        defaultModelId: _modelId,
-        providers: [
-          LlmProviderConfig(
-            id: _providerId,
-            name: 'Test provider',
-            apiKey: 'assistant-test-key',
-            baseUrl: 'https://assistant-test.example/v1',
-            apiStyle: ApiStyle.chatCompletions,
-            models: [LlmProviderModel(id: _modelId, name: 'Test model')],
-          ),
-        ],
-      ),
-    );
-    final turns = ChatTurnRepository(storage);
-    final steps = ChatTurnStepRepository(storage);
-    final events = ChatEventRepository(storage);
-    final runs = AgentRunManager(maxConcurrentRuns: 2);
-    final planner = _ScriptedPlanner(storage);
-    final chatService = ChatService(llm: planner);
-    final sessionContext = SessionContextService(
-      chatTurnRepository: turns,
-      chatEventRepository: events,
-      snapshotRepository: SessionContextSnapshotRepository(storage),
-      chatStorage: storage,
-      contextProjector: SessionContextProjector(),
-      tokenBudgetService: SessionTokenBudgetService(),
-      summaryService: SessionSummaryService(chatService: chatService),
-      chatService: chatService,
-      settingsRepository: settings,
-    );
-    late ProviderContainer container;
-    final service = AssistantTaskService(
-      repository: AssistantTaskRepository(storage),
-      turns: turns,
-      runs: runs,
-      dispatch: ({required groupId, required requestId, required prompt}) =>
-          (container.read(chatSendCoordinatorProvider)
-                  as DefaultChatSendCoordinator)
-              .sendAssistantTask(
-                  groupId: groupId, requestId: requestId, prompt: prompt),
-    );
-
-    container = ProviderContainer(overrides: [
-      databaseProvider.overrideWith((ref) => storage),
-      sharedPreferencesProvider.overrideWith((ref) => preferences),
-      appSettingsRepositoryProvider.overrideWith((ref) => settings),
-      agentRunManagerProvider.overrideWithValue(runs),
-      assistantTaskServiceProvider.overrideWith((ref) => service),
-      assistantProfileStoreProvider.overrideWithValue(profileStore),
-      chatServiceProvider.overrideWith((ref) => chatService),
-      turnHarnessFactoryProvider.overrideWith((ref) => (groupId) {
-            final owner = runs.mainTurnForGroup(groupId)!;
-            final policy = ToolPolicyService(repository: settings);
-            bool ownsExecution() =>
-                identical(runs.mainTurnForGroup(groupId), owner);
-            Future<AssistantTaskReceipt> assign({
-              required String requestId,
-              required String prompt,
-              required LLMConfig model,
-              required bool Function() ownsExecution,
-              String? title,
-              int? taskId,
-            }) async {
-              final accepted = await service.delegate(
-                assistantGroupId: groupId,
-                sourceTurnId: owner.turnId!,
-                callId: requestId,
-                prompt: prompt,
-                title: title,
-                taskId: taskId,
-                ownsExecution: ownsExecution,
-                newTaskRuntime: _runtime(groupId),
-              );
-              return AssistantTaskReceipt(
-                taskId: accepted.taskId,
-                title: accepted.title,
-                queued: accepted.queued,
-              );
-            }
-
-            final registry = ToolRuntimeRegistry(handlers: [
-              if (groupId == service.homeGroupId) ...[
-                DelegateAssistantTaskToolHandler(
-                  ownsExecution: ownsExecution,
-                  delegate: assign,
-                ),
-                ContinueAssistantTaskToolHandler(
-                  ownsExecution: ownsExecution,
-                  delegate: assign,
-                ),
-              ] else
-                AskUserQuestionToolHandler(),
-            ]);
-            return TurnHarness(
-              plannerService: AgentPlannerService(
-                llm: planner,
-                toolPolicyService: policy,
-                availableTools: registry.getAllDefinitions(),
-              ),
-              turnRepository: turns,
-              turnStepRepository: steps,
-              eventRepository: events,
-              sessionContextService: sessionContext,
-              transcriptBuilderService:
-                  TranscriptBuilderService(eventRepository: events),
-              turnVerifier: TurnVerifier(),
-              toolCallService: ToolCallService(
-                toolExecutor: ToolExecutor(chatStorage: storage),
-                toolPolicyService: policy,
-                runtimeRegistry: registry,
-              ),
-              chatStorage: storage,
-              followUpDispatchQueue:
-                  ref.read(followUpDispatchQueueProvider(groupId)),
-            );
-          }),
-    ]);
-    addTearDown(container.dispose);
+    final harness = await _createHarness(_ScriptedPlanner.new);
+    final storage = harness.storage;
+    final steps = harness.steps;
+    final runs = harness.runs;
+    final service = harness.service;
+    final container = harness.container;
+    final planner = harness.planner;
+    final homeId = harness.homeId;
     addTearDown(() {
       if (!planner.releaseWorker.isCompleted) planner.releaseWorker.complete();
     });
 
-    final home = await service.openHome();
-    final homeId = home.id!;
     planner.homeGroupId = homeId;
-    final runtime = _runtime(homeId);
-    await storage.insertSessionRuntimeConfig(runtime);
-    container.read(currentGroupProvider.notifier).state = home;
-    container.read(currentSessionRuntimeConfigProvider.notifier).state =
-        runtime;
     final chat = container.read(chatControllerProvider);
 
     await chat.sendMessage(_delegate).timeout(_waitLimit);
@@ -340,6 +412,76 @@ void main() {
     expect((await storage.getTurnsByGroup(ordinaryId)).single.finalResponseText,
         '四。');
   });
+
+  test(
+      'assistant reads back multiple completed tasks to synthesize and supports cancel + retry',
+      () async {
+    final harness = await _createHarness(_ScriptedPlanner.new);
+    final storage = harness.storage;
+    final runs = harness.runs;
+    final service = harness.service;
+    final container = harness.container;
+    final planner = harness.planner;
+    final homeId = harness.homeId;
+    planner.homeGroupId = homeId;
+    final chat = container.read(chatControllerProvider);
+
+    await chat.sendMessage('同时调研方案A和方案B').timeout(_waitLimit);
+
+    final tasks = await _waitFor(() async {
+      final list = await service.list();
+      return list.length == 2 &&
+              list.every((item) =>
+                  item.status == AssistantTaskViewStatus.completed &&
+                  runs.mainTurnForGroup(item.task.groupId) == null)
+          ? list
+          : null;
+    });
+    expect(
+      tasks.map((t) => t.resultPreview),
+      unorderedEquals([_taskAAnswer, _taskBAnswer]),
+    );
+    planner.taskIds = tasks.map((t) => t.task.id).toList()..sort();
+
+    await chat.sendMessage(_synthesizePrompt).timeout(_waitLimit);
+    final homeTurns = await storage.getTurnsByGroup(homeId);
+    expect(homeTurns.last.finalResponseText, _synthesizedAnswer);
+    expect(planner.observedReadbackOutputs,
+        containsAll([_taskAAnswer, _taskBAnswer]));
+
+    // Verify explicit cancel followed by explicit retry on an awaiting task.
+    await chat.sendMessage('交办需要确认的任务').timeout(_waitLimit);
+    final waiting = await _waitFor(() async {
+      final list = await service.list();
+      final match = list.where((t) => t.task.title == '需确认任务').firstOrNull;
+      return match != null &&
+              match.status == AssistantTaskViewStatus.awaitingUser &&
+              runs.mainTurnForGroup(match.task.groupId)?.phase ==
+                  AgentRunPhase.suspended
+          ? match
+          : null;
+    });
+    expect(waiting.canCancel, isTrue);
+    expect(await service.cancelTask(waiting.task.id), isTrue);
+    final cancelled = (await service.find(waiting.task.id))!;
+    expect(cancelled.status, AssistantTaskViewStatus.interrupted);
+    expect(cancelled.canRetry, isTrue);
+
+    planner.completeRetryDirectly = true;
+    expect(await service.retryTask(waiting.task.id), isTrue);
+    final retried = await _waitFor(() async {
+      final view = (await service.find(waiting.task.id))!;
+      return view.status == AssistantTaskViewStatus.completed &&
+              runs.mainTurnForGroup(waiting.task.groupId) == null
+          ? view
+          : null;
+    });
+    expect(retried.status, AssistantTaskViewStatus.completed);
+    expect(
+      (await service.readResult(waiting.task.id))?.resultText,
+      '重试后已完成确认任务。',
+    );
+  });
 }
 
 SessionRuntimeConfig _runtime(int groupId) => SessionRuntimeConfig(
@@ -350,15 +492,65 @@ SessionRuntimeConfig _runtime(int groupId) => SessionRuntimeConfig(
     );
 
 Future<AssistantTaskView> _waitForTask(AssistantTaskService service,
-    bool Function(AssistantTaskView) matches) async {
+    bool Function(AssistantTaskView) matches) =>
+    _waitFor(() async {
+      final item = (await service.list()).single;
+      return matches(item) ? item : null;
+    });
+
+Future<T> _waitFor<T>(Future<T?> Function() probe) async {
   final stop = DateTime.now().add(_waitLimit);
   while (DateTime.now().isBefore(stop)) {
-    final item = (await service.list()).single;
-    if (matches(item)) return item;
+    final value = await probe();
+    if (value != null) return value;
     await Future<void>.delayed(const Duration(milliseconds: 15));
   }
   throw StateError('The delegated task did not reach the expected state');
 }
+
+ModelTurnDecision _toolCallsDecision(
+  List<(String, String, Map<String, dynamic>)> calls,
+) =>
+    ModelTurnDecision(
+      toolCalls: [
+        for (final (index, call) in calls.indexed)
+          ModelToolCall(
+            providerCallId: call.$1,
+            toolName: call.$2,
+            arguments: call.$3,
+            sequence: index,
+          ),
+      ],
+      assistantMessage: null,
+      providerStyle: ChatTurnProviderStyle.openaiChatCompletions,
+      providerState: {
+        'raw_assistant_message': {
+          'role': 'assistant',
+          'tool_calls': [
+            for (final call in calls)
+              {
+                'id': call.$1,
+                'type': 'function',
+                'function': {
+                  'name': call.$2,
+                  'arguments': jsonEncode(call.$3),
+                },
+              },
+          ],
+        },
+      },
+      isTerminal: false,
+    );
+
+ModelTurnDecision _answerDecision(String text) => ModelTurnDecision(
+      toolCalls: const [],
+      assistantMessage: text,
+      providerStyle: ChatTurnProviderStyle.openaiChatCompletions,
+      providerState: {
+        'raw_assistant_message': {'role': 'assistant', 'content': text},
+      },
+      isTerminal: true,
+    );
 
 class _ScriptedPlanner extends BaseLLM {
   _ScriptedPlanner(this.storage);
@@ -367,9 +559,13 @@ class _ScriptedPlanner extends BaseLLM {
   final workerStarted = Completer<int>();
   final releaseWorker = Completer<void>();
   final _plannedTurns = <int>{};
+  final _roundByTurn = <int, int>{};
+  final observedReadbackOutputs = <String>[];
   late int homeGroupId;
   String homeDisplayName = defaultAssistantDisplayName;
   int? taskId;
+  List<int> taskIds = const [];
+  bool completeRetryDirectly = false;
 
   @override
   Map<String, dynamic> get config => const {};
@@ -409,6 +605,8 @@ class _ScriptedPlanner extends BaseLLM {
     }
     final turn = (await storage.getTurn(run.turnId!))!;
     final firstRound = _plannedTurns.add(turn.id!);
+    final round = (_roundByTurn[turn.id!] ?? 0) + 1;
+    _roundByTurn[turn.id!] = round;
     final tools = availableTools.map((tool) => tool.name).toSet();
     switch (turn.userInput) {
       case _delegate:
@@ -472,48 +670,75 @@ class _ScriptedPlanner extends BaseLLM {
             },
           ],
         });
+      case '同时调研方案A和方案B':
+        expect(tools, contains(GetAssistantTaskResultToolHandler.name));
+        return round == 1
+            ? _toolCallsDecision([
+                ('call-a', DelegateAssistantTaskToolHandler.name,
+                    const {'title': _taskATitle, 'prompt': _taskAInput}),
+                ('call-b', DelegateAssistantTaskToolHandler.name,
+                    const {'title': _taskBTitle, 'prompt': _taskBInput}),
+              ])
+            : _answer(_assistantReceipt);
+      case _taskAInput:
+        expect(tools, isNot(contains(GetAssistantTaskResultToolHandler.name)));
+        return _answer(_taskAAnswer);
+      case _taskBInput:
+        expect(tools, isNot(contains(GetAssistantTaskResultToolHandler.name)));
+        return _answer(_taskBAnswer);
+      case _synthesizePrompt:
+        if (round == 1) {
+          return _toolCallsDecision(
+              [('list-all', ListAssistantTasksToolHandler.name, const {})]);
+        }
+        if (round == 2) {
+          return _toolCallsDecision([
+            ('read-a', GetAssistantTaskResultToolHandler.name,
+                {'taskId': taskIds[0]}),
+            ('read-b', GetAssistantTaskResultToolHandler.name,
+                {'taskId': taskIds[1]}),
+          ]);
+        }
+        for (final carrier in carriers.whereType<SyntheticCarrier>()) {
+          if (carrier.content.contains(_taskAAnswer)) {
+            observedReadbackOutputs.add(_taskAAnswer);
+          }
+          if (carrier.content.contains(_taskBAnswer)) {
+            observedReadbackOutputs.add(_taskBAnswer);
+          }
+        }
+        return _answer(_synthesizedAnswer);
+      case '交办需要确认的任务':
+        return round == 1
+            ? _toolCallsDecision([
+                ('call-wait', DelegateAssistantTaskToolHandler.name,
+                    const {'title': '需确认任务', 'prompt': '执行需确认任务'}),
+              ])
+            : _answer(_assistantReceipt);
+      case '执行需确认任务':
+        if (completeRetryDirectly) return _answer('重试后已完成确认任务。');
+        return _toolCallsDecision([
+          ('ask-confirm', 'ask_user_question', const {
+            'questions': [
+              {
+                'id': 'confirm',
+                'header': '确认',
+                'question': '是否继续？',
+                'multiSelect': false,
+                'options': [
+                  {'label': '继续', 'description': '按默认继续'},
+                ],
+              },
+            ],
+          }),
+        ]);
     }
-    throw StateError('Unexpected test turn');
+    throw StateError('Unexpected test turn: ${turn.userInput}');
   }
 
   ModelTurnDecision _call(
           String callId, String toolName, Map<String, dynamic> arguments) =>
-      ModelTurnDecision(
-        toolCalls: [
-          ModelToolCall(
-            providerCallId: callId,
-            toolName: toolName,
-            arguments: arguments,
-            sequence: 0,
-          ),
-        ],
-        assistantMessage: null,
-        providerStyle: ChatTurnProviderStyle.openaiChatCompletions,
-        providerState: {
-          'raw_assistant_message': {
-            'role': 'assistant',
-            'tool_calls': [
-              {
-                'id': callId,
-                'type': 'function',
-                'function': {
-                  'name': toolName,
-                  'arguments': jsonEncode(arguments),
-                },
-              },
-            ],
-          },
-        },
-        isTerminal: false,
-      );
+      _toolCallsDecision([(callId, toolName, arguments)]);
 
-  ModelTurnDecision _answer(String text) => ModelTurnDecision(
-        toolCalls: const [],
-        assistantMessage: text,
-        providerStyle: ChatTurnProviderStyle.openaiChatCompletions,
-        providerState: {
-          'raw_assistant_message': {'role': 'assistant', 'content': text},
-        },
-        isTerminal: true,
-      );
+  ModelTurnDecision _answer(String text) => _answerDecision(text);
 }

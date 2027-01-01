@@ -29,6 +29,8 @@ String resolveToolDisplayName(String toolName) {
       return '接续任务';
     case 'list_assistant_tasks':
       return '查看交办任务';
+    case 'get_assistant_task_result':
+      return '读取任务结果';
     case 'update_assistant_personality':
       return '更新性格';
     case 'Write':

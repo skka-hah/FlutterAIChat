@@ -8,6 +8,12 @@ String toolArgumentsForLog(String name, Map<String, dynamic> arguments) {
       name == 'update_assistant_personality') {
     return '(private creation arguments)';
   }
+  if (name == 'get_assistant_task_result') {
+    final taskId = arguments['taskId'];
+    return taskId is int
+        ? 'assistant_task_result(taskId=$taskId)'
+        : '(assistant task result lookup)';
+  }
   if (name == 'search_chat_history' && arguments['range'] == 'sources') {
     return '(saved web source lookup)';
   }

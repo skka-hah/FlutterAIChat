@@ -1,0 +1,448 @@
+import 'dart:async';
+
+import 'package:ai_chat/database/database_helper.dart';
+import 'package:ai_chat/models/agent/chat_turn_step.dart';
+import 'package:ai_chat/models/chat_message.dart';
+import 'package:ai_chat/models/chat_turn.dart';
+import 'package:ai_chat/models/tool/tool_result.dart';
+import 'package:ai_chat/repositories/assistant_task_repository.dart';
+import 'package:ai_chat/repositories/chat_event_repository.dart';
+import 'package:ai_chat/repositories/chat_turn_repository.dart';
+import 'package:ai_chat/services/agent_run_manager.dart';
+import 'package:ai_chat/services/assistant_task_service.dart';
+import 'package:ai_chat/storage/chat_storage.dart';
+import 'package:ai_chat/storage/web_chat_storage.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:path/path.dart' as p;
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:sqflite_common_ffi/sqflite_ffi.dart';
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  setUpAll(() {
+    sqfliteFfiInit();
+    databaseFactory = databaseFactoryFfi;
+  });
+
+  for (final web in [false, true]) {
+    group(web ? 'Web AssistantTaskService' : 'SQLite AssistantTaskService', () {
+      late ChatStorage storage;
+      late AssistantTaskRepository repository;
+      late ChatTurnRepository turns;
+      late ChatEventRepository events;
+      late AgentRunManager runs;
+      late List<({int groupId, int requestId, String prompt})> dispatches;
+      late Future<void> Function(int groupId, int requestId, String prompt)
+          dispatchBehavior;
+      late AssistantTaskService service;
+
+      setUp(() async {
+        if (web) {
+          SharedPreferences.setMockInitialValues({});
+          final webStorage =
+              WebChatStorage(await SharedPreferences.getInstance());
+          storage = webStorage;
+          repository = AssistantTaskRepository.web(webStorage);
+        } else {
+          final filename =
+              'assistant-service-${DateTime.now().microsecondsSinceEpoch}.db';
+          final sqlite = DatabaseHelper(databaseName: filename);
+          final db = await sqlite.database;
+          addTearDown(() async {
+            if (db.isOpen) await db.close();
+            await databaseFactory
+                .deleteDatabase(p.join(await getDatabasesPath(), filename));
+          });
+          storage = sqlite;
+          repository = AssistantTaskRepository(sqlite);
+        }
+        turns = ChatTurnRepository(storage);
+        events = ChatEventRepository(storage);
+        runs = AgentRunManager(maxConcurrentRuns: 2);
+        dispatches = [];
+        dispatchBehavior = (groupId, requestId, prompt) async {
+          dispatches.add((
+            groupId: groupId,
+            requestId: requestId,
+            prompt: prompt,
+          ));
+        };
+        service = AssistantTaskService(
+          repository: repository,
+          turns: turns,
+          events: events,
+          runs: runs,
+          dispatch: ({
+            required groupId,
+            required requestId,
+            required prompt,
+          }) =>
+              dispatchBehavior(groupId, requestId, prompt),
+        );
+        addTearDown(service.dispose);
+      });
+
+      Future<({int taskId, int groupId, int requestId})> createDelegatedTask({
+        required int homeId,
+        String title = 'Research fares',
+        String prompt = 'Compare weekend train passes',
+      }) async {
+        final originTurnId = await storage.insertTurn(ChatTurn(
+          groupId: homeId,
+          status: ChatTurnStatus.running,
+          userInput: prompt,
+        ));
+        final stepId = await storage.insertTurnStep(ChatTurnStep(
+          turnId: originTurnId,
+          stepIndex: 0,
+          toolName: 'delegate_assistant_task',
+          toolArgsJson: const {},
+          status: ChatTurnStepStatus.running,
+        ));
+        final receipt = await service.delegate(
+          assistantGroupId: homeId,
+          sourceTurnId: originTurnId,
+          callId: '$originTurnId:$stepId',
+          prompt: prompt,
+          title: title,
+          ownsExecution: () => true,
+        );
+        await pumpEventQueue();
+        final task = (await repository.getTask(
+          assistantGroupId: homeId,
+          taskId: receipt.taskId,
+        ))!;
+        return (
+          taskId: task.id,
+          groupId: task.groupId,
+          requestId: task.latestRequestId,
+        );
+      }
+
+      test(
+          'readResult reads durable turn output, ignores UI messages, and follows compaction',
+          () async {
+        expect(await service.readResult(1), isNull);
+        final home = await service.openHome();
+        final created = await createDelegatedTask(homeId: home.id!);
+
+        // Insert a conflicting UI message to verify readResult never reads UI rows.
+        await storage.insertMessage(
+          ChatMessage(
+            text: 'STALE UI MESSAGE MUST NOT BE READ',
+            role: MessageRole.assistant,
+            status: MessageStatus.completed,
+          ),
+          created.groupId,
+        );
+
+        final rootTurnId = await storage.insertTurn(ChatTurn(
+          groupId: created.groupId,
+          status: ChatTurnStatus.completed,
+          userInput: 'Compare weekend train passes',
+          stopReason: ChatTurn.compactionContinuationReason,
+        ));
+        await service.markDispatched(created.requestId, rootTurnId);
+
+        // Before continuation turn exists, status is running.
+        final midCompaction = await service.readResult(created.taskId);
+        expect(midCompaction?.status, AssistantTaskViewStatus.running);
+        expect(midCompaction?.resultText, isNull);
+
+        await events.appendToolResult(
+          turnId: rootTurnId,
+          groupId: created.groupId,
+          content: 'Fetched tariff page',
+          payloadJson: const ToolResult(
+            toolName: 'fetch_webpage',
+            status: ToolExecutionStatus.success,
+            summary: 'Fetched tariff page',
+            data: {
+              'url': 'https://rail.example/tariff',
+              'title': 'Official Rail Tariff',
+            },
+          ).toJson(),
+        );
+
+        final continuationTurnId = await storage.insertTurn(ChatTurn(
+          groupId: created.groupId,
+          status: ChatTurnStatus.completed,
+          userInput: 'Compare weekend train passes',
+          finalResponseText: '  Weekend pass is 15 EUR.\nCovers regional rail. ',
+          providerStateJson: {
+            'runtime_context': {
+              'compacted_user_updates': {'turnId': rootTurnId},
+            },
+          },
+        ));
+        await events.appendToolResult(
+          turnId: continuationTurnId,
+          groupId: created.groupId,
+          content: 'Created comparison chart',
+          payloadJson: const ToolResult(
+            toolName: 'create_visualization',
+            status: ToolExecutionStatus.success,
+            summary: 'Created comparison chart',
+            data: {
+              'artifactId': 'art-1',
+              'title': 'Fare Comparison Chart',
+            },
+          ).toJson(),
+        );
+
+        final result = await service.readResult(created.taskId);
+        expect(result, isNotNull);
+        expect(result!.taskId, created.taskId);
+        expect(result.title, 'Research fares');
+        expect(result.status, AssistantTaskViewStatus.completed);
+        expect(
+          result.resultText,
+          'Weekend pass is 15 EUR.\nCovers regional rail.',
+        );
+        expect(result.truncated, isFalse);
+        expect(result.errorReason, isNull);
+        expect(
+          result.sources,
+          ['Official Rail Tariff', 'Fare Comparison Chart'],
+        );
+
+        final view = (await service.find(created.taskId))!;
+        expect(view.status, AssistantTaskViewStatus.completed);
+        expect(
+          view.resultPreview,
+          'Weekend pass is 15 EUR. Covers regional rail.',
+        );
+        expect(view.canCancel, isFalse);
+        expect(view.canRetry, isFalse);
+
+        // Deleted worker group becomes unreadable.
+        await storage.deleteGroup(created.groupId);
+        expect(await service.readResult(created.taskId), isNull);
+      });
+
+      test('readResult falls back to finalAnswer event and bounds long output',
+          () async {
+        final home = await service.openHome();
+        final created = await createDelegatedTask(homeId: home.id!);
+        final turnId = await storage.insertTurn(ChatTurn(
+          groupId: created.groupId,
+          status: ChatTurnStatus.completed,
+          userInput: 'Compare weekend train passes',
+        ));
+        await service.markDispatched(created.requestId, turnId);
+        final longText = '字' * (AssistantTaskService.maxResultRunes + 80);
+        await events.appendFinalAnswer(
+          turnId: turnId,
+          groupId: created.groupId,
+          content: longText,
+        );
+
+        final result = (await service.readResult(created.taskId))!;
+        expect(result.status, AssistantTaskViewStatus.completed);
+        expect(result.truncated, isTrue);
+        expect(
+          result.resultText!.runes.length,
+          AssistantTaskService.maxResultRunes,
+        );
+
+        final view = (await service.find(created.taskId))!;
+        expect(
+          view.resultPreview!.runes.length,
+          AssistantTaskService.maxPreviewRunes,
+        );
+        expect(view.resultPreview, endsWith('…'));
+      });
+
+      test(
+          'cancelTask handles running, queued, awaitingUser, and terminal tasks idempotently',
+          () async {
+        final home = await service.openHome();
+        var notifications = 0;
+        service.addListener(() => notifications++);
+
+        // 1. Queued request with no active run.
+        final queuedTask = await createDelegatedTask(
+          homeId: home.id!,
+          title: 'Queued task',
+        );
+        expect((await service.find(queuedTask.taskId))!.canCancel, isTrue);
+        expect((await service.find(queuedTask.taskId))!.canRetry, isFalse);
+        notifications = 0;
+        expect(await service.cancelTask(queuedTask.taskId), isTrue);
+        expect(notifications, 1);
+        final afterQueueCancel = (await service.find(queuedTask.taskId))!;
+        expect(afterQueueCancel.status, AssistantTaskViewStatus.interrupted);
+        expect(afterQueueCancel.canCancel, isFalse);
+        expect(afterQueueCancel.canRetry, isTrue);
+        expect(
+          (await service.readResult(queuedTask.taskId))!.errorReason,
+          'handoff_interrupted',
+        );
+        // Second cancel is an idempotent no-op.
+        expect(await service.cancelTask(queuedTask.taskId), isFalse);
+        expect(notifications, 1);
+
+        // 2. Active running AgentRun.
+        final runningTask = await createDelegatedTask(
+          homeId: home.id!,
+          title: 'Running task',
+        );
+        final runningTurnId = await storage.insertTurn(ChatTurn(
+          groupId: runningTask.groupId,
+          status: ChatTurnStatus.running,
+          userInput: 'Compare weekend train passes',
+        ));
+        await service.markDispatched(runningTask.requestId, runningTurnId);
+        final started = Completer<void>();
+        final release = Completer<void>();
+        final run = runs.start(
+          groupId: runningTask.groupId,
+          execute: (run) async {
+            run.bindTurn(runningTurnId);
+            started.complete();
+            await release.future;
+            return AgentRunOutcome.cancelled;
+          },
+        )!;
+        await started.future;
+        notifications = 0;
+        expect((await service.find(runningTask.taskId))!.canCancel, isTrue);
+        expect(await service.cancelTask(runningTask.taskId), isTrue);
+        expect(run.isCancellationRequested, isTrue);
+        expect(notifications, 1);
+        // Cancelling again while already cancelling is a no-op.
+        expect(await service.cancelTask(runningTask.taskId), isFalse);
+        release.complete();
+        await run.done;
+
+        // 3. Suspended awaitingUser turn.
+        final waitingTask = await createDelegatedTask(
+          homeId: home.id!,
+          title: 'Waiting task',
+        );
+        final waitingTurnId = await storage.insertTurn(ChatTurn(
+          groupId: waitingTask.groupId,
+          status: ChatTurnStatus.awaitingUserInteraction,
+          userInput: 'Ask format',
+        ));
+        await service.markDispatched(waitingTask.requestId, waitingTurnId);
+        runs.restoreSuspendedTurn(
+          groupId: waitingTask.groupId,
+          turnId: waitingTurnId,
+        );
+        expect((await service.find(waitingTask.taskId))!.status,
+            AssistantTaskViewStatus.awaitingUser);
+        expect((await service.find(waitingTask.taskId))!.canCancel, isTrue);
+        expect(await service.cancelTask(waitingTask.taskId), isTrue);
+        expect(runs.mainTurnForGroup(waitingTask.groupId), isNull);
+        expect(
+          (await turns.getTurn(waitingTurnId))!.status,
+          ChatTurnStatus.cancelled,
+        );
+        final cancelledView = (await service.find(waitingTask.taskId))!;
+        expect(cancelledView.status, AssistantTaskViewStatus.interrupted);
+        expect(cancelledView.canRetry, isTrue);
+        expect(
+          (await service.readResult(waitingTask.taskId))!.errorReason,
+          'cancelled_by_user',
+        );
+
+        // 4. Unknown task ID.
+        expect(await service.cancelTask(99999), isFalse);
+      });
+
+      test('retryTask retries interrupted and failed tasks and never runs on restore',
+          () async {
+        final home = await service.openHome();
+        final created = await createDelegatedTask(
+          homeId: home.id!,
+          prompt: 'Summarize rail options',
+        );
+        dispatches.clear();
+
+        // Simulate startup restore: marks abandoned queued request interrupted without dispatching.
+        await service.restore();
+        await pumpEventQueue();
+        expect(dispatches, isEmpty);
+        final interrupted = (await service.find(created.taskId))!;
+        expect(interrupted.status, AssistantTaskViewStatus.interrupted);
+        expect(interrupted.canRetry, isTrue);
+
+        // Explicit user retry persists new queued request and hands off.
+        expect(await service.retryTask(created.taskId), isTrue);
+        await pumpEventQueue();
+        expect(dispatches, hasLength(1));
+        expect(dispatches.single.groupId, created.groupId);
+        expect(dispatches.single.prompt, 'Summarize rail options');
+        expect(dispatches.single.requestId, isNot(created.requestId));
+
+        // Cannot retry while queued.
+        expect(await service.retryTask(created.taskId), isFalse);
+
+        // Bind to a failed turn, verify failure preview/readback, then retry again.
+        final failedTurnId = await storage.insertTurn(ChatTurn(
+          groupId: created.groupId,
+          status: ChatTurnStatus.failed,
+          userInput: 'Summarize rail options',
+          errorMessage: 'upstream_rate_limited',
+        ));
+        await service.markDispatched(
+          dispatches.single.requestId,
+          failedTurnId,
+        );
+        final failedView = (await service.find(created.taskId))!;
+        expect(failedView.status, AssistantTaskViewStatus.failed);
+        expect(failedView.resultPreview, 'upstream_rate_limited');
+        expect(failedView.canRetry, isTrue);
+        expect(
+          (await service.readResult(created.taskId))!.errorReason,
+          'upstream_rate_limited',
+        );
+
+        // Active run blocks retry even if turn was previously failed.
+        final blocker = Completer<void>();
+        final activeRun = runs.start(
+          groupId: created.groupId,
+          execute: (_) async {
+            await blocker.future;
+            return AgentRunOutcome.completed;
+          },
+        )!;
+        expect(await service.retryTask(created.taskId), isFalse);
+        blocker.complete();
+        await activeRun.done;
+
+        // Dispatch failure transitions the retry back to interrupted.
+        dispatchBehavior = (groupId, requestId, prompt) async {
+          throw StateError('transient dispatch failure');
+        };
+        expect(await service.retryTask(created.taskId), isTrue);
+        await pumpEventQueue();
+        expect(
+          (await service.find(created.taskId))!.status,
+          AssistantTaskViewStatus.interrupted,
+        );
+
+        // Completed task cannot be retried.
+        dispatchBehavior = (groupId, requestId, prompt) async {
+          dispatches.add((
+            groupId: groupId,
+            requestId: requestId,
+            prompt: prompt,
+          ));
+        };
+        expect(await service.retryTask(created.taskId), isTrue);
+        await pumpEventQueue();
+        final doneTurnId = await storage.insertTurn(ChatTurn(
+          groupId: created.groupId,
+          status: ChatTurnStatus.completed,
+          userInput: 'Summarize rail options',
+          finalResponseText: 'All rail options summarized.',
+        ));
+        await service.markDispatched(dispatches.last.requestId, doneTurnId);
+        expect(await service.retryTask(created.taskId), isFalse);
+      });
+    });
+  }
+}

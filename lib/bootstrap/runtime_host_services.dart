@@ -9,6 +9,7 @@ import '../models/skill/github_skill_source.dart';
 import '../models/skill/skill_catalog_entry.dart';
 import '../repositories/app_settings_repository.dart';
 import '../repositories/assistant_task_repository.dart';
+import '../repositories/chat_event_repository.dart';
 import '../repositories/chat_turn_repository.dart';
 import '../services/agent_run_manager.dart';
 import '../services/attachments/chat_attachment_storage_service.dart';
@@ -34,6 +35,7 @@ Future<AssistantTaskService?> buildRuntimeAssistantTaskService({
   required bool enabled,
   required ChatStorage storage,
   required ChatTurnRepository turns,
+  ChatEventRepository? events,
   required AgentRunManager runs,
   required AssistantTaskDispatch dispatch,
 }) async {
@@ -47,6 +49,7 @@ Future<AssistantTaskService?> buildRuntimeAssistantTaskService({
   final service = AssistantTaskService(
     repository: repository,
     turns: turns,
+    events: events ?? ChatEventRepository(storage),
     runs: runs,
     dispatch: dispatch,
   );
