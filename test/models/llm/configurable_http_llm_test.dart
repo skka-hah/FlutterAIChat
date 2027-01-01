@@ -118,6 +118,7 @@ void main() {
               String path,
               String? bearer,
               String? anthropicKey,
+              String? geminiKey,
               Map<String, dynamic> payload,
             })>[];
             final server =
@@ -134,6 +135,7 @@ void main() {
                 path: request.uri.path,
                 bearer: request.headers.value('authorization'),
                 anthropicKey: request.headers.value('x-api-key'),
+                geminiKey: request.headers.value('x-goog-api-key'),
                 payload: payload,
               ));
               request.response.headers.contentType = ContentType.json;
@@ -151,6 +153,8 @@ void main() {
                   ApiStyle.chatCompletions => '/chat/completions',
                   ApiStyle.responses => '/responses',
                   ApiStyle.anthropicMessages => '/messages',
+                  ApiStyle.geminiGenerateContent =>
+                    '/models/fixture-model:generateContent',
                 };
             const model =
                 LlmProviderModel(id: 'fixture-model', name: 'Fixture');
@@ -222,18 +226,38 @@ void main() {
                 'pong');
 
             expect(requests.map((r) => r.method), everyElement('POST'));
-            expect(requests.map((r) => r.path), List.filled(4, expectedPath));
+            final gemini = style == ApiStyle.geminiGenerateContent;
+            expect(
+              requests.map((r) => r.path),
+              gemini
+                  ? [
+                      '$prefix/models/fixture-model:streamGenerateContent',
+                      expectedPath,
+                      expectedPath,
+                      expectedPath,
+                    ]
+                  : List.filled(4, expectedPath),
+            );
             for (final request in requests) {
               final anthropic = style == ApiStyle.anthropicMessages;
               expect(
-                  request.bearer, anthropic ? isNull : 'Bearer loopback-test');
+                request.bearer,
+                (anthropic || gemini) ? isNull : 'Bearer loopback-test',
+              );
               expect(
                   request.anthropicKey, anthropic ? 'loopback-test' : isNull);
-              expect(request.payload['model'], model.id);
+              expect(request.geminiKey, gemini ? 'loopback-test' : isNull);
+              if (!gemini) {
+                expect(request.payload['model'], model.id);
+              }
               expect(
                   request.payload.keys,
                   contains(
-                    style == ApiStyle.responses ? 'input' : 'messages',
+                    gemini
+                        ? 'contents'
+                        : style == ApiStyle.responses
+                            ? 'input'
+                            : 'messages',
                   ));
               expect(request.payload['tools'], isNull);
             }
@@ -3396,6 +3420,24 @@ Map<String, dynamic> _loopbackResponse(ApiStyle style) => switch (style) {
           ],
           'stop_reason': 'end_turn',
           'usage': {'input_tokens': 1, 'output_tokens': 1},
+        },
+      ApiStyle.geminiGenerateContent => {
+          'responseId': 'resp_gm_fixture',
+          'candidates': [
+            {
+              'finishReason': 'STOP',
+              'content': {
+                'role': 'model',
+                'parts': [
+                  {'text': 'pong'},
+                ],
+              },
+            },
+          ],
+          'usageMetadata': {
+            'promptTokenCount': 1,
+            'candidatesTokenCount': 1,
+          },
         },
     };
 

@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:typed_data';
 
+import 'package:ai_chat/models/chat/chat_attachment.dart';
 import 'package:ai_chat/models/chat_message.dart';
 import 'package:ai_chat/models/mcp/remote_mcp_server.dart';
 import 'package:ai_chat/models/tool/tool_definition.dart';
@@ -517,6 +519,71 @@ void main() {
       );
       expect(projected, isNot(contains(secretToken)));
       expect(projected, isNot(contains('api_key=hidden')));
+    });
+
+    test(
+        'passes bounded remote MCP image blocks into ToolResult multimodalAttachments and projects them',
+        () async {
+      final out = BytesBuilder();
+      out.add([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]);
+      out.add((ByteData(4)..setUint32(0, 13, Endian.big)).buffer.asUint8List());
+      out.add(ascii.encode('IHDR'));
+      out.add((ByteData(8)
+            ..setUint32(0, 512, Endian.big)
+            ..setUint32(4, 256, Endian.big))
+          .buffer
+          .asUint8List());
+      out.add([8, 2, 0, 0, 0]);
+      final pngBase64 = base64Encode(out.toBytes());
+
+      final (:manager, server: _) = await connectTestServer(
+        tools: const [
+          {
+            'name': 'render_chart',
+            'title': 'Render Chart',
+            'inputSchema': {
+              'type': 'object',
+              'properties': <String, Object?>{},
+            },
+            'annotations': {'readOnlyHint': true},
+          },
+        ],
+        onToolCall: (id, name, args) async => _jsonResponse({
+          'jsonrpc': '2.0',
+          'id': id,
+          'result': {
+            'content': [
+              {'type': 'text', 'text': 'Chart ready'},
+              {'type': 'image', 'mimeType': 'image/png', 'data': pngBase64},
+              {'type': 'image', 'mimeType': 'image/png', 'data': pngBase64},
+              {'type': 'image', 'mimeType': 'image/png', 'data': pngBase64},
+              {'type': 'image', 'mimeType': 'image/png', 'data': pngBase64},
+            ],
+          },
+        }),
+      );
+
+      final handler = manager.buildToolHandlers().single;
+      final result = await handler.execute(executionContextFor(handler));
+
+      expect(result.status, ToolExecutionStatus.success);
+      expect(result.data['omittedImageCount'], 1);
+      final rawAttachments = result.data['multimodalAttachments'] as List;
+      expect(rawAttachments, hasLength(3));
+      final first = ChatAttachment.fromJson(
+        Map<String, dynamic>.from(rawAttachments.first as Map),
+      );
+      expect(first.kind, ChatAttachmentKind.image);
+      expect(first.status, ChatAttachmentStatus.ready);
+      expect(first.providerFileRefJson?['data_url'], 'data:image/png;base64,$pngBase64');
+      expect(first.providerFileRefJson?['width'], 512);
+      expect(first.providerFileRefJson?['height'], 256);
+
+      final projected = const ToolResultContextProjector().projectToContext(result);
+      expect(projected, isNotNull);
+      expect(projected!.text, contains('Chart ready'));
+      expect(projected.text, contains('Additional 1 image(s) omitted'));
+      expect(projected.attachments, hasLength(3));
     });
   });
 }

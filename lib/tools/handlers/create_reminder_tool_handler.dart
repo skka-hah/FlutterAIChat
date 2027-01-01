@@ -75,6 +75,18 @@ class CreateReminderToolHandler extends ToolHandler {
         ),
         supportedPlatforms: ['android', 'ios'],
         requiresConfirmation: true,
+        deferLoading: true,
+        deferredCategory: 'calendar',
+        searchKeywords: [
+          'reminder',
+          'alarm',
+          'todo',
+          'alert',
+          'notify',
+          '提醒',
+          '闹钟',
+          '待办',
+        ],
       );
 
   @override

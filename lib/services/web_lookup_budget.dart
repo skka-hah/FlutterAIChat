@@ -1,4 +1,5 @@
 import '../models/agent/agent_loop_limits.dart';
+import '../models/agent/model_tool_call.dart';
 import '../models/agent/model_turn_decision.dart';
 import '../models/chat_event.dart';
 import '../models/chat_turn.dart';
@@ -18,6 +19,18 @@ class WebLookupBudget {
   /// Only these read-only tools share the allowance.
   static bool covers(String name) =>
       name == 'web_search' || name == 'fetch_webpage';
+
+  static bool _coversCall(ModelToolCall call) {
+    final name = call.toolName.trim();
+    if (covers(name)) return true;
+    if (name == 'call_tool') {
+      final target = call.arguments['name'];
+      if (target is String && covers(target.trim())) {
+        return true;
+      }
+    }
+    return false;
+  }
 
   /// Decisions with at least one actual web execution since the last input.
   final int used;
@@ -100,17 +113,16 @@ class WebLookupBudget {
   /// Enforce availability even if a provider emits a stale call. Preserve
   /// the raw snapshot, per-call outcomes and unrelated authorized actions.
   ModelTurnDecision enforce(ModelTurnDecision decision) {
-    if (remaining > 0 ||
-        !decision.toolCalls.any((c) => covers(c.toolName.trim()))) {
+    if (remaining > 0 || !decision.toolCalls.any(_coversCall)) {
       return decision;
     }
     final skipped = [
       ...decision.skippedToolCalls,
       for (final call in decision.toolCalls)
-        if (covers(call.toolName.trim())) (call: call, reason: skipReason),
+        if (_coversCall(call)) (call: call, reason: skipReason),
     ]..sort((a, b) => a.call.sequence.compareTo(b.call.sequence));
     final retained = decision.toolCalls
-        .where((call) => !covers(call.toolName.trim()))
+        .where((call) => !_coversCall(call))
         .map(TurnDelivery.withoutDeliveryFlag)
         .toList();
     if (retained.isEmpty && refused) {

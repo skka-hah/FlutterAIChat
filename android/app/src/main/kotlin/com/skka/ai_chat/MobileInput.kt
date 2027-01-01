@@ -53,7 +53,8 @@ class MobileInput(private val activity: Activity, messenger: BinaryMessenger) {
                         putExtra(Intent.EXTRA_MIME_TYPES, arrayOf(
                             "application/pdf", "text/plain", "text/markdown", "text/csv",
                             "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-                            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"))
+                            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                            "application/vnd.openxmlformats-officedocument.presentationml.presentation"))
                     }
                     try {
                         activity.startActivityForResult(intent, PICK)
@@ -214,6 +215,9 @@ class MobileInput(private val activity: Activity, messenger: BinaryMessenger) {
             "image/jpeg" -> "Image.jpg"
             "image/png" -> "Image.png"
             "application/pdf" -> "File.pdf"
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document" -> "Document.docx"
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" -> "Spreadsheet.xlsx"
+            "application/vnd.openxmlformats-officedocument.presentationml.presentation" -> "Presentation.pptx"
             else -> error("Missing display name")
         }
         val ext = name.substringAfterLast('.').lowercase()

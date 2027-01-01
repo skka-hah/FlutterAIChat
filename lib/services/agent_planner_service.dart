@@ -137,8 +137,11 @@ class AgentPlannerService {
     if (pausedNames.isNotEmpty) {
       Logger.i(_tag, 'Paused tools for turn ${turn.id}: $paused');
     }
+    final eagerToolAccess = _toolExposureService.selectEagerPlannerToolAccess(
+      visibleTools: visibleToolAccess,
+    );
     final plannerToolOptions = _buildPlannerToolOptions(
-      visibleToolAccess.where((a) {
+      eagerToolAccess.where((a) {
         final name = a.definition.name;
         return !failureGuard.pauses(name) &&
             (budget.remaining > 0 || !WebLookupBudget.covers(name));

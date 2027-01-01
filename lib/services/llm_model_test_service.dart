@@ -106,9 +106,16 @@ class LlmModelTestService {
       provider.baseUrl,
       configuredStyle: provider.apiStyle,
     );
+    final requestUri = apiStyle == ApiStyle.geminiGenerateContent
+        ? _protocolResolver.buildGeminiGenerateContentUri(
+            provider.baseUrl,
+            modelName: model.id,
+            stream: false,
+          )
+        : _protocolResolver.buildRequestUri(provider.baseUrl, apiStyle);
     final stopwatch = Stopwatch()..start();
     final response = await _httpClient.post(
-      _protocolResolver.buildRequestUri(provider.baseUrl, apiStyle),
+      requestUri,
       headers: _buildHeaders(provider, apiStyle),
       body: jsonEncode(_buildPayload(model.id, apiStyle, probeType)),
     );
@@ -220,6 +227,12 @@ class LlmModelTestService {
         'anthropic-version': '2023-06-01',
       };
     }
+    if (style == ApiStyle.geminiGenerateContent) {
+      return {
+        'Content-Type': 'application/json',
+        'x-goog-api-key': provider.apiKey,
+      };
+    }
     return {
       'Content-Type': 'application/json',
       'Authorization': 'Bearer ${provider.apiKey}',
@@ -305,6 +318,20 @@ class LlmModelTestService {
           'stream': false,
           'max_output_tokens': 20,
         };
+      case ApiStyle.geminiGenerateContent:
+        return {
+          'contents': [
+            {
+              'role': 'user',
+              'parts': [
+                {'text': prompt},
+              ],
+            },
+          ],
+          'generationConfig': {
+            'maxOutputTokens': 20,
+          },
+        };
     }
   }
 
@@ -360,6 +387,30 @@ class LlmModelTestService {
           }
         }
         return '';
+      case ApiStyle.geminiGenerateContent:
+        final candidates = decoded['candidates'];
+        if (candidates is! List || candidates.isEmpty) {
+          return '';
+        }
+        final first = candidates.first;
+        if (first is! Map) {
+          return '';
+        }
+        final content = first['content'];
+        if (content is! Map) {
+          return '';
+        }
+        final parts = content['parts'];
+        if (parts is! List) {
+          return '';
+        }
+        final buffer = StringBuffer();
+        for (final part in parts) {
+          if (part is Map && part['thought'] != true && part['text'] is String) {
+            buffer.write(part['text'] as String);
+          }
+        }
+        return buffer.toString().trim();
     }
   }
 }

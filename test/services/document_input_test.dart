@@ -76,8 +76,57 @@ void main() {
     expect(
         () => DocumentInput.decode({'name': 'A.docx', 'bytes': Uint8List(8)}),
         throwsFormatException);
-    expect(() => DocumentInput.decode({'name': 'A.exe', 'bytes': Uint8List(8)}),
-        throwsFormatException);
+    expect(
+      () => DocumentInput.decode({'name': 'A.exe', 'bytes': Uint8List(8)}),
+      throwsA(
+        isA<FormatException>()
+            .having((e) => e.message, 'message', contains('PPTX')),
+      ),
+    );
+  });
+  test('PPTX sorts slides numerically and extracts runs plus speaker notes',
+      () {
+    final doc = office('deck.pptx', {
+      'ppt/slides/slide10.xml':
+          '<p:sld xmlns:p="urn:p" xmlns:a="urn:a"><a:p><a:r><a:t>第十页总结</a:t></a:r></a:p></p:sld>',
+      'ppt/slides/slide2.xml':
+          '<p:sld xmlns:p="urn:p" xmlns:a="urn:a"><a:p><a:r><a:t>第二页</a:t></a:r><a:r><a:t>预算</a:t></a:r></a:p></p:sld>',
+      'ppt/slides/slide1.xml':
+          '<p:sld xmlns:p="urn:p" xmlns:a="urn:a"><a:p><a:r><a:t>封面标题</a:t></a:r></a:p></p:sld>',
+      'ppt/notesSlides/notesSlide2.xml':
+          '<p:notes xmlns:p="urn:p" xmlns:a="urn:a"><a:p><a:r><a:t>口播备注：重点强调增长</a:t></a:r></a:p></p:notes>',
+    });
+    expect(
+      doc.mimeType,
+      'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+    );
+    final text = doc.documentText;
+    final idx1 = text.indexOf('[Slide 1]');
+    final idx2 = text.indexOf('[Slide 2]');
+    final idxNotes = text.indexOf('[Notes]');
+    final idx10 = text.indexOf('[Slide 10]');
+    expect(idx1, greaterThanOrEqualTo(0));
+    expect(idx2, greaterThan(idx1));
+    expect(idxNotes, greaterThan(idx2));
+    expect(idx10, greaterThan(idxNotes));
+    expect(text, contains('第二页预算'));
+    expect(text, contains('口播备注：重点强调增长'));
+    expect(text, contains('第十页总结'));
+  });
+  test('PPTX enforces OOXML DOCTYPE and archive safety guards', () {
+    expect(
+      () => office('xxe.pptx', {
+        'ppt/slides/slide1.xml':
+            '<!DOCTYPE foo [<!ENTITY xxe "secret">]><p:sld><a:t>&xxe;</a:t></p:sld>',
+      }),
+      throwsFormatException,
+    );
+    expect(
+      () => office('empty.pptx', {
+        'ppt/slides/slide1.xml': '<p:sld></p:sld>',
+      }),
+      throwsFormatException,
+    );
   });
   testWidgets(
       'compact attachment opens the exact text and can be reviewed before sending',

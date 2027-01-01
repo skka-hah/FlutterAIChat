@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'package:http/http.dart' as http;
 
 import '../../models/mcp/remote_mcp_server.dart';
+import '../attachments/image_payload_normalizer.dart';
 
 /// Stable failure code and safe message for generic remote MCP operations.
 class RemoteMcpException implements Exception {
@@ -17,17 +18,40 @@ class RemoteMcpException implements Exception {
   String toString() => message;
 }
 
+/// One validated image content block returned by a remote MCP `tools/call`.
+class RemoteMcpImageBlock {
+  const RemoteMcpImageBlock({
+    required this.mimeType,
+    required this.base64Data,
+    this.byteSize,
+    this.width,
+    this.height,
+  });
+
+  final String mimeType;
+  final String base64Data;
+  final int? byteSize;
+  final int? width;
+  final int? height;
+
+  String get dataUrl => 'data:$mimeType;base64,$base64Data';
+}
+
 /// Bounded result of one `tools/call` invocation on a remote MCP server.
 class RemoteMcpCallOutcome {
   const RemoteMcpCallOutcome({
     required this.content,
     this.isError = false,
     this.truncated = false,
+    this.images = const <RemoteMcpImageBlock>[],
+    this.omittedImageCount = 0,
   });
 
   final String content;
   final bool isError;
   final bool truncated;
+  final List<RemoteMcpImageBlock> images;
+  final int omittedImageCount;
 }
 
 /// Generic MCP Streamable HTTP client supporting discovery and tool calls.
@@ -47,6 +71,7 @@ class RemoteMcpClient {
   static const _clientProtocolVersion = '2025-03-26';
   static const _maxResponseBytes = 512 * 1024;
   static const _maxResultRunes = 12000;
+  static const _maxImagesPerCall = 3;
   static const _maxToolPages = 5;
   static const _maxToolsPerServer = 100;
   static final _protocolPattern = RegExp(r'^\d{4}-\d{2}-\d{2}$');
@@ -267,6 +292,8 @@ class RemoteMcpClient {
     }
     final isError = rawIsError == true;
     final sections = <String>[];
+    final images = <RemoteMcpImageBlock>[];
+    var omittedImageCount = 0;
     final content = result['content'];
     if (content != null && content is! List) {
       throw _protocolError;
@@ -296,11 +323,36 @@ class RemoteMcpClient {
               ? '${block['name']} (${block['uri']})'
               : block['uri'] as String;
           sections.add('Resource link: $label');
-        } else if (type == 'image' || type == 'audio') {
+        } else if (type == 'image') {
+          final parsedImage =
+              isError ? null : _parseImageBlock(block);
+          if (parsedImage == null) {
+            final rawMime = block['mimeType'];
+            final mime = rawMime is String && rawMime.trim().isNotEmpty
+                ? rawMime.trim()
+                : 'image';
+            sections.add('[Binary image content omitted: $mime]');
+          } else if (images.length < _maxImagesPerCall) {
+            images.add(parsedImage);
+            final dims = parsedImage.width != null && parsedImage.height != null
+                ? ' (${parsedImage.width}x${parsedImage.height})'
+                : '';
+            sections.add(
+              '[Attached image ${images.length}: ${parsedImage.mimeType}$dims]',
+            );
+          } else {
+            omittedImageCount++;
+          }
+        } else if (type == 'audio') {
           final mime = block['mimeType'] is String ? block['mimeType'] as String : type;
           sections.add('[Binary $type content omitted: $mime]');
         }
       }
+    }
+    if (omittedImageCount > 0) {
+      sections.add(
+        '[Additional $omittedImageCount image(s) omitted due to limit of $_maxImagesPerCall]',
+      );
     }
     if (sections.isEmpty && result['structuredContent'] != null) {
       try {
@@ -316,14 +368,52 @@ class RemoteMcpClient {
             ? 'Remote tool reported an error without details.'
             : 'Tool completed with no text output.',
         isError: isError,
+        truncated: omittedImageCount > 0,
+        images: List<RemoteMcpImageBlock>.unmodifiable(images),
+        omittedImageCount: omittedImageCount,
       );
     }
     final bounded = String.fromCharCodes(combined.runes.take(_maxResultRunes));
-    final truncated = bounded.length != combined.length;
+    final textTruncated = bounded.length != combined.length;
     return RemoteMcpCallOutcome(
-      content: truncated ? '$bounded\n[MCP result truncated]' : combined,
+      content: textTruncated ? '$bounded\n[MCP result truncated]' : combined,
       isError: isError,
-      truncated: truncated,
+      truncated: textTruncated || omittedImageCount > 0,
+      images: List<RemoteMcpImageBlock>.unmodifiable(images),
+      omittedImageCount: omittedImageCount,
+    );
+  }
+
+  RemoteMcpImageBlock? _parseImageBlock(Map<Object?, Object?> block) {
+    final rawMime = block['mimeType'];
+    final rawData = block['data'];
+    if (rawMime is! String || rawData is! String) {
+      return null;
+    }
+    final mime = rawMime.trim().toLowerCase();
+    if (!ImagePayloadNormalizer.supportedMimeTypes.contains(mime)) {
+      return null;
+    }
+    final normalizedData = rawData.replaceAll(RegExp(r'\s+'), '');
+    if (normalizedData.isEmpty) {
+      return null;
+    }
+    final Uint8List decoded;
+    try {
+      decoded = base64Decode(normalizedData);
+    } on FormatException {
+      return null;
+    }
+    if (decoded.isEmpty) {
+      return null;
+    }
+    final dimensions = ImagePayloadNormalizer.readImageDimensions(decoded);
+    return RemoteMcpImageBlock(
+      mimeType: mime,
+      base64Data: normalizedData,
+      byteSize: decoded.length,
+      width: dimensions?.width,
+      height: dimensions?.height,
     );
   }
 

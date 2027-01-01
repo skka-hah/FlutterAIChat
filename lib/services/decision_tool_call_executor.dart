@@ -925,13 +925,13 @@ class DefaultDecisionToolCallExecutor implements DecisionToolCallExecutor {
         data: {
           'turnId': turnId,
           'stepId': stepId,
-          'toolName': invocation.toolName,
+          'toolName': persistedToolResult.toolName,
           'error': persistedToolResult.errorMessage ?? 'tool_execution_failed',
         },
       );
       Logger.w(
         _tag,
-        'tool execution failed for ${invocation.toolName}: ${persistedToolResult.errorMessage ?? 'tool_execution_failed'}',
+        'tool execution failed for ${persistedToolResult.toolName}: ${persistedToolResult.errorMessage ?? 'tool_execution_failed'}',
       );
       yield await _eventRepository.appendToolError(
         turnId: turnId,
@@ -960,7 +960,7 @@ class DefaultDecisionToolCallExecutor implements DecisionToolCallExecutor {
 
     Logger.d(
       _tag,
-      'tool execution succeeded for ${invocation.toolName}: ${persistedToolResult.summary}',
+      'tool execution succeeded for ${persistedToolResult.toolName}: ${persistedToolResult.summary}',
     );
     Logger.trace(
       _tag,
@@ -968,7 +968,7 @@ class DefaultDecisionToolCallExecutor implements DecisionToolCallExecutor {
       data: {
         'turnId': turnId,
         'stepId': stepId,
-        'toolName': invocation.toolName,
+        'toolName': toolResult.toolName,
       },
     );
     yield await _eventRepository.appendToolResult(

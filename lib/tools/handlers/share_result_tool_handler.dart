@@ -57,6 +57,17 @@ class ShareResultToolHandler extends ToolHandler {
         ),
         supportedPlatforms: ['android', 'ios'],
         requiresConfirmation: true,
+        deferLoading: true,
+        deferredCategory: 'system',
+        searchKeywords: [
+          'share',
+          'send',
+          'forward',
+          'export',
+          '分享',
+          '发送',
+          '转发',
+        ],
       );
 
   @override

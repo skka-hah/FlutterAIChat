@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import '../models/llm/llm_config.dart';
 import '../models/tool/tool_result.dart';
 import '../storage/chat_storage.dart';
@@ -47,8 +49,23 @@ typedef ResultSharer = Future<ToolResult> Function({
   String? subject,
 });
 
-/// Generates image output and returns normalized generated image metadata.
-typedef ImageGenerator = Future<ToolResult> Function({
+/// Validated reference image input passed to an image editing endpoint.
+class ReferenceImageInput {
+  const ReferenceImageInput({
+    required this.bytes,
+    required this.mimeType,
+    required this.fileName,
+    required this.agentPath,
+  });
+
+  final Uint8List bytes;
+  final String mimeType;
+  final String fileName;
+  final String agentPath;
+}
+
+/// Base signature for text-to-image generators without reference images.
+typedef BaseImageGenerator = Future<ToolResult> Function({
   required String prompt,
   required String? model,
   required String size,
@@ -60,6 +77,20 @@ typedef ImageGenerator = Future<ToolResult> Function({
   String? baseUrl,
 });
 
+/// Generates or edits image output and returns normalized generated image metadata.
+typedef ImageGenerator = Future<ToolResult> Function({
+  required String prompt,
+  required String? model,
+  required String size,
+  required String? quality,
+  String? format,
+  String? background,
+  String? provider,
+  String? apiKey,
+  String? baseUrl,
+  List<ReferenceImageInput> referenceImages,
+});
+
 class ToolExecutor {
   ToolExecutor({
     required ChatStorage chatStorage,
@@ -68,7 +99,7 @@ class ToolExecutor {
     ReminderCreator? reminderCreator,
     CalendarEventCreator? calendarEventCreator,
     ResultSharer? resultSharer,
-    ImageGenerator? imageGenerator,
+    BaseImageGenerator? imageGenerator,
   })  : _chatStorage = chatStorage,
         _webSearcher = webSearcher,
         _webpageFetcher = webpageFetcher,
@@ -83,7 +114,7 @@ class ToolExecutor {
   final ReminderCreator? _reminderCreator;
   final CalendarEventCreator? _calendarEventCreator;
   final ResultSharer? _resultSharer;
-  final ImageGenerator? _imageGenerator;
+  final BaseImageGenerator? _imageGenerator;
 
   /// Bound the number of literal matchers per history scan.
   static const maxHistoryQueries = 4;
@@ -349,7 +380,7 @@ class ToolExecutor {
     return sharer(text: text, subject: subject);
   }
 
-  /// Generates an image through an injected provider adapter.
+  /// Generates or edits an image through an injected provider adapter.
   Future<ToolResult> executeGenerateImage({
     required String prompt,
     required String? model,
@@ -360,10 +391,34 @@ class ToolExecutor {
     String? provider,
     String? apiKey,
     String? baseUrl,
+    List<ReferenceImageInput> referenceImages = const <ReferenceImageInput>[],
   }) async {
     final generator = _imageGenerator;
     if (generator == null) {
       return _unsupportedToolResult('generate_image');
+    }
+    if (generator is ImageGenerator) {
+      return generator(
+        prompt: prompt,
+        model: model,
+        size: size,
+        quality: quality,
+        format: format,
+        background: background,
+        provider: provider,
+        apiKey: apiKey,
+        baseUrl: baseUrl,
+        referenceImages: referenceImages,
+      );
+    }
+    if (referenceImages.isNotEmpty) {
+      return const ToolResult(
+        toolName: 'generate_image',
+        status: ToolExecutionStatus.failure,
+        summary: '编辑图片失败：当前生图适配器不支持参考图片',
+        data: {'reason': 'image_editing_not_supported'},
+        errorMessage: 'image_editing_not_supported',
+      );
     }
     return generator(
       prompt: prompt,

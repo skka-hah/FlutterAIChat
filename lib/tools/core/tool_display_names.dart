@@ -71,6 +71,16 @@ String resolveToolDisplayName(String toolName) {
       return '扫描二维码/条码';
     case 'get_current_location':
       return '获取当前位置';
+    case 'tool_search':
+      return '搜索扩展工具';
+    case 'call_tool':
+      return '调用扩展工具';
+    case 'inspect_document':
+      return '深度查阅文档';
+    case 'export_document':
+      return '导出文档';
+    case 'inspect_video':
+      return '查看视频';
     default:
       final trimmed = toolName.trim();
       if (trimmed.startsWith('mcp__')) {

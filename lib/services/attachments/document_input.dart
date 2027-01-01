@@ -13,7 +13,7 @@ class DocumentInput {
   static const _tooLarge = FormatException('文件过大，请选择更小的文件');
   static const _empty = FormatException('没有提取到可读文字。扫描件可以改用照片发送');
   static const _unsupported =
-      FormatException('请选择 PDF、DOCX、XLSX、TXT、CSV 或 Markdown 文件');
+      FormatException('请选择 PDF、DOCX、XLSX、PPTX、TXT、CSV 或 Markdown 文件');
 
   /// Converts one native picker or share item to a bounded attachment.
   static ChatAttachment decode(Map<Object?, Object?> item) {
@@ -27,7 +27,7 @@ class DocumentInput {
       text = switch (ext) {
         'pdf' when pdfText is String => pdfText,
         'txt' || 'md' || 'csv' => utf8.decode(data!),
-        'docx' || 'xlsx' => _office(data!, ext),
+        'docx' || 'xlsx' || 'pptx' => _office(data!, ext),
         _ => throw _unsupported,
       };
     } catch (e) {
@@ -49,6 +49,8 @@ class DocumentInput {
           'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
         'xlsx' =>
           'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        'pptx' =>
+          'application/vnd.openxmlformats-officedocument.presentationml.presentation',
         'pdf' => 'application/pdf',
         'csv' => 'text/csv',
         'md' => 'text/markdown',
@@ -87,6 +89,39 @@ class DocumentInput {
         out.writeln(_elements(para, 't').map((v) => v.innerText).join());
         if (out.length > maxCharacters) break;
       }
+    } else if (ext == 'pptx') {
+      final slidePattern = RegExp(r'^ppt/slides/slide([0-9]+)\.xml$');
+      final slides = <({int number, ArchiveFile file})>[];
+      for (final file in zip.files) {
+        final match = slidePattern.firstMatch(file.name);
+        if (match == null) continue;
+        final number = int.tryParse(match.group(1)!);
+        if (number == null || number <= 0) continue;
+        slides.add((number: number, file: file));
+      }
+      if (slides.isEmpty) throw const FormatException();
+      slides.sort((a, b) => a.number.compareTo(b.number));
+      for (final entry in slides) {
+        final slideDoc = read(entry.file.name);
+        if (slideDoc == null) continue;
+        final slideText = _extractPresentationText(slideDoc);
+        final notesPath = _resolveNotesPath(
+          slideNumber: entry.number,
+          readXml: read,
+        );
+        final notesDoc = notesPath == null ? null : read(notesPath);
+        final notesText =
+            notesDoc == null ? '' : _extractPresentationText(notesDoc);
+        if (slideText.isEmpty && notesText.isEmpty) continue;
+        if (out.isNotEmpty) out.writeln();
+        out.writeln('[Slide ${entry.number}]');
+        if (slideText.isNotEmpty) out.writeln(slideText);
+        if (notesText.isNotEmpty) {
+          out.writeln('[Notes]');
+          out.writeln(notesText);
+        }
+        if (out.length > maxCharacters) break;
+      }
     } else {
       final shared = read('xl/sharedStrings.xml');
       final strings = shared == null
@@ -94,12 +129,20 @@ class DocumentInput {
           : _elements(shared, 'si')
               .map((v) => _elements(v, 't').map((t) => t.innerText).join())
               .toList();
-      final sheets = zip.files.where(
-          (e) => RegExp(r'^xl/worksheets/sheet[0-9]+\.xml$').hasMatch(e.name));
+      final sheetPattern = RegExp(r'^xl/worksheets/sheet([0-9]+)\.xml$');
+      final sheets = <({int number, ArchiveFile file})>[];
+      for (final file in zip.files) {
+        final match = sheetPattern.firstMatch(file.name);
+        if (match == null) continue;
+        final number = int.tryParse(match.group(1)!);
+        if (number == null || number <= 0) continue;
+        sheets.add((number: number, file: file));
+      }
+      sheets.sort((a, b) => a.number.compareTo(b.number));
       var hasCells = false;
-      for (final file in sheets) {
-        final sheet = read(file.name)!;
-        out.writeln('[${file.name.split('/').last.split('.').first}]');
+      for (final entry in sheets) {
+        final sheet = read(entry.file.name)!;
+        out.writeln('[${entry.file.name.split('/').last.split('.').first}]');
         for (final row in _elements(sheet, 'row')) {
           for (final cell in _elements(row, 'c')) {
             final raw = _elements(cell, 'v').firstOrNull?.innerText ?? '';
@@ -121,6 +164,60 @@ class DocumentInput {
       if (!hasCells) return '';
     }
     return out.toString();
+  }
+
+  static String _extractPresentationText(XmlDocument doc) {
+    final lines = <String>[];
+    for (final para in _elements(doc, 'p')) {
+      final line = _elements(para, 't').map((v) => v.innerText).join().trim();
+      if (line.isNotEmpty) {
+        lines.add(line);
+      }
+    }
+    if (lines.isNotEmpty) {
+      return lines.join('\n');
+    }
+    return _elements(doc, 't').map((v) => v.innerText).join().trim();
+  }
+
+  static String? _resolveNotesPath({
+    required int slideNumber,
+    required XmlDocument? Function(String name) readXml,
+  }) {
+    final relsDoc = readXml('ppt/slides/_rels/slide$slideNumber.xml.rels');
+    if (relsDoc != null) {
+      for (final rel in _elements(relsDoc, 'Relationship')) {
+        final type = rel.getAttribute('Type') ?? '';
+        final target = rel.getAttribute('Target') ?? '';
+        if (!type.endsWith('/notesSlide') || target.isEmpty) continue;
+        final normalized = _normalizePresentationTarget(target);
+        if (normalized != null) return normalized;
+      }
+    }
+    return 'ppt/notesSlides/notesSlide$slideNumber.xml';
+  }
+
+  static String? _normalizePresentationTarget(String target) {
+    final cleaned = target.trim().replaceAll('\\', '/');
+    if (cleaned.isEmpty || cleaned.contains('\x00')) return null;
+    final segments = cleaned.startsWith('/')
+        ? <String>[]
+        : <String>['ppt', 'slides'];
+    for (final part in cleaned.split('/')) {
+      if (part.isEmpty || part == '.') continue;
+      if (part == '..') {
+        if (segments.isEmpty) return null;
+        segments.removeLast();
+        continue;
+      }
+      segments.add(part);
+    }
+    final resolved = segments.join('/');
+    if (!RegExp(r'^ppt/notesSlides/notesSlide[0-9]+\.xml$')
+        .hasMatch(resolved)) {
+      return null;
+    }
+    return resolved;
   }
 
   static Iterable<XmlElement> _elements(XmlNode root, String local) =>

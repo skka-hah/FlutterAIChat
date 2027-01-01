@@ -36,7 +36,8 @@ class HttpJsonProtocolRuntime extends ProtocolExecutionRuntime {
     final spec = requestSpec as JsonProtocolRequestSpec;
     final response = await _httpClient
         .post(
-          ApiProtocolResolver().buildRequestUri(runtimeConfig.apiUrl, _apiStyle),
+          const ApiProtocolResolver()
+              .buildRequestUri(runtimeConfig.apiUrl, _apiStyle),
           headers: spec.headers,
           body: jsonEncode(spec.payload),
         )
@@ -63,7 +64,8 @@ class HttpJsonProtocolRuntime extends ProtocolExecutionRuntime {
         .send(
           http.AbortableRequest(
             'POST',
-            ApiProtocolResolver().buildRequestUri(runtimeConfig.apiUrl, _apiStyle),
+            const ApiProtocolResolver()
+                .buildRequestUri(runtimeConfig.apiUrl, _apiStyle),
             abortTrigger: abortTrigger,
           )
             ..headers.addAll(spec.headers)
@@ -101,6 +103,11 @@ class HttpJsonProtocolRuntime extends ProtocolExecutionRuntime {
         throw UnsupportedError(
           'Anthropic planner streaming must use AnthropicMessagesRuntime '
           'with AnthropicStreamEventAdapter instead of HttpJsonProtocolRuntime.',
+        );
+      case ApiStyle.geminiGenerateContent:
+        throw UnsupportedError(
+          'Gemini streaming must use GeminiGenerateContentRuntime '
+          'instead of HttpJsonProtocolRuntime.',
         );
     }
   }

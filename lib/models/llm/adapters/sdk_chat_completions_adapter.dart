@@ -330,19 +330,31 @@ class SdkChatCompletionsAdapter extends ApiStyleAdapter {
     LlmRequestOptions requestOptions = const LlmRequestOptions(),
   }) {
     final messages = <Map<String, dynamic>>[];
-    final allowToolImages = requestOptions.supportsImageInput == true;
-    var pendingToolImages = <ChatAttachment>[];
+    final pendingToolImages = <({String? toolCallId, String imageUrl})>[];
 
     void flushPendingToolImages() {
       if (pendingToolImages.isEmpty) return;
-      final content = _userContent(
-        '[Visual observation from tool result]',
-        pendingToolImages,
-      );
-      if (content is List) {
-        messages.add({'role': 'user', 'content': content});
-      }
-      pendingToolImages = <ChatAttachment>[];
+      final callIds = pendingToolImages
+          .map((item) => item.toolCallId)
+          .whereType<String>()
+          .where((id) => id.isNotEmpty)
+          .toSet()
+          .toList(growable: false);
+      final note = callIds.isEmpty
+          ? 'Attached image(s) returned by the preceding tool result(s) for visual inspection.'
+          : 'Attached image(s) returned by tool call(s) ${callIds.join(', ')} for visual inspection.';
+      messages.add({
+        'role': 'user',
+        'content': <Map<String, dynamic>>[
+          {'type': 'text', 'text': note},
+          for (final item in pendingToolImages)
+            {
+              'type': 'image_url',
+              'image_url': {'url': item.imageUrl},
+            },
+        ],
+      });
+      pendingToolImages.clear();
     }
 
     for (final carrier in carriers) {
@@ -369,8 +381,24 @@ class SdkChatCompletionsAdapter extends ApiStyleAdapter {
             'tool_call_id': toolCallId,
             'content': content,
           });
-          if (allowToolImages && attachments.isNotEmpty) {
-            pendingToolImages.addAll(attachments);
+          for (final attachment
+              in ChatAttachmentPayloadCodec.imageAttachments(attachments)) {
+            final isEphemeral =
+                attachment.providerFileRefJson?['ephemeralVisualObservation'] ==
+                    true;
+            final allowed = isEphemeral
+                ? requestOptions.supportsImageInput == true
+                : requestOptions.supportsImageInput != false;
+            if (!allowed) continue;
+            final imageUrl =
+                ChatAttachmentPayloadCodec.resolveImageReferenceForRuntime(
+              attachment,
+            );
+            if (imageUrl != null && imageUrl.trim().isNotEmpty) {
+              pendingToolImages.add(
+                (toolCallId: toolCallId, imageUrl: imageUrl),
+              );
+            }
           }
 
         case RawAssistantCarrier(:final rawJson):

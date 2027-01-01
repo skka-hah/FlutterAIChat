@@ -543,13 +543,31 @@ class SdkResponsesAdapter extends ApiStyleAdapter {
             :final content,
             :final attachments,
           ):
+          final inlineAttachments = <ChatAttachment>[];
+          final ephemeralAttachments = <ChatAttachment>[];
+          for (final attachment in attachments) {
+            if (attachment.providerFileRefJson?['ephemeralVisualObservation'] ==
+                true) {
+              if (allowToolImages) {
+                ephemeralAttachments.add(attachment);
+              }
+            } else if (requestOptions.supportsImageInput != false) {
+              inlineAttachments.add(attachment);
+            }
+          }
+          final imageParts = _buildPlannerImageParts(inlineAttachments);
           input.add({
             'type': 'function_call_output',
             'call_id': toolCallId,
-            'output': content,
+            'output': imageParts.isEmpty
+                ? content
+                : <Map<String, dynamic>>[
+                    {'type': 'input_text', 'text': content},
+                    ...imageParts,
+                  ],
           });
-          if (allowToolImages && attachments.isNotEmpty) {
-            pendingToolImages.addAll(attachments);
+          if (ephemeralAttachments.isNotEmpty) {
+            pendingToolImages.addAll(ephemeralAttachments);
           }
 
         case RawAssistantCarrier(:final rawJson):
@@ -707,22 +725,28 @@ class SdkResponsesAdapter extends ApiStyleAdapter {
     if (content.trim().isNotEmpty) {
       parts.add({'type': 'input_text', 'text': content});
     }
-    parts.addAll(
-      ChatAttachmentPayloadCodec.imageAttachments(attachments)
-          .map((attachment) {
-        final imageReference =
-            ChatAttachmentPayloadCodec.resolveImageReferenceForRuntime(
-          attachment,
-        );
-        if (imageReference == null || imageReference.trim().isEmpty) {
-          return null;
-        }
-        return <String, dynamic>{
-          'type': 'input_image',
-          'image_url': imageReference,
-        };
-      }).whereType<Map<String, dynamic>>(),
-    );
+    parts.addAll(_buildPlannerImageParts(attachments));
     return parts;
+  }
+
+  List<Map<String, dynamic>> _buildPlannerImageParts(
+    List<ChatAttachment> attachments,
+  ) {
+    return ChatAttachmentPayloadCodec.imageAttachments(attachments)
+        .map((attachment) {
+          final imageReference =
+              ChatAttachmentPayloadCodec.resolveImageReferenceForRuntime(
+            attachment,
+          );
+          if (imageReference == null || imageReference.trim().isEmpty) {
+            return null;
+          }
+          return <String, dynamic>{
+            'type': 'input_image',
+            'image_url': imageReference,
+          };
+        })
+        .whereType<Map<String, dynamic>>()
+        .toList(growable: false);
   }
 }

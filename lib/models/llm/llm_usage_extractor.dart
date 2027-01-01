@@ -7,49 +7,74 @@ class LlmUsageExtractor {
   /// Extracts cache-aware usage from a decoded response payload.
   static LlmCacheUsage? extract(Map<String, dynamic> payload) {
     final usage = payload['usage'];
-    if (usage is! Map) {
-      return null;
+    if (usage is Map) {
+      final normalized = usage.cast<String, dynamic>();
+      return LlmCacheUsage(
+        inputTokens: _readInt(
+          normalized,
+          const ['input_tokens', 'prompt_tokens'],
+        ),
+        outputTokens: _readInt(
+          normalized,
+          const ['output_tokens', 'completion_tokens'],
+        ),
+        cachedInputTokens: _readInt(
+          normalized,
+          const [
+            'input_tokens_details.cached_tokens',
+            'prompt_tokens_details.cached_tokens',
+            'cached_tokens',
+          ],
+        ),
+        cacheReadInputTokens: _readInt(
+          normalized,
+          const [
+            'cache_read_input_tokens',
+            'prompt_cache_hit_tokens',
+          ],
+        ),
+        cacheWriteInputTokens: _readInt(
+          normalized,
+          const [
+            'cache_creation_input_tokens',
+            'prompt_cache_write_tokens',
+          ],
+        ),
+        cacheMissInputTokens: _readInt(
+          normalized,
+          const [
+            'prompt_cache_miss_tokens',
+          ],
+        ),
+        rawUsage: Map<String, dynamic>.from(normalized),
+      );
     }
-    final normalized = usage.cast<String, dynamic>();
-    return LlmCacheUsage(
-      inputTokens: _readInt(
-        normalized,
-        const ['input_tokens', 'prompt_tokens'],
-      ),
-      outputTokens: _readInt(
-        normalized,
-        const ['output_tokens', 'completion_tokens'],
-      ),
-      cachedInputTokens: _readInt(
-        normalized,
-        const [
-          'input_tokens_details.cached_tokens',
-          'prompt_tokens_details.cached_tokens',
-          'cached_tokens',
-        ],
-      ),
-      cacheReadInputTokens: _readInt(
-        normalized,
-        const [
-          'cache_read_input_tokens',
-          'prompt_cache_hit_tokens',
-        ],
-      ),
-      cacheWriteInputTokens: _readInt(
-        normalized,
-        const [
-          'cache_creation_input_tokens',
-          'prompt_cache_write_tokens',
-        ],
-      ),
-      cacheMissInputTokens: _readInt(
-        normalized,
-        const [
-          'prompt_cache_miss_tokens',
-        ],
-      ),
-      rawUsage: Map<String, dynamic>.from(normalized),
-    );
+
+    final usageMetadata = payload['usageMetadata'];
+    if (usageMetadata is Map) {
+      final normalized = usageMetadata.cast<String, dynamic>();
+      final inputTokens = _readInt(normalized, const ['promptTokenCount']);
+      final candidatesTokens =
+          _readInt(normalized, const ['candidatesTokenCount']);
+      final thoughtsTokens = _readInt(normalized, const ['thoughtsTokenCount']);
+      final totalTokens = _readInt(normalized, const ['totalTokenCount']);
+      final outputTokens = candidatesTokens != null
+          ? candidatesTokens + (thoughtsTokens ?? 0)
+          : (totalTokens != null && inputTokens != null
+              ? (totalTokens - inputTokens).clamp(0, totalTokens)
+              : null);
+      return LlmCacheUsage(
+        inputTokens: inputTokens,
+        outputTokens: outputTokens,
+        cachedInputTokens: _readInt(
+          normalized,
+          const ['cachedContentTokenCount'],
+        ),
+        rawUsage: Map<String, dynamic>.from(normalized),
+      );
+    }
+
+    return null;
   }
 
   static int? _readInt(Map<String, dynamic> usage, List<String> paths) {

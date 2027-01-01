@@ -165,5 +165,7 @@ String _styleEnvKey(ChatTurnProviderStyle style) {
       return 'HEADLESS_LIVE_PROVIDER_CHAT_COMPLETIONS';
     case ChatTurnProviderStyle.anthropicMessages:
       return 'HEADLESS_LIVE_PROVIDER_ANTHROPIC';
+    case ChatTurnProviderStyle.geminiGenerateContent:
+      return 'HEADLESS_LIVE_PROVIDER_GEMINI';
   }
 }

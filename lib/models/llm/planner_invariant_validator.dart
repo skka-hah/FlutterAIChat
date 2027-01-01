@@ -101,6 +101,25 @@ class PlannerInvariantValidator {
                 item['call_id'] is String)
               item['call_id'] as String,
         ];
+
+      case ChatTurnProviderStyle.geminiGenerateContent:
+        final parts = rawJson['parts'];
+        if (parts is! List) return const [];
+        final ids = <String>[];
+        var fcIndex = 0;
+        for (final part in parts) {
+          if (part is! Map) continue;
+          final fc = part['functionCall'];
+          if (fc is! Map) continue;
+          final explicitId = fc['id'];
+          if (explicitId is String && explicitId.trim().isNotEmpty) {
+            ids.add(explicitId.trim());
+          } else {
+            ids.add('gemini_call_$fcIndex');
+          }
+          fcIndex += 1;
+        }
+        return ids;
     }
   }
 }

@@ -1,4 +1,6 @@
+import '../models/chat/chat_attachment.dart';
 import '../models/chat_message.dart';
+import '../models/context/model_content_part.dart';
 import '../models/context/planner_context_carrier.dart';
 import '../models/llm/llm_config.dart';
 import '../models/llm/model_capability_source_kind.dart';
@@ -155,10 +157,23 @@ class SessionTokenBudgetService {
     });
   }
 
+  int estimateAttachmentsTokens(List<ChatAttachment> attachments) {
+    var total = 0;
+    for (final attachment in attachments) {
+      if (attachment.kind == ChatAttachmentKind.image) {
+        total += ImageContentPart(attachment).estimatedTokens;
+      }
+    }
+    return total;
+  }
+
   int estimateMessagesTokens(List<ChatMessage> messages) {
     return messages.fold<int>(
       0,
-      (total, message) => total + estimateTextTokens(message.text),
+      (total, message) =>
+          total +
+          estimateTextTokens(message.text) +
+          estimateAttachmentsTokens(message.attachments),
     );
   }
 

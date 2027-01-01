@@ -39,6 +39,18 @@ class ToolDefinition {
   final ToolRuntimeKind runtimeKind;
   final List<String> supportedPlatforms;
 
+  /// Whether this tool should be omitted from the eager wire `tools[]` schema
+  /// list when deferred tool discovery (`tool_search`) is active.
+  final bool deferLoading;
+
+  /// Optional coarse category label used by `tool_search` and the runtime
+  /// deferred-capability summary (e.g. `'calendar'`, `'system'`, `'research'`,
+  /// `'mcp'`).
+  final String? deferredCategory;
+
+  /// Extra search terms matched by `tool_search` (English and/or Chinese).
+  final List<String> searchKeywords;
+
   const ToolDefinition({
     required this.name,
     String? title,
@@ -55,8 +67,29 @@ class ToolDefinition {
     this.canReadAlongsideQuestion = false,
     this.runtimeKind = ToolRuntimeKind.immediate,
     this.supportedPlatforms = const ['android', 'ios', 'web'],
+    this.deferLoading = false,
+    this.deferredCategory,
+    this.searchKeywords = const [],
   })  : title = title ?? name,
         descriptionForModel = descriptionForModel ?? title ?? name;
+
+  /// Whether this tool is treated as deferred when `tool_search` is active.
+  ///
+  /// Dynamic remote MCP tools (`mcp__*`) are automatically deferred so the
+  /// eager wire tool list remains compact and prompt-cache-stable.
+  bool get isDeferredTool => deferLoading || name.startsWith('mcp__');
+
+  /// Resolved category used by deferred discovery and runtime summaries.
+  String? get effectiveDeferredCategory {
+    final explicit = deferredCategory?.trim();
+    if (explicit != null && explicit.isNotEmpty) {
+      return explicit;
+    }
+    if (name.startsWith('mcp__')) {
+      return 'mcp';
+    }
+    return null;
+  }
 
   /// Returns the planner-facing input schema, falling back to legacy
   /// `parameters` when handlers have not been migrated yet.

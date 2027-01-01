@@ -1,15 +1,33 @@
 import 'dart:convert';
 
+import '../models/chat/chat_attachment.dart';
 import '../models/tool/ephemeral_visual_observation.dart';
 import '../models/tool/tool_result.dart';
 import '../models/skill/invoked_skill_context.dart';
 import '../models/skill/skill_read_cursor.dart';
+import 'attachments/image_payload_normalizer.dart';
 import 'chat_history_sources.dart';
+import 'documents/document_export_result_formatter.dart';
+import 'documents/document_inspection_result_formatter.dart';
+import 'media/video_inspection_result_formatter.dart';
 import 'skills/invoked_skill_reminder_builder.dart';
+import 'tool_search_result_formatter.dart';
 import 'turn_delivery.dart';
 import 'web_search_images.dart';
 
-/// Projects structured tool results into planner-visible context text.
+/// Multimodal planner-visible projection of one [ToolResult].
+class ProjectedToolResultContext {
+  const ProjectedToolResultContext({
+    required this.text,
+    this.attachments = const <ChatAttachment>[],
+  });
+
+  final String text;
+  final List<ChatAttachment> attachments;
+}
+
+/// Projects structured tool results into planner-visible context text and
+/// bounded multimodal attachments.
 /// The transcript payload remains the semantic source; summary text is UI-only.
 class ToolResultContextProjector {
   /// Maximum number of Unicode scalars of unprocessed webpage text to show.
@@ -21,6 +39,12 @@ class ToolResultContextProjector {
   /// Maximum number of Unicode scalars of a decoded barcode payload to project.
   static const visionCodeRuneLimit = 2000;
 
+  /// Maximum number of model-visible images attached from one tool result.
+  static const maxMultimodalAttachmentsPerResult = 3;
+
+  /// Maximum number of model-visible keyframes attached from `inspect_video`.
+  static const maxVideoMultimodalAttachmentsPerResult = 6;
+
   const ToolResultContextProjector({
     InvokedSkillReminderBuilder invokedSkillReminderBuilder =
         const InvokedSkillReminderBuilder(),
@@ -28,9 +52,28 @@ class ToolResultContextProjector {
 
   final InvokedSkillReminderBuilder _invokedSkillReminderBuilder;
 
+  /// Projects [result] into planner-visible text and validated multimodal image
+  /// attachments. Returns `null` when no projection text is available.
+  ProjectedToolResultContext? projectToContext(ToolResult result) {
+    final text = _projectToContextTextInternal(result);
+    if (text == null || text.trim().isEmpty) {
+      return null;
+    }
+    final attachments = result.status == ToolExecutionStatus.success
+        ? _extractMultimodalAttachments(result)
+        : const <ChatAttachment>[];
+    return ProjectedToolResultContext(
+      text: text,
+      attachments: attachments,
+    );
+  }
+
   /// Returns only evidence supported by the tool payload, including when it
   /// is empty. Callers must not substitute a display summary during replay.
-  String? projectToContextText(ToolResult result) {
+  String? projectToContextText(ToolResult result) =>
+      projectToContext(result)?.text;
+
+  String? _projectToContextTextInternal(ToolResult result) {
     // Partial result data must never turn a failed call into evidence of success.
     if (result.status == ToolExecutionStatus.failure) {
       return _projectFailure(result);
@@ -69,6 +112,11 @@ class ToolResultContextProjector {
       'create_visualization' =>
         _projectFileResult(result),
       'skill' => _projectSkillResult(result),
+      'tool_search' => ToolSearchResultFormatter.projectResult(result),
+      'inspect_document' =>
+        DocumentInspectionResultFormatter.projectResult(result),
+      'export_document' => DocumentExportResultFormatter.projectResult(result),
+      'inspect_video' => VideoInspectionResultFormatter.projectResult(result),
       'list_calendar_events' => _projectCalendarEvents(result),
       'get_current_location' => _projectCurrentLocation(result),
       'extract_image_text' => _projectExtractImageText(result),
@@ -92,6 +140,50 @@ class ToolResultContextProjector {
       return marker;
     }
     return '$name returned structured data. Result details unavailable.';
+  }
+
+  List<ChatAttachment> _extractMultimodalAttachments(ToolResult result) {
+    final raw = result.data['multimodalAttachments'];
+    if (raw is! List || raw.isEmpty) {
+      return const <ChatAttachment>[];
+    }
+    final maxAttachments = result.toolName.trim() == 'inspect_video'
+        ? maxVideoMultimodalAttachmentsPerResult
+        : maxMultimodalAttachmentsPerResult;
+    final attachments = <ChatAttachment>[];
+    for (final item in raw) {
+      if (attachments.length >= maxAttachments) {
+        break;
+      }
+      if (item is! Map) continue;
+      final ChatAttachment parsed;
+      try {
+        parsed = ChatAttachment.fromJson(Map<String, dynamic>.from(item));
+      } catch (_) {
+        continue;
+      }
+      if (parsed.kind != ChatAttachmentKind.image ||
+          parsed.status != ChatAttachmentStatus.ready) {
+        continue;
+      }
+      final normalizedMime = parsed.mimeType.trim().toLowerCase();
+      if (!ImagePayloadNormalizer.supportedMimeTypes.contains(normalizedMime)) {
+        continue;
+      }
+      final hasLocalPath =
+          parsed.localPath != null && parsed.localPath!.trim().isNotEmpty;
+      final ref = parsed.providerFileRefJson;
+      final hasRef = (ref?['data_url'] is String &&
+              (ref!['data_url'] as String).trim().isNotEmpty) ||
+          (ref?['url'] is String && (ref!['url'] as String).trim().isNotEmpty) ||
+          (ref?['image_url'] is String &&
+              (ref!['image_url'] as String).trim().isNotEmpty);
+      if (!hasLocalPath && !hasRef) {
+        continue;
+      }
+      attachments.add(parsed);
+    }
+    return List<ChatAttachment>.unmodifiable(attachments);
   }
 
   String? _text(Object? value) =>
@@ -1064,6 +1156,23 @@ class ToolResultContextProjector {
       if (result.data['truncated'] is bool) {
         lines.add('truncated: ${result.data['truncated']}');
       }
+      return lines.join('\n');
+    }
+    final mimeType = _text(result.data['mimeType'])?.toLowerCase();
+    if (result.toolName == 'Read' &&
+        mimeType != null &&
+        mimeType.startsWith('image/')) {
+      lines.add('mimeType: $mimeType');
+      final width = result.data['width'];
+      final height = result.data['height'];
+      if (width is int && height is int && width > 0 && height > 0) {
+        lines.add('dimensions: ${width}x$height');
+      }
+      final byteSize = result.data['byteSize'];
+      if (byteSize is int && byteSize >= 0) {
+        lines.add('byteSize: $byteSize bytes');
+      }
+      lines.add('Image attached for visual inspection.');
       return lines.join('\n');
     }
     final artifactId = result.data['artifactId'];

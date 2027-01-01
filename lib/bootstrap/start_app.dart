@@ -43,6 +43,7 @@ import 'package:ai_chat/models/agent/agent_loop_limits.dart';
 import 'package:ai_chat/models/agent/read_only_subagent.dart';
 import 'package:ai_chat/services/agent_planner_service.dart';
 import 'package:ai_chat/services/answer_ui/host_answer_ui_engine.dart';
+import 'package:ai_chat/services/prompt/deferred_tool_summary_builder.dart';
 import 'package:ai_chat/services/prompt/prompt_builder_service.dart';
 import 'package:ai_chat/services/agent_run_manager.dart';
 import 'package:ai_chat/services/assistant_worker_capabilities.dart';
@@ -427,10 +428,19 @@ Future<AppRuntime> _initializeRuntime(
     final fileTools =
         container.read(fileToolHostAdaptersForGroupProvider(groupId));
     final isAssistantWorkerGroup = assistant?.isWorkerGroup(groupId) == true;
+    final toolPolicyService = ToolPolicyService(
+      repository: settingsRepository,
+      isDeepWikiAvailable: deepWikiHandler?.isAvailable,
+      isDynamicToolAvailable: (toolName) async =>
+          await remoteMcpHandlersByName[toolName]?.isAvailable() ?? false,
+    );
     final chatRegistry = buildDefaultToolRuntimeRegistry(
       toolExecutor: toolExecutor,
       skillRuntimeService: hostServices.skillRuntimeService,
       appSettingsRepository: settingsRepository,
+      enableDeferredToolDiscovery: true,
+      toolPolicyService: toolPolicyService,
+      runtimePlatformProvider: _resolveRuntimePlatform,
       createArtifactGuidelineHandler: createArtifactGuidelineHandler,
       createArtifactHandler: publisher == null
           ? null
@@ -587,12 +597,7 @@ Future<AppRuntime> _initializeRuntime(
             remoteMcpHandlers: remoteMcpHandlers,
           )
         : chatRegistry;
-    final toolPolicyService = ToolPolicyService(
-      repository: settingsRepository,
-      isDeepWikiAvailable: deepWikiHandler?.isAvailable,
-      isDynamicToolAvailable: (toolName) async =>
-          await remoteMcpHandlersByName[toolName]?.isAvailable() ?? false,
-    );
+    final platform = _resolveRuntimePlatform();
     final toolCallService = ToolCallService(
       runtimeRegistry: runtimeRegistry,
       traceRecorder: traceRecorder,
@@ -609,6 +614,15 @@ Future<AppRuntime> _initializeRuntime(
       ),
     );
     final runChatService = ChatService(llm: llm);
+    const deferredSummaryBuilder = DeferredToolSummaryBuilder();
+    final runtimeUserContextService = container
+        .read(runtimeUserContextServiceProvider)
+        .withDeferredToolSummaryProvider(
+          (_) => deferredSummaryBuilder.buildSummary(
+            definitions: runtimeRegistry.getDefinitionsForPlatform(platform),
+            toolPolicyService: toolPolicyService,
+          ),
+        );
     final sessionContextService = SessionContextService(
       chatTurnRepository: turnRepository,
       chatEventRepository: eventRepository,
@@ -618,8 +632,7 @@ Future<AppRuntime> _initializeRuntime(
       tokenBudgetService: budget,
       summaryService: SessionSummaryService(chatService: runChatService),
       chatService: runChatService,
-      runtimeUserContextService:
-          container.read(runtimeUserContextServiceProvider),
+      runtimeUserContextService: runtimeUserContextService,
       settingsRepository: settingsRepository,
     );
     return TurnHarness(
@@ -635,9 +648,7 @@ Future<AppRuntime> _initializeRuntime(
           answerUiEngine: container.read(answerUiEngineProvider),
         ),
         answerUiDensityReader: () => container.read(answerUiDensityProvider),
-        availableTools: runtimeRegistry.getDefinitionsForPlatform(
-          _resolveRuntimePlatform(),
-        ),
+        availableTools: runtimeRegistry.getDefinitionsForPlatform(platform),
         onPlannerRuntimeStream: (entries) {
           final groupId = entries.runtimeMetadata?['streamGroupId'] as int?;
           final runId = entries.runtimeMetadata?['streamRunId'] as int?;

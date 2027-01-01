@@ -249,6 +249,12 @@ class LlmModelDiscoveryService {
         'anthropic-version': '2023-06-01',
       };
     }
+    if (_style(provider) == ApiStyle.geminiGenerateContent) {
+      return {
+        'Content-Type': 'application/json',
+        'x-goog-api-key': provider.apiKey,
+      };
+    }
     return {
       'Content-Type': 'application/json',
       'Authorization': 'Bearer ${provider.apiKey}',

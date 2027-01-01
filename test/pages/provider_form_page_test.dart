@@ -1246,15 +1246,13 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('OpenAI Responses'), findsWidgets);
-    expect(find.text('OpenAI Chat Completions'), findsOneWidget);
-    expect(find.text('Anthropic Messages'), findsOneWidget);
+    for (final label in const ['OpenAI Chat Completions', 'Anthropic Messages', 'Gemini', 'responses', 'chat_completions', 'anthropic_messages', 'gemini_generate_content']) {
+      expect(find.text(label), findsOneWidget);
+    }
     final choices = find.byType(AppChoiceTile);
-    expect(choices, findsNWidgets(3));
+    expect(choices, findsNWidgets(4));
     expect(tester.getSemantics(choices.first),
         containsSemantics(isSelected: true));
-    expect(find.text('responses'), findsOneWidget);
-    expect(find.text('chat_completions'), findsOneWidget);
-    expect(find.text('anthropic_messages'), findsOneWidget);
     expect(find.text('Responses API'), findsNothing);
     expect(find.text('Chat Completions'), findsNothing);
     expect(find.text('适合 OpenAI Responses 兼容接口。'), findsNothing);

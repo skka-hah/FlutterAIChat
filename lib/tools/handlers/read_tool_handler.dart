@@ -1,5 +1,8 @@
 import 'dart:convert';
 
+import 'package:path/path.dart' as path;
+
+import '../../models/chat/chat_attachment.dart';
 import '../../models/chat_message.dart';
 import '../../models/skill/skill_read_cursor.dart';
 import '../../models/tool/tool_argument_property.dart';
@@ -7,11 +10,13 @@ import '../../models/tool/tool_argument_schema.dart';
 import '../../models/tool/tool_definition.dart';
 import '../../models/tool/localized_tool_text.dart';
 import '../../models/tool/tool_result.dart';
+import '../../services/attachments/image_payload_normalizer.dart';
 import '../core/tool_argument_resolution.dart';
 import '../core/tool_execution_context.dart';
 import '../core/tool_handler.dart';
 
 class ReadToolHandler extends ToolHandler {
+  static const int _maxImageBytes = 8 * 1024 * 1024;
   @override
   ToolDefinition get definition => const ToolDefinition(
         name: 'Read',
@@ -188,6 +193,59 @@ class ReadToolHandler extends ToolHandler {
         errorMessage: 'stale_file_version',
       );
     }
+
+    final extImageMime = _supportedImageMimeFromPath(filePath);
+    final magicImageMime = ImagePayloadNormalizer.detectImageMimeType(bytes);
+    if (extImageMime != null && magicImageMime == extImageMime) {
+      if (bytes.length > _maxImageBytes) {
+        return ToolResult(
+          toolName: 'Read',
+          status: ToolExecutionStatus.failure,
+          summary: 'Read failed: image exceeds 8 MiB limit',
+          errorMessage: 'image_too_large',
+          data: {
+            'filePath': filePath,
+            'mimeType': extImageMime,
+            'byteSize': bytes.length,
+            'message': 'Read failed: image file exceeds the 8 MiB limit.',
+          },
+        );
+      }
+      final dimensions = ImagePayloadNormalizer.readImageDimensions(bytes);
+      guard.markRead(filePath: filePath, version: version);
+      final fileName = path.posix.basename(filePath);
+      final attachment = ChatAttachment.image(
+        localId:
+            'read_${version.sizeBytes}_${version.modifiedAtMillis}_${filePath.hashCode.toUnsigned(32).toRadixString(16)}',
+        fileName: fileName,
+        mimeType: extImageMime,
+        status: ChatAttachmentStatus.ready,
+        byteSize: bytes.length,
+        localPath: filePath,
+        providerFileRefJson: dimensions == null
+            ? null
+            : <String, dynamic>{
+                'width': dimensions.width,
+                'height': dimensions.height,
+              },
+      );
+      return ToolResult(
+        toolName: 'Read',
+        status: ToolExecutionStatus.success,
+        summary: '已读取图片：$filePath',
+        data: {
+          'filePath': filePath,
+          'message': '已读取图片：$filePath',
+          'mimeType': extImageMime,
+          'byteSize': bytes.length,
+          if (dimensions != null) 'width': dimensions.width,
+          if (dimensions != null) 'height': dimensions.height,
+          'multimodalAttachments': [attachment.toJson()],
+          'fileVersion': version.toJson(),
+        },
+      );
+    }
+
     if (_looksBinary(bytes)) {
       return const ToolResult(
         toolName: 'Read',
@@ -275,6 +333,16 @@ class ReadToolHandler extends ToolHandler {
         'fileVersion': version.toJson(),
       },
     );
+  }
+
+  String? _supportedImageMimeFromPath(String agentPath) {
+    final ext = path.posix.extension(agentPath).toLowerCase();
+    return switch (ext) {
+      '.png' => 'image/png',
+      '.jpg' || '.jpeg' => 'image/jpeg',
+      '.webp' => 'image/webp',
+      _ => null,
+    };
   }
 
   bool _looksBinary(List<int> bytes) {

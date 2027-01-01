@@ -32,6 +32,21 @@ class RawAssistantTokenEstimator {
       }
     }
 
+    // Gemini replays model parts including text, thoughts, signatures, and
+    // functionCall arguments.
+    final parts = rawJson['parts'];
+    if (parts is List) {
+      for (final part in parts.whereType<Map>()) {
+        chars += _length(part['text']) + _length(part['thoughtSignature']);
+        final functionCall = part['functionCall'];
+        if (functionCall is Map) {
+          chars += _length(functionCall['name']);
+          final args = functionCall['args'];
+          if (args is Map) chars += jsonEncode(args).length;
+        }
+      }
+    }
+
     return chars ~/ 4;
   }
 

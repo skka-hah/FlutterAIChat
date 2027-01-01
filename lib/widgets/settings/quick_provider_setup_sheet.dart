@@ -177,6 +177,7 @@ class _QuickProviderSetupPageState extends State<QuickProviderSetupPage> {
         ApiStyle.responses => 'Responses',
         ApiStyle.anthropicMessages => 'Anthropic Messages',
         ApiStyle.chatCompletions => 'Chat Completions',
+        ApiStyle.geminiGenerateContent => 'Gemini',
       };
 
   @override

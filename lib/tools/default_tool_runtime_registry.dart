@@ -4,6 +4,7 @@ import '../services/application/capabilities.dart';
 import '../services/calendar/calendar_reader_service.dart';
 import '../services/location/host_location_service.dart';
 import '../services/tool_executor.dart';
+import '../services/tool_policy_service.dart';
 import '../services/image_generation_config_resolver.dart';
 import '../services/skills/skill_runtime_service.dart';
 import '../services/vision/host_vision_service.dart';
@@ -14,6 +15,7 @@ import 'core/tool_runtime_registry.dart';
 import 'handlers/artifact_source_publisher.dart';
 import 'handlers/ask_user_question_tool_handler.dart';
 import 'handlers/assistant_task_tool_handlers.dart';
+import 'handlers/call_tool_handler.dart';
 import 'handlers/create_application_guideline_tool_handler.dart';
 import 'handlers/create_application_tool_handler.dart';
 import 'handlers/create_calendar_event_tool_handler.dart';
@@ -26,6 +28,7 @@ import 'handlers/deep_wiki_structure_tool_handler.dart';
 import 'handlers/delete_tool_handler.dart';
 import 'handlers/delegate_readonly_tool_handler.dart';
 import 'handlers/edit_tool_handler.dart';
+import 'handlers/export_document_tool_handler.dart';
 import 'handlers/extract_image_text_tool_handler.dart';
 import 'handlers/fetch_webpage_tool_handler.dart';
 import 'handlers/generate_image_tool_handler.dart';
@@ -34,6 +37,8 @@ import 'handlers/glob_tool_handler.dart';
 import 'handlers/grep_tool_handler.dart';
 import 'handlers/image_search_tool_handler.dart';
 import 'handlers/inspect_application_tool_handler.dart';
+import 'handlers/inspect_document_tool_handler.dart';
+import 'handlers/inspect_video_tool_handler.dart';
 import 'handlers/list_calendar_events_tool_handler.dart';
 import 'handlers/ls_tool_handler.dart';
 import 'handlers/read_tool_handler.dart';
@@ -42,6 +47,7 @@ import 'handlers/scan_image_code_tool_handler.dart';
 import 'handlers/search_chat_history_tool_handler.dart';
 import 'handlers/share_result_tool_handler.dart';
 import 'handlers/skill_tool_handler.dart';
+import 'handlers/tool_search_tool_handler.dart';
 import 'handlers/update_assistant_personality_tool_handler.dart';
 import 'handlers/web_search_tool_handler.dart';
 import 'handlers/write_tool_handler.dart';
@@ -75,6 +81,12 @@ ToolRuntimeRegistry buildDefaultToolRuntimeRegistry({
   UpdateAssistantPersonalityToolHandler? updateAssistantPersonalityHandler,
   CreateSkillToolHandler? createSkillHandler,
   List<ToolHandler> extraHandlers = const <ToolHandler>[],
+  InspectDocumentToolHandler? inspectDocumentHandler,
+  InspectVideoToolHandler? inspectVideoHandler,
+  ExportDocumentToolHandler? exportDocumentHandler,
+  bool enableDeferredToolDiscovery = false,
+  ToolPolicyService? toolPolicyService,
+  String Function()? runtimePlatformProvider,
 }) {
   // Omit both handlers at the registry boundary so a stale call also cannot
   // execute without a supported host, a policy source and local storage.
@@ -108,7 +120,18 @@ ToolRuntimeRegistry buildDefaultToolRuntimeRegistry({
             options: options,
           ));
 
+  late final ToolRuntimeRegistry registry;
   final builtInHandlers = [
+    if (enableDeferredToolDiscovery) ...[
+      ToolSearchToolHandler(
+        registryProvider: () => registry,
+        toolPolicyServiceProvider: () => toolPolicyService,
+        platformProvider: runtimePlatformProvider,
+      ),
+      CallToolHandler(
+        platformProvider: runtimePlatformProvider,
+      ),
+    ],
     if (delegateReadonlyHandler != null) delegateReadonlyHandler,
     if (deepWikiStructureHandler != null) deepWikiStructureHandler,
     if (createPersonalTaskHandler != null) createPersonalTaskHandler,
@@ -175,6 +198,8 @@ ToolRuntimeRegistry buildDefaultToolRuntimeRegistry({
         provider,
         apiKey,
         baseUrl,
+        List<ReferenceImageInput> referenceImages =
+            const <ReferenceImageInput>[],
       }) async {
         final providers =
             await appSettingsRepository?.getProviders() ?? const [];
@@ -203,6 +228,7 @@ ToolRuntimeRegistry buildDefaultToolRuntimeRegistry({
           provider: _resolveOptionalString(provider) ?? imageConfig.providerId,
           apiKey: apiKey ?? imageConfig.apiKey,
           baseUrl: baseUrl ?? imageConfig.baseUrl,
+          referenceImages: referenceImages,
         );
       },
       resolveRuntimeConfig: () async {
@@ -220,6 +246,9 @@ ToolRuntimeRegistry buildDefaultToolRuntimeRegistry({
     GlobToolHandler(),
     GrepToolHandler(),
     ReadToolHandler(),
+    inspectDocumentHandler ?? InspectDocumentToolHandler(),
+    inspectVideoHandler ?? InspectVideoToolHandler(),
+    exportDocumentHandler ?? ExportDocumentToolHandler(),
     DeleteToolHandler(),
     WriteToolHandler(
         applicationPublisher: supportsApps ? applicationPublisher : null),
@@ -290,13 +319,14 @@ ToolRuntimeRegistry buildDefaultToolRuntimeRegistry({
     for (final handler in extraHandlers)
       if (reservedNames.add(handler.definition.name)) handler,
   ];
-  return ToolRuntimeRegistry(
+  registry = ToolRuntimeRegistry(
     handlers: [
       ...builtInHandlers,
       ...safeRemoteMcpHandlers,
       ...safeExtraHandlers,
     ],
   );
+  return registry;
 }
 
 bool _defaultLocationPlatformSupported() =>

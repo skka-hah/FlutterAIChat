@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:ai_chat/models/mcp/remote_mcp_server.dart';
 import 'package:ai_chat/services/mcp/remote_mcp_client.dart';
@@ -502,7 +503,93 @@ void main() {
       );
       expect(called, isFalse);
     });
+
+    test(
+        'preserves bounded supported image blocks and downgrades unsupported or invalid ones',
+        () async {
+      final pngBytes = _minimalPng(320, 180);
+      final pngBase64 = base64Encode(pngBytes);
+      final server = _MockMcpServer(
+        onToolCall: (id, params) async => http.StreamedResponse(
+          Stream.value(utf8.encode(jsonEncode({
+            'jsonrpc': '2.0',
+            'id': id,
+            'result': {
+              'content': [
+                {'type': 'text', 'text': 'Captured dashboard'},
+                {'type': 'image', 'mimeType': 'image/png', 'data': pngBase64},
+                {'type': 'image', 'mimeType': 'image/jpeg', 'data': pngBase64},
+                {'type': 'image', 'mimeType': 'image/webp', 'data': pngBase64},
+                // 4th valid image exceeds the max-3 cap.
+                {'type': 'image', 'mimeType': 'image/png', 'data': pngBase64},
+                // Unsupported mime type -> downgraded to text placeholder.
+                {
+                  'type': 'image',
+                  'mimeType': 'image/svg+xml',
+                  'data': base64Encode(utf8.encode('<svg/>')),
+                },
+                // Invalid base64 -> downgraded to text placeholder.
+                {
+                  'type': 'image',
+                  'mimeType': 'image/png',
+                  'data': '%%%not-base64%%%',
+                },
+              ],
+            },
+          }))),
+          200,
+          headers: const {'content-type': 'application/json'},
+        ),
+      );
+      final client = RemoteMcpClient(
+        endpoint: Uri.parse('https://mcp.example.com/mcp'),
+        client: server.client,
+      );
+      addTearDown(client.close);
+
+      final outcome = await client.callTool(
+        toolName: 'capture_screen',
+        arguments: const {},
+        active: () async => true,
+      );
+
+      expect(outcome.isError, isFalse);
+      expect(outcome.images, hasLength(3));
+      expect(outcome.images[0].mimeType, 'image/png');
+      expect(outcome.images[0].width, 320);
+      expect(outcome.images[0].height, 180);
+      expect(outcome.images[0].dataUrl, 'data:image/png;base64,$pngBase64');
+      expect(outcome.images[1].mimeType, 'image/jpeg');
+      expect(outcome.images[2].mimeType, 'image/webp');
+      expect(outcome.omittedImageCount, 1);
+      expect(outcome.truncated, isTrue);
+      expect(outcome.content, contains('Captured dashboard'));
+      expect(outcome.content, contains('[Attached image 1: image/png (320x180)]'));
+      expect(outcome.content, contains('Additional 1 image(s) omitted'));
+      expect(
+        outcome.content,
+        contains('[Binary image content omitted: image/svg+xml]'),
+      );
+      expect(
+        outcome.content,
+        contains('[Binary image content omitted: image/png]'),
+      );
+    });
   });
+}
+
+Uint8List _minimalPng(int width, int height) {
+  final out = BytesBuilder();
+  out.add([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]);
+  final ihdrLen = ByteData(4)..setUint32(0, 13, Endian.big);
+  out.add(ihdrLen.buffer.asUint8List());
+  out.add(ascii.encode('IHDR'));
+  final dims = ByteData(8)
+    ..setUint32(0, width, Endian.big)
+    ..setUint32(4, height, Endian.big);
+  out.add(dims.buffer.asUint8List());
+  out.add([8, 2, 0, 0, 0]);
+  return out.toBytes();
 }
 
 class _MockMcpServer {

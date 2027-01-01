@@ -90,6 +90,19 @@ class CreateCalendarEventToolHandler extends ToolHandler {
         ),
         supportedPlatforms: ['android', 'ios'],
         requiresConfirmation: true,
+        deferLoading: true,
+        deferredCategory: 'calendar',
+        searchKeywords: [
+          'calendar',
+          'event',
+          'schedule',
+          'meeting',
+          'appointment',
+          '日历',
+          '日程',
+          '会议',
+          '预约',
+        ],
       );
 
   @override

@@ -1780,6 +1780,8 @@ extension on ApiStyle {
         return 'OpenAI Chat Completions';
       case ApiStyle.anthropicMessages:
         return 'Anthropic Messages';
+      case ApiStyle.geminiGenerateContent:
+        return 'Gemini';
     }
   }
 
@@ -1791,6 +1793,8 @@ extension on ApiStyle {
         return 'chat_completions';
       case ApiStyle.anthropicMessages:
         return 'anthropic_messages';
+      case ApiStyle.geminiGenerateContent:
+        return 'gemini_generate_content';
     }
   }
 }
@@ -1807,6 +1811,7 @@ class _ApiStyleSelectionSheet extends StatelessWidget {
       ApiStyle.responses,
       ApiStyle.chatCompletions,
       ApiStyle.anthropicMessages,
+      ApiStyle.geminiGenerateContent,
     ];
 
     return ListView.separated(

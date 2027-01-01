@@ -105,6 +105,18 @@ class ListCalendarEventsToolHandler extends ToolHandler {
         supportedPlatforms: ['android', 'ios'],
         isConcurrencySafe: true,
         requiresConfirmation: false,
+        deferLoading: true,
+        deferredCategory: 'calendar',
+        searchKeywords: [
+          'calendar',
+          'events',
+          'schedule',
+          'meetings',
+          'agenda',
+          '日历',
+          '日程',
+          '会议',
+        ],
       );
 
   @override

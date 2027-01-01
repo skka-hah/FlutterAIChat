@@ -13,7 +13,9 @@ import '../tools/adapters/tool_host_adapters.dart';
 import '../tools/core/tool_argument_log.dart';
 import '../tools/core/tool_argument_resolution.dart';
 import '../tools/core/tool_execution_context.dart';
+import '../tools/core/tool_handler.dart';
 import '../tools/core/tool_runtime_registry.dart';
+import '../tools/handlers/call_tool_handler.dart';
 import '../utils/logger.dart';
 import 'chat_trace_recorder.dart';
 import 'tool_call_service.dart';
@@ -64,6 +66,21 @@ class ToolOrchestratorService {
       _tag,
       'executeToolInvocation start groupId=$groupId tool=${invocation.toolName} trustTool=$trustTool rawArgs=${toolArgumentsForLog(invocation.toolName, invocation.arguments)}',
     );
+    if (invocation.toolName == CallToolHandler.toolName) {
+      return _executeDeferredToolCall(
+        groupId: groupId,
+        invocation: invocation,
+        trustTool: trustTool,
+        explicitlyConfirmed: explicitlyConfirmed,
+        turnId: turnId,
+        currentTurnEvents: currentTurnEvents,
+        sideRuntimeConfigOverride: sideRuntimeConfigOverride,
+        sideModelUnavailable: sideModelUnavailable,
+        localAgentExecution: localAgentExecution,
+        cancellation: cancellation,
+        onExecutionStarted: onExecutionStarted,
+      );
+    }
     final runtimeHandler = _runtimeRegistry?.findHandler(invocation.toolName);
     if (runtimeHandler == null) {
       Logger.w(
@@ -72,6 +89,192 @@ class ToolOrchestratorService {
       );
       return const ToolPreparationResult.noTool();
     }
+    return _executeResolvedToolInvocation(
+      groupId: groupId,
+      invocation: invocation,
+      runtimeHandler: runtimeHandler,
+      trustTool: trustTool,
+      explicitlyConfirmed: explicitlyConfirmed,
+      turnId: turnId,
+      currentTurnEvents: currentTurnEvents,
+      sideRuntimeConfigOverride: sideRuntimeConfigOverride,
+      sideModelUnavailable: sideModelUnavailable,
+      localAgentExecution: localAgentExecution,
+      cancellation: cancellation,
+      onExecutionStarted: onExecutionStarted,
+      normalizeBeforeConfirmation: false,
+    );
+  }
+
+  Future<ToolPreparationResult> _executeDeferredToolCall({
+    required int groupId,
+    required ToolInvocation invocation,
+    required bool trustTool,
+    required bool explicitlyConfirmed,
+    required String? turnId,
+    required List<ChatEvent> currentTurnEvents,
+    required LLMConfig? sideRuntimeConfigOverride,
+    required bool sideModelUnavailable,
+    required LocalAgentToolExecution? localAgentExecution,
+    required bool Function()? cancellation,
+    required ToolExecutionStartedCallback? onExecutionStarted,
+  }) async {
+    final stopped = ToolPreparationResult(
+      toolResult:
+          ToolResult.notExecutedAfterStop(toolName: invocation.toolName),
+    );
+    final callHandler = _runtimeRegistry?.findHandler(CallToolHandler.toolName);
+    if (callHandler == null) {
+      Logger.w(_tag, 'no runtime handler found for tool=call_tool');
+      return const ToolPreparationResult.noTool();
+    }
+    final callAccess =
+        await _resolveToolAccess(callHandler.definition, currentTurnEvents);
+    if (cancellation?.call() == true) return stopped;
+    if (callAccess.executionDecision == ToolPolicyDecision.blocked) {
+      return _blockedResult(
+        invocation: invocation,
+        toolDefinition: callHandler.definition,
+        toolAccess: callAccess,
+      );
+    }
+
+    final wrapperArgs = await callHandler.normalizeArguments(
+      rawArguments: invocation.arguments,
+      userMessage: invocation.summary,
+      history: const <ChatMessage>[],
+      now: DateTime.now(),
+    );
+    if (cancellation?.call() == true) return stopped;
+    if (!wrapperArgs.isValid) {
+      return _invalidArgumentsResult(
+        invocation: invocation,
+        toolAccess: callAccess,
+        resolution: wrapperArgs,
+        turnId: turnId,
+        includeErrorContextMessage: true,
+      );
+    }
+
+    final targetName = wrapperArgs.normalizedArguments['name'] as String;
+    final rawTargetArgs = wrapperArgs.normalizedArguments['arguments'];
+    final targetArgs = rawTargetArgs is Map<String, dynamic>
+        ? rawTargetArgs
+        : const <String, dynamic>{};
+
+    final targetHandler = _runtimeRegistry?.findHandler(targetName);
+    final platform = callHandler is CallToolHandler
+        ? callHandler.platformProvider?.call()
+        : null;
+    final platformAllowed = platform == null ||
+        (targetHandler?.definition.supportedPlatforms.contains(platform) ??
+            false);
+    if (targetHandler == null || !platformAllowed) {
+      Logger.w(
+        _tag,
+        'call_tool target not found or unsupported tool=$targetName platform=$platform',
+      );
+      final failureResult = _attachToolAccess(
+        ToolResult(
+          toolName: CallToolHandler.toolName,
+          status: ToolExecutionStatus.failure,
+          summary: '未找到指定工具：$targetName',
+          errorMessage: 'deferred_tool_not_found',
+          data: {
+            'reason': 'deferred_tool_not_found',
+            'targetToolName': targetName,
+            'message':
+                'Tool "$targetName" is not available. Use tool_search to inspect available tools.',
+          },
+        ),
+        callAccess,
+      );
+      return ToolPreparationResult(
+        toolInvocation: invocation.copyWith(
+          status: ToolInvocationStatus.cancelled,
+          summary: '未找到指定工具：$targetName',
+          requiresConfirmation: false,
+        ),
+        toolAccess: callAccess,
+        toolResult: failureResult,
+        executionStarted: false,
+      );
+    }
+
+    if (targetHandler.definition.resolvedRuntimeKind ==
+        ToolRuntimeKind.userInteraction) {
+      Logger.w(
+        _tag,
+        'call_tool refused userInteraction target tool=$targetName',
+      );
+      final failureResult = _attachToolAccess(
+        ToolResult(
+          toolName: CallToolHandler.toolName,
+          status: ToolExecutionStatus.failure,
+          summary: '不能通过 call_tool 调用交互工具：${targetHandler.definition.title}',
+          errorMessage: 'deferred_tool_not_callable',
+          data: {
+            'reason': 'deferred_tool_not_callable',
+            'targetToolName': targetName,
+            'message':
+                'Interactive tool "$targetName" cannot be invoked through call_tool.',
+          },
+        ),
+        callAccess,
+      );
+      return ToolPreparationResult(
+        toolInvocation: invocation.copyWith(
+          status: ToolInvocationStatus.cancelled,
+          summary: '不能通过 call_tool 调用交互工具：${targetHandler.definition.title}',
+          requiresConfirmation: false,
+        ),
+        toolAccess: callAccess,
+        toolResult: failureResult,
+        executionStarted: false,
+      );
+    }
+
+    final unwrappedInvocation = invocation.copyWith(
+      toolName: targetHandler.definition.name,
+      arguments: targetArgs,
+      summary: '正在执行工具：${targetHandler.definition.title}',
+    );
+    return _executeResolvedToolInvocation(
+      groupId: groupId,
+      invocation: unwrappedInvocation,
+      runtimeHandler: targetHandler,
+      trustTool: trustTool,
+      explicitlyConfirmed: explicitlyConfirmed,
+      turnId: turnId,
+      currentTurnEvents: currentTurnEvents,
+      sideRuntimeConfigOverride: sideRuntimeConfigOverride,
+      sideModelUnavailable: sideModelUnavailable,
+      localAgentExecution: localAgentExecution,
+      cancellation: cancellation,
+      onExecutionStarted: onExecutionStarted,
+      normalizeBeforeConfirmation: true,
+    );
+  }
+
+  Future<ToolPreparationResult> _executeResolvedToolInvocation({
+    required int groupId,
+    required ToolInvocation invocation,
+    required ToolHandler runtimeHandler,
+    required bool trustTool,
+    required bool explicitlyConfirmed,
+    required String? turnId,
+    required List<ChatEvent> currentTurnEvents,
+    required LLMConfig? sideRuntimeConfigOverride,
+    required bool sideModelUnavailable,
+    required LocalAgentToolExecution? localAgentExecution,
+    required bool Function()? cancellation,
+    required ToolExecutionStartedCallback? onExecutionStarted,
+    required bool normalizeBeforeConfirmation,
+  }) async {
+    final stopped = ToolPreparationResult(
+      toolResult:
+          ToolResult.notExecutedAfterStop(toolName: invocation.toolName),
+    );
     final toolDefinition = runtimeHandler.definition;
     final bindApproval = toolDefinition.bindsApprovalTarget;
     if (trustTool && !bindApproval) {
@@ -88,39 +291,19 @@ class ToolOrchestratorService {
     final toolAccess =
         await _resolveToolAccess(toolDefinition, currentTurnEvents);
     if (cancellation?.call() == true) return stopped;
-    if (!bindApproval &&
+    if (toolAccess.executionDecision == ToolPolicyDecision.blocked) {
+      return _blockedResult(
+        invocation: invocation,
+        toolDefinition: toolDefinition,
+        toolAccess: toolAccess,
+      );
+    }
+    if (!normalizeBeforeConfirmation &&
+        !bindApproval &&
         !alreadyConfirmed &&
         toolAccess.executionDecision ==
             ToolPolicyDecision.requireConfirmation) {
       return _pendingConfirmation(invocation, toolAccess);
-    }
-    if (toolAccess.executionDecision == ToolPolicyDecision.blocked) {
-      Logger.w(
-        _tag,
-        'tool execution blocked by policy tool=${invocation.toolName}',
-      );
-      final failureResult = _attachToolAccess(
-        ToolResult(
-          toolName: invocation.toolName,
-          status: ToolExecutionStatus.failure,
-          summary: '工具执行被策略阻止',
-          errorMessage: 'tool_blocked',
-          data: {
-            'reason': 'tool_blocked',
-          },
-        ),
-        toolAccess,
-      );
-      return ToolPreparationResult(
-        toolInvocation: invocation.copyWith(
-          status: ToolInvocationStatus.cancelled,
-          summary: '工具执行已阻止：${toolDefinition.title}',
-          requiresConfirmation: false,
-        ),
-        toolAccess: toolAccess,
-        toolResult: failureResult,
-        executionStarted: false,
-      );
     }
     if (toolDefinition.requiresBoundApproval &&
         invocation.status == ToolInvocationStatus.awaitingConfirmation &&
@@ -138,51 +321,28 @@ class ToolOrchestratorService {
           );
     if (cancellation?.call() == true) return stopped;
     if (!normalizedArguments.isValid) {
-      final failureResult = _attachToolAccess(
-        ToolResult(
-          toolName: invocation.toolName,
-          status: ToolExecutionStatus.failure,
-          summary: normalizedArguments.errorSummary ?? '工具执行失败：参数无效',
-          errorMessage: normalizedArguments.errorCode ?? 'invalid_arguments',
-          data: {
-            'reason': normalizedArguments.errorCode ?? 'invalid_arguments',
-            if (const {
-                  'create_application',
-                  'create_application__guideline',
-                  'create_visualization',
-                  'create_visualization__guideline',
-                  'inspect_application',
-                }.contains(invocation.toolName) &&
-                normalizedArguments.errorContextText != null)
-              'message': normalizedArguments.errorContextText,
-          },
-        ),
-        toolAccess,
-      );
-      Logger.w(
-        _tag,
-        'tool argument validation failed tool=${invocation.toolName} error=${normalizedArguments.errorCode ?? 'invalid_arguments'} rawArgs=${toolArgumentsForLog(invocation.toolName, invocation.arguments)}',
-      );
-      _recordTrace(
-        turnId: turnId,
-        stage: ChatTraceStage.toolExecuteDone,
-        status: ChatTraceStatus.failure,
-        summary: '工具参数校验失败',
-        data: {
-          'toolName': invocation.toolName,
-          'resultStatus': failureResult.status.name,
-          'errorCode': failureResult.errorMessage,
-        },
-      );
-      return ToolPreparationResult(
-        toolInvocation: invocation.copyWith(
-          status: ToolInvocationStatus.cancelled,
-          summary: normalizedArguments.errorSummary ?? '工具执行失败：参数无效',
-          requiresConfirmation: false,
-        ),
+      return _invalidArgumentsResult(
+        invocation: invocation,
         toolAccess: toolAccess,
-        toolResult: failureResult,
-        executionStarted: false,
+        resolution: normalizedArguments,
+        turnId: turnId,
+        includeErrorContextMessage: const {
+          'create_application',
+          'create_application__guideline',
+          'create_visualization',
+          'create_visualization__guideline',
+          'inspect_application',
+        }.contains(invocation.toolName),
+      );
+    }
+    if (normalizeBeforeConfirmation &&
+        !bindApproval &&
+        !alreadyConfirmed &&
+        toolAccess.executionDecision ==
+            ToolPolicyDecision.requireConfirmation) {
+      return _pendingConfirmation(
+        invocation.copyWith(arguments: normalizedArguments.normalizedArguments),
+        toolAccess,
       );
     }
     final resolvedWorkspace =
@@ -242,6 +402,9 @@ class ToolOrchestratorService {
     }
 
     final runningInvocation = invocation.copyWith(
+      arguments: normalizeBeforeConfirmation
+          ? normalizedArguments.normalizedArguments
+          : invocation.arguments,
       status: ToolInvocationStatus.running,
       summary: '正在执行工具：${toolDefinition.title}',
       requiresConfirmation: false,
@@ -286,6 +449,88 @@ class ToolOrchestratorService {
       toolAccess: toolAccess,
       toolResult: toolResult,
       executionStarted: onExecutionStarted != null,
+    );
+  }
+
+  ToolPreparationResult _blockedResult({
+    required ToolInvocation invocation,
+    required ToolDefinition toolDefinition,
+    required ToolAccessSnapshot toolAccess,
+  }) {
+    Logger.w(
+      _tag,
+      'tool execution blocked by policy tool=${invocation.toolName}',
+    );
+    final failureResult = _attachToolAccess(
+      ToolResult(
+        toolName: invocation.toolName,
+        status: ToolExecutionStatus.failure,
+        summary: '工具执行被策略阻止',
+        errorMessage: 'tool_blocked',
+        data: const {
+          'reason': 'tool_blocked',
+        },
+      ),
+      toolAccess,
+    );
+    return ToolPreparationResult(
+      toolInvocation: invocation.copyWith(
+        status: ToolInvocationStatus.cancelled,
+        summary: '工具执行已阻止：${toolDefinition.title}',
+        requiresConfirmation: false,
+      ),
+      toolAccess: toolAccess,
+      toolResult: failureResult,
+      executionStarted: false,
+    );
+  }
+
+  ToolPreparationResult _invalidArgumentsResult({
+    required ToolInvocation invocation,
+    required ToolAccessSnapshot toolAccess,
+    required ToolArgumentResolution resolution,
+    required String? turnId,
+    required bool includeErrorContextMessage,
+  }) {
+    final failureResult = _attachToolAccess(
+      ToolResult(
+        toolName: invocation.toolName,
+        status: ToolExecutionStatus.failure,
+        summary: resolution.errorSummary ?? '工具执行失败：参数无效',
+        errorMessage: resolution.errorCode ?? 'invalid_arguments',
+        data: {
+          'reason': resolution.errorCode ?? 'invalid_arguments',
+          if (includeErrorContextMessage &&
+              resolution.errorContextText != null)
+            'message': resolution.errorContextText,
+        },
+      ),
+      toolAccess,
+    );
+    Logger.w(
+      _tag,
+      'tool argument validation failed tool=${invocation.toolName} error=${resolution.errorCode ?? 'invalid_arguments'} rawArgs=${toolArgumentsForLog(invocation.toolName, invocation.arguments)}',
+    );
+    _recordTrace(
+      turnId: turnId,
+      stage: ChatTraceStage.toolExecuteDone,
+      status: ChatTraceStatus.failure,
+      summary: '工具参数校验失败',
+      data: {
+        'toolName': invocation.toolName,
+        'resultStatus': failureResult.status.name,
+        'errorCode': failureResult.errorMessage,
+      },
+    );
+    return ToolPreparationResult(
+      toolInvocation: invocation.copyWith(
+        status: ToolInvocationStatus.cancelled,
+        summary: resolution.errorSummary ?? '工具执行失败：参数无效',
+        requiresConfirmation: false,
+      ),
+      toolAccess: toolAccess,
+      toolResult: failureResult,
+      executionStarted: false,
     );
   }
 
