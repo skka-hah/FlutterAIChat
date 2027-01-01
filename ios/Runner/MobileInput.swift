@@ -124,6 +124,14 @@ final class MobileInput: NSObject, UIDocumentPickerDelegate {
         if !value.isEmpty { text += "[\(index+1)]\n" + value + "\n" }
         if text.utf16.count > characterLimit { truncated = true; break }
       }
+      if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+        // Only render PDFs that passed document parsing and copy-permission checks.
+        let scan = ScannedPdfText.extract(pdf: pdf, maxText: characterLimit)
+        if scan.status == .protectedDocument {
+          throw CocoaError(.fileReadCorruptFile)
+        }
+        return ["name": name, "size": data.count, "pdfText": scan.text, "truncated": scan.truncated]
+      }
       return ["name": name, "size": data.count, "pdfText": String(text.prefix(characterLimit)), "truncated": truncated]
     }
     return ["name": name, "bytes": FlutterStandardTypedData(bytes: data)]

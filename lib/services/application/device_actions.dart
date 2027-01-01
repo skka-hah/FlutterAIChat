@@ -8,20 +8,25 @@ import 'package:image_picker/image_picker.dart';
 import 'package:path/path.dart' as p;
 import 'package:share_plus/share_plus.dart';
 
+import '../vision/host_vision_service.dart';
 import 'capabilities.dart';
 
 /// Device operations for one open application, after the host has authorized
 /// each request. Photo IDs only resolve inside this instance.
 class DeviceActions {
-  DeviceActions({ImagePicker? picker}) : _picker = picker ?? ImagePicker();
+  DeviceActions({
+    ImagePicker? picker,
+    HostVisionService? visionService,
+  })  : _picker = picker ?? ImagePicker(),
+        _visionService = visionService ?? HostVisionService();
 
-  static const _vision = MethodChannel('ai_chat/application_vision');
   // Clipboard.setData uses an optional platform channel that silently ignores
   // missing methods. Require a native acknowledgement without reading back.
   static final _clipboard = MethodChannel(
       SystemChannels.platform.name, SystemChannels.platform.codec);
-  static const _maxBytes = 16 * 1024 * 1024;
+  static const _maxBytes = HostVisionService.maxImageBytes;
   final ImagePicker _picker;
+  final HostVisionService _visionService;
   final _random = Random.secure();
   final _images = <String, Uint8List>{};
   bool _disposed = false;
@@ -40,6 +45,17 @@ class DeviceActions {
     try {
       final result = await _perform(method, args);
       return _disposed ? null : result;
+    } on HostVisionException catch (error) {
+      final code = switch (error.code) {
+        HostVisionErrorCode.invalidArgument ||
+        HostVisionErrorCode.tooLarge =>
+          'invalid_argument',
+        HostVisionErrorCode.notFound => 'not_found',
+        HostVisionErrorCode.unavailable => 'unavailable',
+        HostVisionErrorCode.busy => 'busy',
+        HostVisionErrorCode.failed => 'failed',
+      };
+      throw PlatformException(code: code);
     } on MissingPluginException {
       throw PlatformException(code: 'unavailable');
     } on PlatformException catch (error) {
@@ -91,11 +107,8 @@ class DeviceActions {
         if (args.length != 1 || image == null) {
           throw PlatformException(code: 'invalid_argument');
         }
-        final lines = await _vision.invokeListMethod<String>(method, image);
-        if (lines == null || lines.isEmpty) {
-          throw PlatformException(code: 'not_found');
-        }
-        return {'text': lines.join('\n'), 'lines': lines};
+        final ocrResult = await _visionService.recognizeText(image);
+        return {'text': ocrResult.text, 'lines': ocrResult.lines};
       case 'scan.code':
         final source = switch (args['source']) {
           null when args.isEmpty => ImageSource.camera,
@@ -105,12 +118,8 @@ class DeviceActions {
         };
         final image = await _pick(source);
         if (image == null || _disposed) return null;
-        final code =
-            await _vision.invokeMapMethod<String, String>(method, image);
-        if (code case {'value': final value, 'format': final format}) {
-          return {'value': value, 'format': format};
-        }
-        throw PlatformException(code: 'failed');
+        final code = await _visionService.scanCode(image);
+        return {'value': code.value, 'format': code.format};
       case 'haptics.tap':
         if (args.isNotEmpty) throw PlatformException(code: 'invalid_argument');
         await HapticFeedback.lightImpact();
