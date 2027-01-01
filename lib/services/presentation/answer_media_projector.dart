@@ -1,6 +1,7 @@
 import 'package:answer_ui/answer_ui.dart';
 import 'package:markdown/markdown.dart' as md;
 
+import '../../models/chat/answer_geo.dart';
 import '../../models/chat/answer_media.dart';
 import '../../models/chat/answer_ui_fence_syntax.dart';
 import '../../models/chat/assistant_turn_block.dart';
@@ -9,6 +10,7 @@ import '../../models/response/message_content_type.dart';
 import '../../models/tool/tool_result.dart';
 import '../answer_ui/host_answer_ui_engine.dart';
 import '../web_search_images.dart';
+import 'geo_receipt_projector.dart';
 
 /// Positions media in answers using the loaded local tool receipts as evidence.
 class AnswerMediaProjector {
@@ -110,7 +112,8 @@ class AnswerMediaProjector {
           data?['status'] != ToolExecutionStatus.success.name ||
           toolName is! String ||
           (toolName != 'create_visualization' &&
-              !providesWebPhotos(toolName)) ||
+              !providesWebPhotos(toolName) &&
+              !GeoReceiptProjector.isGeoReceiptTool(toolName)) ||
           agentTurn is! int ||
           agentTurn <= 0) {
         continue;
@@ -173,8 +176,10 @@ class AnswerMediaProjector {
       }
     }
     final resolvedById = <String, ResolvedAnswerMedia>{};
+    var resolvedGeo = ResolvedAnswerGeo.empty;
     if (hasAnswerUi) {
       resolvedById.addAll(photos);
+      resolvedGeo = GeoReceiptProjector.projectFromReceipts(earlier);
       final embeddedVizIds = _extractEmbeddedVisualizationIds(
         text,
         fenceTag: _answerUiEngine.fenceTag,
@@ -191,13 +196,16 @@ class AnswerMediaProjector {
         resolvedById[id] = visualization;
       }
     }
-    if (resolved.isEmpty && resolvedById.isEmpty) return block;
+    if (resolved.isEmpty && resolvedById.isEmpty && resolvedGeo.isEmpty) {
+      return block;
+    }
     return block.copyWith(
       answerMediaByLine:
           resolved.isEmpty ? block.answerMediaByLine : Map.unmodifiable(resolved),
       answerMediaById: resolvedById.isEmpty
           ? block.answerMediaById
           : Map.unmodifiable(resolvedById),
+      answerGeo: resolvedGeo.isEmpty ? block.answerGeo : resolvedGeo,
     );
   }
 

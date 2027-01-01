@@ -1,6 +1,7 @@
 import 'package:ai_chat/models/interaction/ask_user_question_request.dart';
 import 'package:ai_chat/models/interaction/ask_user_question_response.dart';
 import 'package:ai_chat/models/artifact/artifact_turn_projection.dart';
+import 'package:ai_chat/models/chat/answer_geo.dart';
 import 'package:ai_chat/models/chat/answer_media.dart';
 import 'package:ai_chat/models/chat/tool_workflow_step.dart';
 import 'package:ai_chat/models/tool/tool_result.dart';
@@ -82,6 +83,9 @@ class AssistantTurnBlock {
   /// Same-turn verified photos and visualizations indexed by exact ID for Answer UI blocks.
   final Map<String, ResolvedAnswerMedia> answerMediaById;
 
+  /// Same-turn verified places and routes extracted from local tool receipts.
+  final ResolvedAnswerGeo answerGeo;
+
   /// Typed ask-user-question request projection for active prompt rendering.
   final AskUserQuestionRequest? askUserQuestionRequest;
 
@@ -106,6 +110,7 @@ class AssistantTurnBlock {
     this.artifactProjection,
     this.answerMediaByLine = const {},
     this.answerMediaById = const {},
+    this.answerGeo = ResolvedAnswerGeo.empty,
     this.askUserQuestionRequest,
     this.askUserQuestionResponse,
   });
@@ -128,6 +133,7 @@ class AssistantTurnBlock {
     ArtifactTurnProjection? artifactProjection,
     Map<int, ResolvedAnswerMedia>? answerMediaByLine,
     Map<String, ResolvedAnswerMedia>? answerMediaById,
+    ResolvedAnswerGeo? answerGeo,
     AskUserQuestionRequest? askUserQuestionRequest,
     AskUserQuestionResponse? askUserQuestionResponse,
   }) {
@@ -149,6 +155,7 @@ class AssistantTurnBlock {
       artifactProjection: artifactProjection ?? this.artifactProjection,
       answerMediaByLine: answerMediaByLine ?? this.answerMediaByLine,
       answerMediaById: answerMediaById ?? this.answerMediaById,
+      answerGeo: answerGeo ?? this.answerGeo,
       askUserQuestionRequest:
           askUserQuestionRequest ?? this.askUserQuestionRequest,
       askUserQuestionResponse:

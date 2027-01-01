@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:ai_chat/models/chat/answer_geo.dart';
 import 'package:ai_chat/models/chat/answer_media.dart';
 import 'package:ai_chat/models/debug/streaming_trace_snapshot.dart';
 import 'package:ai_chat/providers/streaming_trace_providers.dart';
@@ -73,6 +74,9 @@ class FinalResponseBlock extends ConsumerStatefulWidget {
   /// Turn-verified photos and visualizations indexed by exact ID for Answer UI blocks.
   final Map<String, ResolvedAnswerMedia>? answerMediaById;
 
+  /// Turn-verified geographic places and routes resolved from local tool receipts.
+  final ResolvedAnswerGeo? answerGeo;
+
   /// Explicitly inserts text from an interactive Answer UI control into the draft.
   final ValueChanged<String>? onInsertDraft;
 
@@ -109,6 +113,7 @@ class FinalResponseBlock extends ConsumerStatefulWidget {
     this.references,
     this.answerMediaByLine,
     this.answerMediaById,
+    this.answerGeo,
     this.onInsertDraft,
     this.onOpenLocalLink,
     this.isStreaming = false,
@@ -300,6 +305,11 @@ class _FinalResponseBlockState extends ConsumerState<FinalResponseBlock>
               components: widget.components,
               mediaByLine: widget.answerMediaByLine,
               mediaById: widget.answerMediaById,
+              geoResolver: widget.isError ||
+                      widget.answerGeo == null ||
+                      widget.answerGeo!.isEmpty
+                  ? null
+                  : HostAnswerUiGeoPort(widget.answerGeo!),
               engine: _resolveEngine(watch: false),
             )
           : widget.text;
@@ -412,19 +422,24 @@ class _FinalResponseBlockState extends ConsumerState<FinalResponseBlock>
           sessionStore: _answerUiSessions,
           visualizationClaimRegistry: _visualizationClaimRegistry,
           onInsertDraft: widget.onInsertDraft,
-          child: AnswerMediaScope(
-            byLine: widget.isError
-                ? const {}
-                : (widget.answerMediaByLine ?? const {}),
-            byId: widget.isError
-                ? const {}
-                : (widget.answerMediaById ?? const {}),
-            child: FlutterMarkdownImpl(
-              key: _markdownKey,
-              data: widget.text,
-              components: allowComponents,
-              answerMedia: !widget.isError && widget.answerMediaByLine != null,
-              onOpenLocalLink: widget.isError ? null : widget.onOpenLocalLink,
+          child: AnswerGeoScope(
+            geo: widget.isError
+                ? ResolvedAnswerGeo.empty
+                : (widget.answerGeo ?? ResolvedAnswerGeo.empty),
+            child: AnswerMediaScope(
+              byLine: widget.isError
+                  ? const {}
+                  : (widget.answerMediaByLine ?? const {}),
+              byId: widget.isError
+                  ? const {}
+                  : (widget.answerMediaById ?? const {}),
+              child: FlutterMarkdownImpl(
+                key: _markdownKey,
+                data: widget.text,
+                components: allowComponents,
+                answerMedia: !widget.isError && widget.answerMediaByLine != null,
+                onOpenLocalLink: widget.isError ? null : widget.onOpenLocalLink,
+              ),
             ),
           ),
         ),

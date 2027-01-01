@@ -1,3 +1,4 @@
+import 'package:ai_chat/models/chat/answer_geo.dart';
 import 'package:ai_chat/models/chat/answer_media.dart';
 import 'package:ai_chat/theme/app_control_style.dart';
 import 'package:ai_chat/theme/app_motion.dart';
@@ -31,6 +32,25 @@ class AnswerMediaScope extends InheritedWidget {
   @override
   bool updateShouldNotify(AnswerMediaScope oldWidget) =>
       !mapEquals(byLine, oldWidget.byLine) || !mapEquals(byId, oldWidget.byId);
+}
+
+/// Turn-verified geographic places and routes resolved for the current answer.
+class AnswerGeoScope extends InheritedWidget {
+  const AnswerGeoScope({
+    super.key,
+    required this.geo,
+    required super.child,
+  });
+
+  final ResolvedAnswerGeo geo;
+
+  static ResolvedAnswerGeo? maybeOf(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<AnswerGeoScope>()?.geo;
+
+  @override
+  bool updateShouldNotify(AnswerGeoScope oldWidget) =>
+      !mapEquals(geo.placesById, oldWidget.geo.placesById) ||
+      !mapEquals(geo.routesById, oldWidget.geo.routesById);
 }
 
 /// Makes a parsed media fence a reading block in the Markdown body.

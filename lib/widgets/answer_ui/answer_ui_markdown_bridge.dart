@@ -7,6 +7,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:markdown/markdown.dart' as md;
 
+import '../../models/chat/answer_geo.dart';
 import '../../models/chat/answer_math_block_syntax.dart';
 import '../../models/chat/answer_media.dart';
 import '../../models/chat/answer_ui_fence_syntax.dart';
@@ -130,6 +131,7 @@ class AnswerUiPhase extends InheritedWidget {
     this.visualizationClaims,
     this.visualizationClaimRegistry,
     this.onInsertDraft,
+    this.actionPort,
     required super.child,
   });
 
@@ -140,6 +142,7 @@ class AnswerUiPhase extends InheritedWidget {
   final Map<String, String>? visualizationClaims;
   final AnswerUiVisualizationClaimRegistry? visualizationClaimRegistry;
   final ValueChanged<String>? onInsertDraft;
+  final AnswerUiActionPort? actionPort;
 
   @override
   bool updateShouldNotify(AnswerUiPhase oldWidget) =>
@@ -149,7 +152,8 @@ class AnswerUiPhase extends InheritedWidget {
       sessionStore != oldWidget.sessionStore ||
       visualizationClaims != oldWidget.visualizationClaims ||
       visualizationClaimRegistry != oldWidget.visualizationClaimRegistry ||
-      onInsertDraft != oldWidget.onInsertDraft;
+      onInsertDraft != oldWidget.onInsertDraft ||
+      actionPort != oldWidget.actionPort;
 }
 
 /// Shared indicator for a streamed `answer-media` fence still awaiting closure.
@@ -270,6 +274,9 @@ class _AnswerUiSlotState extends State<_AnswerUiSlot> {
     final phase = context.dependOnInheritedWidgetOfExactType<AnswerUiPhase>();
     final mediaScope =
         context.dependOnInheritedWidgetOfExactType<AnswerMediaScope>();
+    final geoScope =
+        context.dependOnInheritedWidgetOfExactType<AnswerGeoScope>();
+    final resolvedGeo = geoScope?.geo ?? ResolvedAnswerGeo.empty;
     final isStreaming = (phase?.streaming ?? false) && !widget.fenceClosed;
     final activeEngine = phase?.engine ?? widget.engine;
     final blockKey = '${phase?.answerId ?? ''}:${widget.absoluteLine}';
@@ -292,7 +299,10 @@ class _AnswerUiSlotState extends State<_AnswerUiSlot> {
           claimedInCurrentBuild: claimedInThisBuild,
           onVisualizationBlocked: () => _hasBlockedVisualization = true,
         ),
-        actions: HostAnswerUiActionPort(onInsertDraft: phase?.onInsertDraft),
+        geoResolver:
+            resolvedGeo.isEmpty ? null : HostAnswerUiGeoPort(resolvedGeo),
+        actions: phase?.actionPort ??
+            HostAnswerUiActionPort(onInsertDraft: phase?.onInsertDraft),
         markdownBuilder: widget.markdown,
         sessionStore: phase?.sessionStore,
       ),
@@ -385,6 +395,21 @@ class HostAnswerUiMediaPort implements AnswerUiMediaPort {
       ),
     );
   }
+}
+
+/// Bridges turn-verified geographic receipts into [AnswerUiGeoPort].
+class HostAnswerUiGeoPort implements AnswerUiGeoPort {
+  const HostAnswerUiGeoPort(this._geo);
+
+  final ResolvedAnswerGeo _geo;
+
+  @override
+  AnswerUiPlaceAsset? resolvePlace(String placeId) =>
+      _geo.resolvePlace(placeId);
+
+  @override
+  AnswerUiRouteAsset? resolveRoute(String routeId) =>
+      _geo.resolveRoute(routeId);
 }
 
 /// Port 5: Handles explicit user actions from Answer UI blocks safely.
@@ -793,6 +818,7 @@ String readableAnswer(
   bool components = true,
   Map<int, ResolvedAnswerMedia>? mediaByLine,
   Map<String, ResolvedAnswerMedia>? mediaById,
+  AnswerUiGeoResolver? geoResolver,
   AnswerUiEngine? engine,
 }) {
   final activeEngine = engine ?? defaultHostAnswerUiEngine;
@@ -827,7 +853,11 @@ String readableAnswer(
             closed ? AnswerMediaReference.parse(source) : null,
             closed ? (mediaByLine?[start]) : null,
           )
-        : activeEngine.projectReadableText(source, media: mediaPort);
+        : activeEngine.projectReadableText(
+            source,
+            media: mediaPort,
+            geo: geoResolver,
+          );
     lines.replaceRange(start, start + length, [description]);
     changed = true;
   }
