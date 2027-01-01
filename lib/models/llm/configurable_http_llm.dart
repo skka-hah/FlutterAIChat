@@ -629,9 +629,20 @@ class ConfigurableHttpLLM implements BaseLLM, RuntimeConfigurableBaseLlm {
           cacheUsage: LlmUsageExtractor.extract(fallbackJson),
         );
         final adapter = _adapterFor(apiStyle);
-        return _StreamingPlannerAttemptResult.completed(
-          adapter.parseDecision(fallbackJson),
-        );
+        final decision = adapter.parseDecision(fallbackJson);
+        final rawAssistantMessage = decision == null
+            ? null
+            : adapter.extractRawAssistantMessage(fallbackJson);
+        final decisionWithRaw =
+            (decision == null || rawAssistantMessage == null)
+                ? decision
+                : decision.copyWith(
+                    providerState: {
+                      ...decision.providerState,
+                      'raw_assistant_message': rawAssistantMessage,
+                    },
+                  );
+        return _StreamingPlannerAttemptResult.completed(decisionWithRaw);
       }
 
       final accumulator = StreamingDecisionAccumulator();
@@ -656,7 +667,7 @@ class ConfigurableHttpLLM implements BaseLLM, RuntimeConfigurableBaseLlm {
           if (metadata != null && metadata.containsKey('_usage')) {
             final usageMap = metadata['_usage'] as Map<String, dynamic>?;
             if (usageMap != null) {
-              streamUsage = LlmCacheUsage(
+              final nextUsage = LlmCacheUsage(
                 inputTokens: usageMap['input_tokens'] as int? ??
                     usageMap['inputTokens'] as int?,
                 outputTokens: usageMap['output_tokens'] as int? ??
@@ -669,8 +680,12 @@ class ConfigurableHttpLLM implements BaseLLM, RuntimeConfigurableBaseLlm {
                 cacheWriteInputTokens:
                     usageMap['cache_creation_input_tokens'] as int? ??
                         usageMap['cacheWriteInputTokens'] as int?,
+                cacheMissInputTokens:
+                    usageMap['prompt_cache_miss_tokens'] as int? ??
+                        usageMap['cacheMissInputTokens'] as int?,
                 rawUsage: usageMap,
               );
+              streamUsage = _mergeCacheUsage(streamUsage, nextUsage);
             }
           }
         },
@@ -692,7 +707,7 @@ class ConfigurableHttpLLM implements BaseLLM, RuntimeConfigurableBaseLlm {
         payloadBytes: _payloadBytes(streamingPayload),
         firstChunkMs:
             firstChunkAt?.difference(traceContext.startedAt).inMilliseconds,
-        cacheUsage: streamUsage ?? execution.cacheUsage,
+        cacheUsage: _mergeCacheUsage(execution.cacheUsage, streamUsage),
       );
       final debugSnapshot = accumulator.debugSnapshot();
       Logger.i(
@@ -813,16 +828,18 @@ class ConfigurableHttpLLM implements BaseLLM, RuntimeConfigurableBaseLlm {
           },
         );
         logChunkProgress('idle-timeout snapshot');
-        sink.addError(
-          LlmTimeoutException(
-            kind: LlmFailureKind.streamInterrupted,
-            phase: LlmRequestPhase.streaming,
-            message: 'planner stream idle timeout after '
-                '${_plannerStreamIdleTimeout.inMilliseconds}ms',
-            duration: _plannerStreamIdleTimeout,
-            hasReceivedContent: chunkCount > 0,
-          ),
+        final timeoutError = LlmTimeoutException(
+          kind: LlmFailureKind.streamInterrupted,
+          phase: LlmRequestPhase.streaming,
+          message: 'planner stream idle timeout after '
+              '${_plannerStreamIdleTimeout.inMilliseconds}ms',
+          duration: _plannerStreamIdleTimeout,
+          hasReceivedContent: chunkCount > 0,
         );
+        if (!finished && !stalled.isCompleted) {
+          stalled.completeError(timeoutError);
+        }
+        sink.close();
       },
     );
     final iterator = StreamIterator(eventsWithTimeout);
@@ -1231,15 +1248,22 @@ class ConfigurableHttpLLM implements BaseLLM, RuntimeConfigurableBaseLlm {
       messages: messages,
     );
     // Side-model tasks (summary / webpage processing) have no provider
-    // round-trip history — every message is our-side synthetic. Wrap as
-    // SyntheticCarrier and use the unified carrier-based payload builder.
+    // round-trip history — every message is our-side synthetic. Preserve
+    // speaker attribution when assistant turns are present instead of
+    // flattening them into unlabeled user turns.
+    final hasAssistantMessage =
+        messages.any((m) => m.role == MessageRole.assistant);
     final sideCarriers = <PlannerContextCarrier>[
       for (final m in messages)
         if (m.text.trim().isNotEmpty)
           switch (m.role) {
             MessageRole.system => SyntheticCarrier.system(m.text),
-            MessageRole.user => SyntheticCarrier.user(m.text),
-            MessageRole.assistant => SyntheticCarrier.user(m.text),
+            MessageRole.user => SyntheticCarrier.user(
+                hasAssistantMessage ? 'User: ${m.text}' : m.text,
+              ),
+            MessageRole.assistant => SyntheticCarrier.user(
+                'Assistant: ${m.text}',
+              ),
           },
     ];
     final payload = adapter.buildPlannerPayloadFromCarriers(
@@ -1441,6 +1465,29 @@ class ConfigurableHttpLLM implements BaseLLM, RuntimeConfigurableBaseLlm {
       return tripled;
     }
     return _defaultPlannerStreamProgressTimeout;
+  }
+
+  LlmCacheUsage? _mergeCacheUsage(
+    LlmCacheUsage? base,
+    LlmCacheUsage? overlay,
+  ) {
+    if (base == null) return overlay;
+    if (overlay == null) return base;
+    return LlmCacheUsage(
+      inputTokens: overlay.inputTokens ?? base.inputTokens,
+      outputTokens: overlay.outputTokens ?? base.outputTokens,
+      cachedInputTokens: overlay.cachedInputTokens ?? base.cachedInputTokens,
+      cacheReadInputTokens:
+          overlay.cacheReadInputTokens ?? base.cacheReadInputTokens,
+      cacheWriteInputTokens:
+          overlay.cacheWriteInputTokens ?? base.cacheWriteInputTokens,
+      cacheMissInputTokens:
+          overlay.cacheMissInputTokens ?? base.cacheMissInputTokens,
+      rawUsage: {
+        ...base.rawUsage,
+        ...overlay.rawUsage,
+      },
+    );
   }
 
   Map<String, dynamic> _requestSpecToJsonMap(ProtocolRequestSpec requestSpec) {

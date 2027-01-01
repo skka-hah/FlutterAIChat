@@ -26,17 +26,35 @@ class StreamingDecisionAccumulator {
     }
     if (event is StreamingContentBlockStartEvent) {
       final message = _ensureMessage(event.messageId);
-      if (message.blockById(event.contentBlockId) != null) {
-        Logger.temp(
-          _tag,
-          'duplicate content block start ignored',
-          level: LogLevel.warning,
-          reason: 'guard invalid preview event lifecycle',
-          data: {
-            'messageId': event.messageId,
-            'contentBlockId': event.contentBlockId,
-          },
-        );
+      final existing = message.blockById(event.contentBlockId);
+      if (existing != null) {
+        var backfilled = false;
+        if (event.toolUseId != null &&
+            event.toolUseId!.trim().isNotEmpty &&
+            (existing.toolUseId == null ||
+                existing.toolUseId!.trim().isEmpty)) {
+          existing.toolUseId = event.toolUseId;
+          backfilled = true;
+        }
+        if (event.toolName != null &&
+            event.toolName!.trim().isNotEmpty &&
+            (existing.toolName == null ||
+                existing.toolName!.trim().isEmpty)) {
+          existing.toolName = event.toolName;
+          backfilled = true;
+        }
+        if (!backfilled) {
+          Logger.temp(
+            _tag,
+            'duplicate content block start ignored',
+            level: LogLevel.warning,
+            reason: 'guard invalid preview event lifecycle',
+            data: {
+              'messageId': event.messageId,
+              'contentBlockId': event.contentBlockId,
+            },
+          );
+        }
         return;
       }
       message.blocks.add(
@@ -351,8 +369,8 @@ class _StreamingContentBlockDraft {
 
   final String contentBlockId;
   final StreamingContentBlockType type;
-  final String? toolUseId;
-  final String? toolName;
+  String? toolUseId;
+  String? toolName;
   final StringBuffer textBuffer = StringBuffer();
   final StringBuffer metadataBuffer = StringBuffer();
   bool isStopped = false;

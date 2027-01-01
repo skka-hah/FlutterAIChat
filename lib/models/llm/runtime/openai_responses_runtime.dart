@@ -163,15 +163,17 @@ class OpenAiResponsesRuntime extends ProtocolExecutionRuntime {
       events: _streamRequestExecutor == null
           ? _createAdaptedEventStream(
               streamedResponse: streamedResponse,
+              host: uri.host,
               onUsageExtracted: (usage) => collectedUsage = usage,
               onOutputLength: () =>
                   termination = ProtocolStreamTermination.outputLength,
-            ).timeout(idleTimeout)
+            )
           : _streamEventAdapter.adaptPreview(
               _streamRequestExecutor!(
                 request: spec.request,
                 streamedResponse: streamedResponse,
-              ).timeout(idleTimeout),
+              ),
+              host: uri.host,
             ),
       readStreamUsage: () => collectedUsage,
       readStreamTermination: () => termination,
@@ -194,6 +196,7 @@ class OpenAiResponsesRuntime extends ProtocolExecutionRuntime {
       httpClient: _SdkCompatibleResponsesHttpClient(
         inner: _httpClient ??
             createLlmHttpClient(connectTimeout: _connectTimeout),
+        ownsInner: _httpClient == null,
       ),
       streamClientFactory: _streamClientFactory,
     );
@@ -201,6 +204,7 @@ class OpenAiResponsesRuntime extends ProtocolExecutionRuntime {
 
   Stream<StreamingMessageEvent> _createAdaptedEventStream({
     required http.StreamedResponse streamedResponse,
+    required String? host,
     required void Function(LlmCacheUsage) onUsageExtracted,
     required void Function() onOutputLength,
   }) async* {
@@ -211,11 +215,13 @@ class OpenAiResponsesRuntime extends ProtocolExecutionRuntime {
     var emittedResponseId = false;
     final typedEvents = _parseNormalizedResponseEvents(
       streamedResponse: streamedResponse,
+      host: host,
       onUsageExtracted: onUsageExtracted,
       onOutputLength: onOutputLength,
       onResponseId: (id) => latestResponseId ??= id,
     );
-    await for (final event in _streamEventAdapter.adaptPreview(typedEvents)) {
+    await for (final event
+        in _streamEventAdapter.adaptPreview(typedEvents, host: host)) {
       if (!emittedResponseId && latestResponseId != null) {
         emittedResponseId = true;
         yield StreamingMessageStartEvent(
@@ -235,6 +241,7 @@ class OpenAiResponsesRuntime extends ProtocolExecutionRuntime {
 
   Stream<oai.ResponseStreamEvent> _parseNormalizedResponseEvents({
     required http.StreamedResponse streamedResponse,
+    required String? host,
     required void Function(LlmCacheUsage) onUsageExtracted,
     required void Function() onOutputLength,
     required void Function(String) onResponseId,
@@ -243,6 +250,7 @@ class OpenAiResponsesRuntime extends ProtocolExecutionRuntime {
     var fallbackOutputIndex = 0;
     final latestToolArgumentsByOutputIndex = <int, String>{};
     String? responseId;
+    var hasReceivedContent = false;
 
     await for (final rawEvent in parser.parse(streamedResponse.stream)) {
       final discoveredId = _extractResponseId(rawEvent);
@@ -251,6 +259,13 @@ class OpenAiResponsesRuntime extends ProtocolExecutionRuntime {
         onResponseId(discoveredId);
       }
       final type = rawEvent['type'];
+      if (type == 'response.output_text.delta' ||
+          type == 'response.reasoning.delta' ||
+          type == 'response.reasoning_summary_text.delta' ||
+          type == 'response.function_call_arguments.delta' ||
+          type == 'response.output_item.added') {
+        hasReceivedContent = true;
+      }
       final response = rawEvent['response'];
       if ((type == 'response.completed' ||
               type == 'response.done' ||
@@ -287,6 +302,13 @@ class OpenAiResponsesRuntime extends ProtocolExecutionRuntime {
       try {
         typedEvent = oai.ResponseStreamEvent.fromJson(normalizedJson);
       } catch (error) {
+        if (type == 'response.failed') {
+          throw ResponsesStreamEventAdapter.buildResponseFailedException(
+            rawEvent,
+            host: host,
+            hasReceivedContent: hasReceivedContent,
+          );
+        }
         Logger.e(
           'OpenAiResponsesRuntime',
           'responses.stream.typed_event_parse_failed '
@@ -445,9 +467,13 @@ class OpenAiResponsesRuntime extends ProtocolExecutionRuntime {
 }
 
 class _SdkCompatibleResponsesHttpClient extends http.BaseClient {
-  _SdkCompatibleResponsesHttpClient({required this.inner});
+  _SdkCompatibleResponsesHttpClient({
+    required this.inner,
+    required this.ownsInner,
+  });
 
   final http.Client inner;
+  final bool ownsInner;
 
   @override
   Future<http.StreamedResponse> send(http.BaseRequest request) async {
@@ -472,7 +498,9 @@ class _SdkCompatibleResponsesHttpClient extends http.BaseClient {
 
   @override
   void close() {
-    inner.close();
+    if (ownsInner) {
+      inner.close();
+    }
   }
 
   bool _shouldNormalize(

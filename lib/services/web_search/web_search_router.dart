@@ -12,7 +12,7 @@ import 'web_search_types.dart';
 /// Multi-provider web search orchestrator with short-lived caching, quota
 /// cooldowns, automatic failover, and domain/image capability routing.
 class WebSearchRouter {
-  WebSearchRouter({
+  factory WebSearchRouter({
     required Future<Map<String, dynamic>> Function() loadAdditionalConfig,
     http.Client? client,
     bool Function()? canStartRequest,
@@ -21,47 +21,74 @@ class WebSearchRouter {
     Duration searchTimeout = const Duration(seconds: 15),
     Duration imageSearchTimeout = const Duration(seconds: 30),
     DateTime Function()? nowProvider,
+  }) {
+    final ownedClient = client == null ? http.Client() : null;
+    final sharedClient = client ?? ownedClient!;
+    return WebSearchRouter._(
+      loadAdditionalConfig: loadAdditionalConfig,
+      ownedClient: ownedClient,
+      sharedClient: sharedClient,
+      canStartRequest: canStartRequest,
+      cache: cache,
+      customAdapters: customAdapters,
+      searchTimeout: searchTimeout,
+      imageSearchTimeout: imageSearchTimeout,
+      nowProvider: nowProvider,
+    );
+  }
+
+  WebSearchRouter._({
+    required Future<Map<String, dynamic>> Function() loadAdditionalConfig,
+    required http.Client? ownedClient,
+    required http.Client sharedClient,
+    bool Function()? canStartRequest,
+    WebSearchCache? cache,
+    Map<WebSearchProviderId, StructuredProviderWebSearcher>? customAdapters,
+    Duration searchTimeout = const Duration(seconds: 15),
+    Duration imageSearchTimeout = const Duration(seconds: 30),
+    DateTime Function()? nowProvider,
   })  : _loadAdditionalConfig = loadAdditionalConfig,
+        _ownedClient = ownedClient,
         _canStartRequest = canStartRequest,
         _cache = cache ?? WebSearchCache(nowProvider: nowProvider),
         _adapters = {
           WebSearchProviderId.tavily: _wrapTavily(
             buildTavilyWebSearcher(
-              client: client,
+              client: sharedClient,
               canStartRequest: canStartRequest,
               searchTimeout: searchTimeout,
               imageSearchTimeout: imageSearchTimeout,
             ),
           ),
           WebSearchProviderId.exa: buildExaWebSearcher(
-            client: client,
+            client: sharedClient,
             canStartRequest: canStartRequest,
             searchTimeout: searchTimeout,
             nowProvider: nowProvider,
           ),
           WebSearchProviderId.brave: buildBraveWebSearcher(
-            client: client,
+            client: sharedClient,
             canStartRequest: canStartRequest,
             searchTimeout: searchTimeout,
           ),
           WebSearchProviderId.serper: buildSerperWebSearcher(
-            client: client,
+            client: sharedClient,
             canStartRequest: canStartRequest,
             searchTimeout: searchTimeout,
           ),
           WebSearchProviderId.searxng: buildSearxngWebSearcher(
-            client: client,
+            client: sharedClient,
             canStartRequest: canStartRequest,
             searchTimeout: searchTimeout,
           ),
           WebSearchProviderId.openalex: buildOpenAlexWebSearcher(
-            client: client,
+            client: sharedClient,
             canStartRequest: canStartRequest,
             searchTimeout: searchTimeout,
             nowProvider: nowProvider,
           ),
           WebSearchProviderId.wikimedia: buildWikimediaImageSearcher(
-            client: client,
+            client: sharedClient,
             canStartRequest: canStartRequest,
             imageSearchTimeout: imageSearchTimeout,
           ),
@@ -69,10 +96,16 @@ class WebSearchRouter {
         };
 
   final Future<Map<String, dynamic>> Function() _loadAdditionalConfig;
+  final http.Client? _ownedClient;
   final bool Function()? _canStartRequest;
   final WebSearchCache _cache;
   final Map<WebSearchProviderId, StructuredProviderWebSearcher> _adapters;
   static const _resolver = WebSearchConfigResolver();
+
+  /// Releases the shared HTTP client owned by this router, if any.
+  void close() {
+    _ownedClient?.close();
+  }
 
   /// Executes a web or image search across configured providers with caching
   /// and failover.

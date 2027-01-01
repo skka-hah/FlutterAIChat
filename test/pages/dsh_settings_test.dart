@@ -329,7 +329,10 @@ void main() {
       'runId': 'late-run',
     });
     await tester.pumpAndSettle();
-    expect(calls, ['start', 'stop']);
+    // cancelStart() issues the first stop; when the late start resolves, the
+    // controller issues a follow-up stop so the newly spawned daemon is not
+    // left orphaned.
+    expect(calls, ['start', 'stop', 'stop']);
     expect(scope.read(dshDebugConnectionProvider), isNull);
     expect(scope.read(dshSettingsControllerProvider), DshSettingsAction.idle);
   });

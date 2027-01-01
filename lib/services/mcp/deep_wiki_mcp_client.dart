@@ -38,7 +38,8 @@ class DeepWikiMcpClient {
   /// Negotiates the connection and checks the single permitted tool schema.
   Future<void> verify({required Future<bool> Function() active}) =>
       _operate(active, (operation) async {
-        await _initialize(operation);
+        final sessionId = await _initialize(operation);
+        await _terminateSessionBestEffort(operation, sessionId);
       });
 
   /// Returns bounded text for a repository GitHub exposes to anonymous callers.
@@ -56,14 +57,18 @@ class DeepWikiMcpClient {
     return _operate(active, (operation) async {
       final publicRepository = await _confirmPublic(operation, repository);
       final sessionId = await _initialize(operation);
-      final response = await _rpc(operation, 'tools/call',
-          initialized: true,
-          sessionId: sessionId,
-          params: {
-            'name': _toolName,
-            'arguments': {'repoName': publicRepository},
-          });
-      return _structureText(response.result);
+      try {
+        final response = await _rpc(operation, 'tools/call',
+            initialized: true,
+            sessionId: sessionId,
+            params: {
+              'name': _toolName,
+              'arguments': {'repoName': publicRepository},
+            });
+        return _structureText(response.result);
+      } finally {
+        await _terminateSessionBestEffort(operation, sessionId);
+      }
     });
   }
 
@@ -276,6 +281,42 @@ class DeepWikiMcpClient {
     );
   }
 
+  Future<void> _terminateSessionBestEffort(
+    _Operation operation,
+    String? sessionId,
+  ) async {
+    if (_closed ||
+        operation.isAborted ||
+        sessionId == null ||
+        sessionId.isEmpty) {
+      return;
+    }
+    try {
+      if (!await operation.active()) return;
+    } catch (_) {
+      return;
+    }
+    final abort = Completer<void>();
+    try {
+      final request = http.AbortableRequest(
+        'DELETE',
+        _deepWiki,
+        abortTrigger: Future.any<void>([operation.aborted, abort.future]),
+      )
+        ..followRedirects = false
+        ..headers.addAll({
+          'MCP-Protocol-Version': _version,
+          'Mcp-Session-Id': sessionId,
+        });
+      final response = await _client
+          .send(request)
+          .timeout(const Duration(seconds: 2));
+      await _discard(response).timeout(const Duration(seconds: 1));
+    } catch (_) {
+      if (!abort.isCompleted) abort.complete();
+    }
+  }
+
   Map<String, String> _mcpHeaders({
     required bool initialized,
     required String? sessionId,
@@ -348,17 +389,28 @@ class DeepWikiMcpClient {
     final lines = _boundedBody(response)
         .transform(utf8.decoder)
         .transform(const LineSplitter());
+
+    Map<String, dynamic>? dispatchFrame() {
+      if (data.isEmpty) return null;
+      final raw = data.join('\n');
+      data.clear();
+      if (event != null && event != 'message') {
+        return null;
+      }
+      if (raw.trim().isEmpty) return null;
+      final decoded = jsonDecode(raw);
+      if (_isIgnorableServerMessage(decoded)) return null;
+      return _rpcResult(decoded, id);
+    }
+
     await for (final line in lines) {
       if (line.isEmpty) {
-        if (data.isNotEmpty) {
-          if (event != null && event != 'message') throw _protocolError;
-          final decoded = jsonDecode(data.join('\n'));
-          if (!_isNotification(decoded)) return _rpcResult(decoded, id);
-          data.clear();
-        }
+        final result = dispatchFrame();
         event = null;
+        if (result != null) return result;
         continue;
       }
+      if (line.startsWith(':')) continue;
       final delimiter = line.indexOf(':');
       final field = delimiter < 0 ? line : line.substring(0, delimiter);
       final value = delimiter < 0 ? '' : line.substring(delimiter + 1);
@@ -366,15 +418,15 @@ class DeepWikiMcpClient {
       if (field == 'event') event = fieldValue;
       if (field == 'data') data.add(fieldValue);
     }
+    final trailing = dispatchFrame();
+    if (trailing != null) return trailing;
     throw _protocolError;
   }
 
-  bool _isNotification(Object? envelope) =>
+  bool _isIgnorableServerMessage(Object? envelope) =>
       envelope is Map &&
       envelope['jsonrpc'] == '2.0' &&
       envelope['method'] is String &&
-      (envelope['method'] as String).startsWith('notifications/') &&
-      !envelope.containsKey('id') &&
       !envelope.containsKey('result') &&
       !envelope.containsKey('error');
 

@@ -6,6 +6,7 @@ import 'package:http/http.dart' as http;
 
 import '../../../utils/logger.dart';
 import '../api_protocol_resolver.dart';
+import '../llm_cache_usage.dart';
 import '../llm_config.dart';
 import '../llm_usage_extractor.dart';
 import 'anthropic_stream_event_adapter.dart';
@@ -126,14 +127,22 @@ class AnthropicMessagesRuntime extends ProtocolExecutionRuntime {
       );
     }
 
-    final eventStream =
-        (_streamRequestExecutor ?? _createSdkStream)(
-          request: spec.request,
-          streamedResponse: streamedResponse,
-        ).timeout(idleTimeout);
+    LlmCacheUsage? collectedUsage;
+    ProtocolStreamTermination? termination;
+    final eventStream = (_streamRequestExecutor ?? _createSdkStream)(
+      request: spec.request,
+      streamedResponse: streamedResponse,
+    );
 
     return ProtocolStreamExecutionResult(
-      events: _streamEventAdapter.adaptPreview(eventStream),
+      events: _streamEventAdapter.adaptPreview(
+        eventStream,
+        onUsageExtracted: (usage) => collectedUsage = usage,
+        onOutputLength: () =>
+            termination = ProtocolStreamTermination.outputLength,
+      ),
+      readStreamUsage: () => collectedUsage,
+      readStreamTermination: () => termination,
     );
   }
 

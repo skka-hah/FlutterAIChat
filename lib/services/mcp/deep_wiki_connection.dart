@@ -21,6 +21,7 @@ class DeepWikiConnection {
   final DeepWikiMcpClient Function() _createClient;
   final _writes = SerialOperations();
   final _clients = <DeepWikiMcpClient>{};
+  final _cancellationRelays = Expando<_DeepWikiCancellationRelay>();
   int _generation = 0;
   bool _blocked = false;
   bool _disposed = false;
@@ -94,14 +95,14 @@ class DeepWikiConnection {
         locallyActive();
     final client = _createClient();
     _clients.add(client);
-    if (ownerCancellation != null) {
-      unawaited(ownerCancellation.then((_) => client.close()));
-    }
+    final detachCancellation =
+        _attachCancellation(ownerCancellation, client.close);
     try {
       final result = await client.readStructure(repository, active: active);
       if (!await active()) throw _revoked;
       return result;
     } finally {
+      detachCancellation();
       _clients.remove(client);
       client.close();
     }
@@ -119,5 +120,46 @@ class DeepWikiConnection {
       client.close();
     }
     _clients.clear();
+  }
+
+  void Function() _attachCancellation(
+    Future<void>? cancellation,
+    void Function() onCancel,
+  ) {
+    if (cancellation == null) return () {};
+    var relay = _cancellationRelays[cancellation];
+    if (relay == null) {
+      relay = _DeepWikiCancellationRelay(cancellation);
+      _cancellationRelays[cancellation] = relay;
+    }
+    return relay.add(onCancel);
+  }
+}
+
+class _DeepWikiCancellationRelay {
+  _DeepWikiCancellationRelay(Future<void> trigger) {
+    unawaited(trigger.whenComplete(_fire));
+  }
+
+  final Set<void Function()> _listeners = <void Function()>{};
+  bool _fired = false;
+
+  void Function() add(void Function() listener) {
+    if (_fired) {
+      listener();
+      return () {};
+    }
+    _listeners.add(listener);
+    return () => _listeners.remove(listener);
+  }
+
+  void _fire() {
+    if (_fired) return;
+    _fired = true;
+    final snapshot = _listeners.toList(growable: false);
+    _listeners.clear();
+    for (final listener in snapshot) {
+      listener();
+    }
   }
 }

@@ -447,11 +447,13 @@ class SdkResponsesAdapter extends ApiStyleAdapter {
 
     for (final tc in snapshot.toolCalls) {
       if (tc.id == null || tc.toolName == null) continue;
+      final normalizedArguments =
+          tc.argumentsBuffer.trim().isEmpty ? '{}' : tc.argumentsBuffer;
       items.add({
         'type': 'function_call',
         'call_id': tc.id,
         'name': tc.toolName,
-        'arguments': tc.argumentsBuffer,
+        'arguments': normalizedArguments,
       });
     }
 
@@ -648,8 +650,18 @@ class SdkResponsesAdapter extends ApiStyleAdapter {
   ) {
     final callId = normalizeText(item['call_id'] ?? item['id']);
     final name = normalizeText(item['name']);
-    final arguments = _nonBlankTextPreserveWhitespace(item['arguments']);
-    if (callId == null || name == null || arguments == null) {
+    if (callId == null || name == null) {
+      return null;
+    }
+    final rawArguments = item['arguments'];
+    final String arguments;
+    if (rawArguments is String) {
+      arguments = rawArguments.trim().isEmpty ? '{}' : rawArguments;
+    } else if (rawArguments is Map) {
+      arguments = jsonEncode(rawArguments);
+    } else if (rawArguments == null) {
+      arguments = '{}';
+    } else {
       return null;
     }
     return {
@@ -672,7 +684,9 @@ class SdkResponsesAdapter extends ApiStyleAdapter {
       ChatAttachmentPayloadCodec.imageAttachments(attachments)
           .map((attachment) {
         final imageReference =
-            ChatAttachmentPayloadCodec.resolveImageReference(attachment);
+            ChatAttachmentPayloadCodec.resolveImageReferenceForRuntime(
+          attachment,
+        );
         if (imageReference == null || imageReference.trim().isEmpty) {
           return null;
         }

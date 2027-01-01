@@ -45,8 +45,10 @@ class RemoteMcpManager extends ChangeNotifier {
   final DateTime Function() _now;
   final _writes = SerialOperations();
   final _generations = <String, int>{};
-  final _activeClients = <String, Set<RemoteMcpClient>>{};
+  final _activeClients = <String, Set<_TrackedMcpClient>>{};
+  final _pendingToolEnabled = <(String, String), bool>{};
   final _busyCounts = <String, int>{};
+  final _cancellationRelays = Expando<_CancellationRelay>();
 
   List<RemoteMcpServerConfig> _servers = const <RemoteMcpServerConfig>[];
   bool _disposed = false;
@@ -122,6 +124,10 @@ class RemoteMcpManager extends ChangeNotifier {
         !server.isConnected ||
         server.connectionRevision != expectedRevision) {
       return false;
+    }
+    final pendingEnabled = _pendingToolEnabled[(serverId, remoteToolName)];
+    if (pendingEnabled != null) {
+      return pendingEnabled;
     }
     for (final tool in server.discoveredTools) {
       if (tool.name == remoteToolName) {
@@ -202,7 +208,7 @@ class RemoteMcpManager extends ChangeNotifier {
       endpoint: Uri.parse(candidate.endpointUrl),
       authHeaders: candidate.buildAuthHeaders(),
     );
-    _trackClient(serverId, client);
+    final tracked = _trackClient(serverId, client);
     bool active() => !_disposed && generationFor(serverId) == generation;
     try {
       final discovered = await client.discoverTools(active: () async => active());
@@ -234,7 +240,7 @@ class RemoteMcpManager extends ChangeNotifier {
       });
       return connectedConfig;
     } finally {
-      _untrackClient(serverId, client);
+      _untrackClient(serverId, tracked);
       client.close();
       _setBusy(serverId, false);
     }
@@ -285,26 +291,33 @@ class RemoteMcpManager extends ChangeNotifier {
     bool enabled,
   ) async {
     if (_disposed) return;
+    final key = (serverId, remoteToolName);
+    _pendingToolEnabled[key] = enabled;
     if (!enabled) {
-      _bumpGeneration(serverId);
-      _abortServerClients(serverId);
+      _abortToolClients(serverId, remoteToolName);
     }
-    await _writes.run(() async {
-      final index = _servers.indexWhere((item) => item.id == serverId);
-      if (index < 0) return;
-      final server = _servers[index];
-      var changed = false;
-      final updatedTools = server.discoveredTools.map((tool) {
-        if (tool.name != remoteToolName) return tool;
-        if (tool.enabled == enabled) return tool;
-        changed = true;
-        return tool.copyWith(enabled: enabled);
-      }).toList(growable: false);
-      if (!changed) return;
-      final next = List<RemoteMcpServerConfig>.from(_servers);
-      next[index] = server.copyWith(discoveredTools: updatedTools);
-      await _persist(next);
-    });
+    try {
+      await _writes.run(() async {
+        final index = _servers.indexWhere((item) => item.id == serverId);
+        if (index < 0) return;
+        final server = _servers[index];
+        var changed = false;
+        final updatedTools = server.discoveredTools.map((tool) {
+          if (tool.name != remoteToolName) return tool;
+          if (tool.enabled == enabled) return tool;
+          changed = true;
+          return tool.copyWith(enabled: enabled);
+        }).toList(growable: false);
+        if (!changed) return;
+        final next = List<RemoteMcpServerConfig>.from(_servers);
+        next[index] = server.copyWith(discoveredTools: updatedTools);
+        await _persist(next);
+      });
+    } finally {
+      if (_pendingToolEnabled[key] == enabled) {
+        _pendingToolEnabled.remove(key);
+      }
+    }
   }
 
   /// Deletes a saved server, immediately revoking any in-flight operations.
@@ -349,10 +362,13 @@ class RemoteMcpManager extends ChangeNotifier {
       endpoint: Uri.parse(server.endpointUrl),
       authHeaders: server.buildAuthHeaders(),
     );
-    _trackClient(serverId, client);
-    if (ownerCancellation != null) {
-      unawaited(ownerCancellation.then((_) => client.close()));
-    }
+    final tracked = _trackClient(
+      serverId,
+      client,
+      remoteToolName: remoteToolName,
+    );
+    final detachCancellation =
+        _attachCancellation(ownerCancellation, client.close);
     try {
       final outcome = await client.callTool(
         toolName: remoteToolName,
@@ -362,7 +378,8 @@ class RemoteMcpManager extends ChangeNotifier {
       if (!authorized()) throw _revoked;
       return outcome;
     } finally {
-      _untrackClient(serverId, client);
+      detachCancellation();
+      _untrackClient(serverId, tracked);
       client.close();
     }
   }
@@ -390,23 +407,55 @@ class RemoteMcpManager extends ChangeNotifier {
     return next;
   }
 
-  void _trackClient(String serverId, RemoteMcpClient client) {
-    (_activeClients[serverId] ??= <RemoteMcpClient>{}).add(client);
+  _TrackedMcpClient _trackClient(
+    String serverId,
+    RemoteMcpClient client, {
+    String? remoteToolName,
+  }) {
+    final tracked = _TrackedMcpClient(client, remoteToolName: remoteToolName);
+    (_activeClients[serverId] ??= <_TrackedMcpClient>{}).add(tracked);
+    return tracked;
   }
 
-  void _untrackClient(String serverId, RemoteMcpClient client) {
+  void _untrackClient(String serverId, _TrackedMcpClient tracked) {
     final set = _activeClients[serverId];
     if (set == null) return;
-    set.remove(client);
+    set.remove(tracked);
     if (set.isEmpty) _activeClients.remove(serverId);
   }
 
   void _abortServerClients(String serverId) {
     final set = _activeClients.remove(serverId);
     if (set == null) return;
-    for (final client in set) {
-      client.close();
+    for (final tracked in set) {
+      tracked.client.close();
     }
+  }
+
+  void _abortToolClients(String serverId, String remoteToolName) {
+    final set = _activeClients[serverId];
+    if (set == null) return;
+    final matching = set
+        .where((tracked) => tracked.remoteToolName == remoteToolName)
+        .toList(growable: false);
+    for (final tracked in matching) {
+      set.remove(tracked);
+      tracked.client.close();
+    }
+    if (set.isEmpty) _activeClients.remove(serverId);
+  }
+
+  void Function() _attachCancellation(
+    Future<void>? cancellation,
+    void Function() onCancel,
+  ) {
+    if (cancellation == null) return () {};
+    var relay = _cancellationRelays[cancellation];
+    if (relay == null) {
+      relay = _CancellationRelay(cancellation);
+      _cancellationRelays[cancellation] = relay;
+    }
+    return relay.add(onCancel);
   }
 
   void _setBusy(String serverId, bool busy) {
@@ -436,5 +485,40 @@ class RemoteMcpManager extends ChangeNotifier {
       (_) => random.nextInt(256).toRadixString(16).padLeft(2, '0'),
     ).join();
     return '${prefix}_$hex';
+  }
+}
+
+class _TrackedMcpClient {
+  const _TrackedMcpClient(this.client, {this.remoteToolName});
+
+  final RemoteMcpClient client;
+  final String? remoteToolName;
+}
+
+class _CancellationRelay {
+  _CancellationRelay(Future<void> trigger) {
+    unawaited(trigger.whenComplete(_fire));
+  }
+
+  final Set<void Function()> _listeners = <void Function()>{};
+  bool _fired = false;
+
+  void Function() add(void Function() listener) {
+    if (_fired) {
+      listener();
+      return () {};
+    }
+    _listeners.add(listener);
+    return () => _listeners.remove(listener);
+  }
+
+  void _fire() {
+    if (_fired) return;
+    _fired = true;
+    final snapshot = _listeners.toList(growable: false);
+    _listeners.clear();
+    for (final listener in snapshot) {
+      listener();
+    }
   }
 }

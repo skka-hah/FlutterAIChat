@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:ai_chat/models/llm/llm_config.dart';
+import 'package:ai_chat/models/llm/llm_network_error.dart';
 import 'package:ai_chat/models/llm/runtime/openai_responses_runtime.dart';
 import 'package:ai_chat/models/llm/runtime/protocol_request_spec.dart';
 import 'package:ai_chat/models/llm/streaming_message_event.dart';
@@ -666,8 +667,14 @@ void main() {
         idleTimeout: const Duration(seconds: 1),
       );
 
-      final events = await result.events.toList();
-      expect(events.last, isA<StreamingMessageStopEvent>());
+      await expectLater(
+        result.events.toList(),
+        throwsA(
+          isA<LlmNetworkException>()
+              .having((e) => e.kind, 'kind', LlmFailureKind.rateLimited)
+              .having((e) => e.serverMessage, 'serverMessage', 'retry later'),
+        ),
+      );
     },
   );
 

@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
+import 'dart:typed_data';
 
 import 'dsh_endpoint_policy.dart';
 
@@ -51,6 +52,7 @@ final class DshGatewayTransport implements DshTransport {
   }
 
   static const _timeout = Duration(seconds: 15);
+  static const _maxResponseBytes = 8 * 1024 * 1024;
   static final _endpoint = RegExp(r'^[a-zA-Z0-9_$-]+(?:/[a-zA-Z0-9_$-]+)*$');
 
   final Uri _origin;
@@ -82,10 +84,12 @@ final class DshGatewayTransport implements DshTransport {
     final http = HttpClient()..connectionTimeout = _timeout;
     _connectingClient = http;
     try {
-      final req = await http.getUrl(_origin.replace(
-        path: '/connect',
-        queryParameters: {'token': _token, 'interactions': 'answer'},
-      ));
+      final req = await http
+          .getUrl(_origin.replace(
+            path: '/connect',
+            queryParameters: {'token': _token, 'interactions': 'answer'},
+          ))
+          .timeout(_timeout);
       req.followRedirects = false;
       final res = await req.close().timeout(_timeout);
       await res.drain<void>().timeout(_timeout);
@@ -170,7 +174,7 @@ final class DshGatewayTransport implements DshTransport {
         }
         throw DshTransportFailure.rejected;
       }
-      final body = await res.transform(utf8.decoder).join().timeout(_timeout);
+      final body = await _readBoundedText(res).timeout(_timeout);
       final envelope = jsonDecode(body);
       if (envelope is! DshJson ||
           envelope['type'] != 'server-response' ||
@@ -279,6 +283,21 @@ final class DshGatewayTransport implements DshTransport {
     } on Object {
       unawaited(_drop(connection, DshTransportFailure.invalidProtocol));
     }
+  }
+
+  Future<String> _readBoundedText(HttpClientResponse response) async {
+    if (response.contentLength > _maxResponseBytes) {
+      await response.drain<void>();
+      throw DshTransportFailure.invalidProtocol;
+    }
+    final builder = BytesBuilder(copy: false);
+    await for (final chunk in response) {
+      if (builder.length + chunk.length > _maxResponseBytes) {
+        throw DshTransportFailure.invalidProtocol;
+      }
+      builder.add(chunk);
+    }
+    return utf8.decode(builder.takeBytes());
   }
 
   void _validateEndpoint(String endpoint) {

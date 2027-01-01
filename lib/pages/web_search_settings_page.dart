@@ -165,13 +165,18 @@ class _WebSearchSettingsPageState extends State<WebSearchSettingsPage> {
     }
   }
 
-  Future<ToolResult> _runConnectivityTest(WebSearchProviderConfig config) {
+  Future<ToolResult> _runConnectivityTest(
+      WebSearchProviderConfig config) async {
     final custom = widget.testProvider;
     if (custom != null) return custom(config);
     final router = WebSearchRouter(
       loadAdditionalConfig: widget.repository.getAdditionalConfig,
     );
-    return router.testProvider(config);
+    try {
+      return await router.testProvider(config);
+    } finally {
+      router.close();
+    }
   }
 
   @override

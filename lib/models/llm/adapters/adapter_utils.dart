@@ -57,14 +57,22 @@ Map<String, dynamic>? decodeToolArguments(dynamic rawArguments) {
     return rawArguments.cast<String, dynamic>();
   }
 
-  final encoded = normalizeText(rawArguments);
-  if (encoded == null) {
+  if (rawArguments is! String) {
     return null;
   }
 
-  final decoded = jsonDecode(encoded);
-  if (decoded is Map) {
-    return decoded.cast<String, dynamic>();
+  final encoded = rawArguments.trim();
+  if (encoded.isEmpty) {
+    return const <String, dynamic>{};
+  }
+
+  try {
+    final decoded = jsonDecode(encoded);
+    if (decoded is Map) {
+      return decoded.cast<String, dynamic>();
+    }
+  } catch (_) {
+    return null;
   }
 
   return null;

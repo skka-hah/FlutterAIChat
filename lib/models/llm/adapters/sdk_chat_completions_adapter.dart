@@ -287,7 +287,9 @@ class SdkChatCompletionsAdapter extends ApiStyleAdapter {
               'type': 'function',
               'function': {
                 'name': tc.toolName ?? '',
-                'arguments': tc.argumentsBuffer,
+                'arguments': tc.argumentsBuffer.trim().isEmpty
+                    ? '{}'
+                    : tc.argumentsBuffer,
               },
             },
         ],

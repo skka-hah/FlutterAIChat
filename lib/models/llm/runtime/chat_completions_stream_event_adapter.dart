@@ -13,6 +13,8 @@ class ChatCompletionsStreamEventAdapter {
     var startedThinking = false;
     final startedToolBlocks = <String>{};
     final toolBlockIdsByIndex = <int, String>{};
+    final toolUseIdsByIndex = <int, String>{};
+    final toolNamesByIndex = <int, String>{};
 
     await for (final chunk in chunks) {
       final currentMessageId = _normalizeText(chunk['id']) ?? messageId ?? 'chatcmpl';
@@ -94,19 +96,31 @@ class ChatCompletionsStreamEventAdapter {
         final function = toolCall['function'];
         final index = _normalizeInt(toolCall['index']) ?? i;
         final toolUseId = _normalizeText(toolCall['id']);
-        final blockId = switch (toolUseId) {
-          final String id => toolBlockIdsByIndex[index] = '$currentMessageId:tool:$id',
-          null => toolBlockIdsByIndex[index] ?? '$currentMessageId:tool:index_$index',
-        };
         final toolName =
             function is Map ? _normalizeText(function['name']) : null;
-        if (startedToolBlocks.add(blockId)) {
+        final blockId = toolBlockIdsByIndex.putIfAbsent(
+          index,
+          () => toolUseId != null
+              ? '$currentMessageId:tool:$toolUseId'
+              : '$currentMessageId:tool:index_$index',
+        );
+        final isNewBlock = startedToolBlocks.add(blockId);
+        final hasMetadataBackfill = !isNewBlock &&
+            ((toolUseId != null && !toolUseIdsByIndex.containsKey(index)) ||
+                (toolName != null && !toolNamesByIndex.containsKey(index)));
+        if (toolUseId != null) {
+          toolUseIdsByIndex.putIfAbsent(index, () => toolUseId);
+        }
+        if (toolName != null) {
+          toolNamesByIndex.putIfAbsent(index, () => toolName);
+        }
+        if (isNewBlock || hasMetadataBackfill) {
           yield StreamingContentBlockStartEvent(
             messageId: currentMessageId,
             contentBlockId: blockId,
             blockType: StreamingContentBlockType.toolUse,
-            toolUseId: toolUseId,
-            toolName: toolName,
+            toolUseId: toolUseIdsByIndex[index],
+            toolName: toolNamesByIndex[index],
             providerMetadata: providerMetadata,
           );
         }

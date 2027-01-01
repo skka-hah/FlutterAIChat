@@ -88,6 +88,7 @@ class CreateCalendarEventToolHandler extends ToolHandler {
           },
           required: ['title', 'startAt'],
         ),
+        supportedPlatforms: ['android', 'ios'],
         requiresConfirmation: true,
       );
 
@@ -114,8 +115,17 @@ class CreateCalendarEventToolHandler extends ToolHandler {
     }
 
     var normalizedStartAt = startAt.trim();
-    final endAt = rawArguments['endAt'] as String?;
-    var normalizedEndAt = endAt?.trim();
+    final rawEndAt = rawArguments['endAt'];
+    if (rawEndAt != null && rawEndAt is! String) {
+      return ToolArgumentResolution.invalid(
+        errorCode: 'invalid_end_at',
+        errorSummary: '创建日历事件失败：结束时间格式无效',
+      );
+    }
+    var normalizedEndAt = (rawEndAt as String?)?.trim();
+    if (normalizedEndAt != null && normalizedEndAt.isEmpty) {
+      normalizedEndAt = null;
+    }
     final relativeOffsetDays = extractRelativeDayOffset(userMessage);
     if (relativeOffsetDays != null) {
       normalizedStartAt = normalizeRelativeIsoDate(
@@ -134,17 +144,27 @@ class CreateCalendarEventToolHandler extends ToolHandler {
               normalizedEndAt;
     }
 
-    if (DateTime.tryParse(normalizedStartAt) == null) {
+    final parsedStartAt = DateTime.tryParse(normalizedStartAt);
+    if (parsedStartAt == null) {
       return ToolArgumentResolution.invalid(
         errorCode: 'invalid_start_at',
         errorSummary: '创建日历事件失败：开始时间格式无效',
       );
     }
-    if (normalizedEndAt != null && DateTime.tryParse(normalizedEndAt) == null) {
-      return ToolArgumentResolution.invalid(
-        errorCode: 'invalid_end_at',
-        errorSummary: '创建日历事件失败：结束时间格式无效',
-      );
+    if (normalizedEndAt != null) {
+      final parsedEndAt = DateTime.tryParse(normalizedEndAt);
+      if (parsedEndAt == null) {
+        return ToolArgumentResolution.invalid(
+          errorCode: 'invalid_end_at',
+          errorSummary: '创建日历事件失败：结束时间格式无效',
+        );
+      }
+      if (!parsedEndAt.isAfter(parsedStartAt)) {
+        return ToolArgumentResolution.invalid(
+          errorCode: 'invalid_end_at',
+          errorSummary: '创建日历事件失败：结束时间必须晚于开始时间',
+        );
+      }
     }
 
     return ToolArgumentResolution.valid({

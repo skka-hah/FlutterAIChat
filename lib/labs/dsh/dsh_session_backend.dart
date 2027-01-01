@@ -235,10 +235,17 @@ final class DshSessionBackend
     if (snapshot) {
       final records = (frame['records'] as List).cast<DshJson>();
       session.remember(records);
-      session.projection.prependHistory(session.records.values);
+      if (session.records.length > records.length) {
+        session.projection.prependHistory(session.records.values);
+      }
       final first = session.projection.firstSequence;
-      _publishWindow(session,
-          first == null || first == 0 ? null : '${frame['cursor']}:$first');
+      final hasMore = frame['hasMore'] != false;
+      _publishWindow(
+        session,
+        !hasMore || first == null || first == 0
+            ? null
+            : '${frame['cursor']}:$first',
+      );
     } else if (durable && session.projection.cursor > before) {
       session.remember([frame]);
       for (final message in session.projection.messages) {
@@ -374,6 +381,7 @@ final class DshSessionBackend
     if (_closed) return;
     _events = null;
     _eventClientId = null;
+    _ready ??= Completer<void>();
     _pending.clear();
     for (final session in _sessions.values) {
       _publishInteractions(session);
@@ -410,6 +418,17 @@ final class DshSessionBackend
       unawaited(_reply(eventId, {'kind': 'next'}).catchError((Object _) {}));
       return;
     }
+    final questions = isQuestion
+        ? (request['questions'] as List)
+            .whereType<DshJson>()
+            .map(_question)
+            .whereType<ChatBackendQuestion>()
+            .toList()
+        : const <ChatBackendQuestion>[];
+    if (isQuestion && questions.isEmpty) {
+      unawaited(_reply(eventId, {'kind': 'next'}).catchError((Object _) {}));
+      return;
+    }
     final interaction = ChatBackendPendingInteraction(
       reference: ChatBackendInteractionReference(
         backendId: id,
@@ -425,12 +444,7 @@ final class DshSessionBackend
       title: isApproval ? 'Tool approval' : 'Question',
       prompt: isApproval ? _approvalReason(request) : '',
       actions: isApproval ? const ['allow-once', 'reject'] : const ['cancel'],
-      questions: isQuestion
-          ? (request['questions'] as List)
-              .whereType<DshJson>()
-              .map(_question)
-              .toList()
-          : const [],
+      questions: questions,
     );
     _pending[eventId] = _Interaction(session.id, eventId, interaction);
     _publishInteractions(session);
@@ -448,22 +462,41 @@ final class DshSessionBackend
     return reason is String ? reason.trim() : '';
   }
 
-  ChatBackendQuestion _question(DshJson data) => ChatBackendQuestion(
-        id: data['id'] as String,
-        prompt: data['question'] as String,
-        header: data['header'] as String?,
-        detail: data['detail'] as String?,
-        multiSelect: data['multiSelect'] == true,
-        allowCustom: (data['intent'] as DshJson?)?['kind'] != 'approval',
-        options: [
-          for (final option
-              in (data['options'] as List? ?? []).whereType<DshJson>())
+  ChatBackendQuestion? _question(DshJson data) {
+    final questionId = data['id'];
+    final prompt = data['question'];
+    if (questionId is! String ||
+        questionId.isEmpty ||
+        prompt is! String ||
+        prompt.isEmpty) {
+      return null;
+    }
+    final header = data['header'];
+    final detail = data['detail'];
+    final intent = data['intent'];
+    final rawOptions = data['options'];
+    final options = <ChatBackendQuestionOption>[
+      if (rawOptions is List)
+        for (final option in rawOptions.whereType<DshJson>())
+          if (option['label'] is String &&
+              (option['label'] as String).isNotEmpty)
             ChatBackendQuestionOption(
               label: option['label'] as String,
-              description: option['description'] as String?,
+              description: option['description'] is String
+                  ? option['description'] as String
+                  : null,
             ),
-        ],
-      );
+    ];
+    return ChatBackendQuestion(
+      id: questionId,
+      prompt: prompt,
+      header: header is String ? header : null,
+      detail: detail is String ? detail : null,
+      multiSelect: data['multiSelect'] == true,
+      allowCustom: (intent is DshJson ? intent['kind'] : null) != 'approval',
+      options: options,
+    );
+  }
 
   void _publishInteractions(_ObservedSession session, {String? terminal}) {
     final interactions = [

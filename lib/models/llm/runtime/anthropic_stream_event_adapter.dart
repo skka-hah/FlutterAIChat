@@ -2,6 +2,8 @@ import 'dart:async';
 
 import 'package:anthropic_sdk_dart/anthropic_sdk_dart.dart' as anthropic;
 
+import '../llm_cache_usage.dart';
+import '../llm_usage_extractor.dart';
 import '../streaming_message_event.dart';
 
 /// Converts typed `anthropic_sdk_dart` message stream events into unified
@@ -10,17 +12,46 @@ class AnthropicStreamEventAdapter {
   const AnthropicStreamEventAdapter();
 
   Stream<StreamingMessageEvent> adaptPreview(
-    Stream<anthropic.MessageStreamEvent> events,
-  ) async* {
+    Stream<anthropic.MessageStreamEvent> events, {
+    void Function(LlmCacheUsage usage)? onUsageExtracted,
+    void Function()? onOutputLength,
+  }) async* {
     String? messageId;
     final blockIdsByKey = <String, String>{};
     var startedMessage = false;
+    LlmCacheUsage? collectedUsage;
+
+    void mergeUsage(Map<String, dynamic> usageJson) {
+      final extracted = LlmUsageExtractor.extract({'usage': usageJson});
+      if (extracted == null) return;
+      final previous = collectedUsage;
+      collectedUsage = previous == null
+          ? extracted
+          : LlmCacheUsage(
+              inputTokens: extracted.inputTokens ?? previous.inputTokens,
+              outputTokens: extracted.outputTokens ?? previous.outputTokens,
+              cachedInputTokens:
+                  extracted.cachedInputTokens ?? previous.cachedInputTokens,
+              cacheReadInputTokens: extracted.cacheReadInputTokens ??
+                  previous.cacheReadInputTokens,
+              cacheWriteInputTokens: extracted.cacheWriteInputTokens ??
+                  previous.cacheWriteInputTokens,
+              cacheMissInputTokens: extracted.cacheMissInputTokens ??
+                  previous.cacheMissInputTokens,
+              rawUsage: {
+                ...previous.rawUsage,
+                ...extracted.rawUsage,
+              },
+            );
+      onUsageExtracted?.call(collectedUsage!);
+    }
 
     String blockKey(int index, StreamingContentBlockType type) =>
         '$index:${type.name}';
 
     await for (final event in events) {
       if (event is anthropic.MessageStartEvent) {
+        mergeUsage(event.message.usage.toJson());
         messageId = event.message.id;
         if (!startedMessage) {
           startedMessage = true;
@@ -154,7 +185,22 @@ class AnthropicStreamEventAdapter {
         continue;
       }
 
-      if (event is anthropic.PingEvent || event is anthropic.MessageDeltaEvent) {
+      if (event is anthropic.MessageDeltaEvent) {
+        mergeUsage(event.usage.toJson());
+        if (event.delta.stopReason == anthropic.StopReason.maxTokens) {
+          onOutputLength?.call();
+        }
+        final currentMessageId = messageId ?? 'anthropic_message';
+        if (!startedMessage) {
+          startedMessage = true;
+          yield StreamingMessageStartEvent(messageId: currentMessageId);
+        } else {
+          yield StreamingMessageStartEvent(messageId: currentMessageId);
+        }
+        continue;
+      }
+
+      if (event is anthropic.PingEvent) {
         final currentMessageId = messageId ?? 'anthropic_message';
         if (!startedMessage) {
           startedMessage = true;

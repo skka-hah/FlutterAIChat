@@ -140,7 +140,7 @@ class OpenAiChatCompletionsRuntime extends ProtocolExecutionRuntime {
       onUsageExtracted: (value) => usage = value,
       onOutputLength: () =>
           termination = ProtocolStreamTermination.outputLength,
-    ).timeout(idleTimeout);
+    );
     return ProtocolStreamExecutionResult(
       events: events,
       readStreamUsage: () => usage,

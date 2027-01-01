@@ -170,8 +170,21 @@ class TurnProjectionDispatcher {
     });
   }
 
-  Future<void> clearRuntimePreview({int? turnId}) {
+  Future<void> clearRuntimePreview({int? turnId, int? runId}) {
     return _enqueue(() {
+      final groupId = _groupId;
+      final activeRun = groupId == null
+          ? null
+          : _ref.read(agentRunManagerProvider).mainTurnForGroup(groupId);
+      if (runId != null && activeRun != null && activeRun.runId != runId) {
+        return;
+      }
+      if (turnId != null &&
+          activeRun != null &&
+          activeRun.turnId != null &&
+          activeRun.turnId != turnId) {
+        return;
+      }
       final snapshot =
           _ref.read(streamingTraceRecorderForGroupProvider(_groupId));
       if (snapshot != null &&
@@ -186,9 +199,30 @@ class TurnProjectionDispatcher {
               traceId: snapshot.traceId,
             );
       }
-      _ref
-          .read(runtimeStreamingPreviewForGroupProvider(_groupId).notifier)
-          .clear();
+      final previewNotifier =
+          _ref.read(runtimeStreamingPreviewForGroupProvider(_groupId).notifier);
+      final previewState =
+          _ref.read(runtimeStreamingPreviewForGroupProvider(_groupId));
+      if (turnId == null || previewState.isEmpty) {
+        previewNotifier.clear();
+        return;
+      }
+      final expectedTurnId = '$turnId';
+      final hasForeignTurnMessage = previewState.messages.any((message) {
+        final streamTurnId = message.streamTurnId?.trim();
+        return streamTurnId != null &&
+            streamTurnId.isNotEmpty &&
+            streamTurnId != expectedTurnId;
+      });
+      if (!hasForeignTurnMessage) {
+        previewNotifier.clear();
+        return;
+      }
+      for (final message in previewState.messages) {
+        if (message.streamTurnId?.trim() == expectedTurnId) {
+          previewNotifier.removeMessage(message.messageId);
+        }
+      }
     });
   }
 

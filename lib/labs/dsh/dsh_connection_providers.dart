@@ -227,9 +227,19 @@ class DshConnectionController extends Notifier<DshDebugConnection?> {
     }
     if (next != null) ref.read(dshHostExitedProvider.notifier).state = false;
     if (state != null) {
-      for (final group in ref.read(groupsProvider)) {
+      final seenIds = <int>{};
+      final current = ref.read(currentGroupProvider);
+      final groups = [
+        if (current != null) current,
+        ...ref.read(groupsProvider),
+      ];
+      for (final group in groups) {
         final id = group.id;
-        if (id == null || group.backendId != dshBackendId) continue;
+        if (id == null ||
+            group.backendId != dshBackendId ||
+            !seenIds.add(id)) {
+          continue;
+        }
         ref
             .read(chatBackendPresentationGenerationProvider(id).notifier)
             .state++;

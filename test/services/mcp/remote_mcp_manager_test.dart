@@ -449,9 +449,14 @@ void main() {
     );
     final initialHandlers = manager.buildToolHandlers();
     expect(initialHandlers, hasLength(2));
+    final alphaHandler =
+        initialHandlers.firstWhere((h) => h.descriptor.name == 'alpha');
+    final betaHandler =
+        initialHandlers.firstWhere((h) => h.descriptor.name == 'beta');
 
     await manager.setToolEnabled(saved.id, 'beta', false);
-    expect(await initialHandlers.first.isAvailable(), isFalse);
+    expect(await betaHandler.isAvailable(), isFalse);
+    expect(await alphaHandler.isAvailable(), isTrue);
     expect(manager.buildToolHandlers(), hasLength(1));
 
     // Reconnecting refreshes tool list while keeping beta disabled.

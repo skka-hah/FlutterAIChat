@@ -52,16 +52,17 @@ class DshProjection {
 
   RuntimeStreamingPreviewState get preview {
     final attempt = _attempt;
-    if (attempt == null || attempt.settled || attempt.blocks.isEmpty) {
+    if (attempt == null || attempt.settled || attempt.isEmpty) {
       return const RuntimeStreamingPreviewState();
     }
+    final blocks = attempt.materializeBlocks();
     return RuntimeStreamingPreviewState(messages: [
       RuntimeStreamingPreviewMessage(
         messageId: 'dsh:$sessionId:${attempt.id}',
         responseId: attempt.id,
-        createdAt: attempt.blocks.values.first.createdAt,
+        createdAt: blocks.first.createdAt,
         updatedAt: attempt.updatedAt,
-        blocks: List.unmodifiable(attempt.blocks.values),
+        blocks: blocks,
       ),
     ]);
   }
@@ -394,10 +395,16 @@ class _AssistantAttempt {
   final int turn;
   final int step;
   final int startedAfterSeq;
-  final blocks = SplayTreeMap<int, RuntimeStreamingPreviewBlock>();
+  final _blockDrafts = SplayTreeMap<int, _AssistantBlockDraft>();
   int nextIndex = 0;
   bool settled = false;
   DateTime updatedAt = _time(0);
+
+  bool get isEmpty => _blockDrafts.isEmpty;
+
+  List<RuntimeStreamingPreviewBlock> materializeBlocks() => List.unmodifiable(
+        _blockDrafts.values.map((draft) => draft.toSnapshot()),
+      );
 
   void addChunk(Map<String, dynamic> chunk, DateTime time) {
     final index = chunk['index'];
@@ -419,25 +426,91 @@ class _AssistantAttempt {
       _ => null,
     };
     if (blockType == null) return;
-    final previous = blocks[index];
     final tool = blockType == StreamingContentBlockType.toolUse;
     final text = (type == 'block-end'
         ? (end?[tool ? 'arguments' : 'text'])
         : chunk[tool ? 'argumentsDelta' : 'text']) as String?;
-    blocks[index] = RuntimeStreamingPreviewBlock(
-      contentBlockId: '$id:$index',
-      blockType: blockType,
-      createdAt: previous?.createdAt ?? time,
-      updatedAt: time,
-      isCompleted: type == 'block-end',
-      text: type == 'block-end'
-          ? text ?? previous?.text ?? ''
-          : '${previous?.text ?? ''}${text ?? ''}',
-      toolUseId: (end?['id'] ?? chunk['id']) as String? ?? previous?.toolUseId,
-      toolName:
-          (end?['name'] ?? chunk['name']) as String? ?? previous?.toolName,
+    final toolUseId = (end?['id'] ?? chunk['id']) as String?;
+    final toolName = (end?['name'] ?? chunk['name']) as String?;
+
+    final draft = _blockDrafts.putIfAbsent(
+      index,
+      () => _AssistantBlockDraft(
+        contentBlockId: '$id:$index',
+        blockType: blockType,
+        createdAt: time,
+        updatedAt: time,
+      ),
     );
+    draft.blockType = blockType;
+    draft.updatedAt = time;
+    draft.isCompleted = type == 'block-end';
+    if (toolUseId != null) draft.toolUseId = toolUseId;
+    if (toolName != null) draft.toolName = toolName;
+    if (type == 'block-end') {
+      if (text != null) {
+        draft.replaceText(text);
+      } else {
+        draft.invalidate();
+      }
+    } else if (text != null && text.isNotEmpty) {
+      draft.appendText(text);
+    } else {
+      draft.invalidate();
+    }
     updatedAt = time;
+  }
+}
+
+class _AssistantBlockDraft {
+  _AssistantBlockDraft({
+    required this.contentBlockId,
+    required this.blockType,
+    required this.createdAt,
+    required this.updatedAt,
+  });
+
+  final String contentBlockId;
+  StreamingContentBlockType blockType;
+  final DateTime createdAt;
+  DateTime updatedAt;
+  bool isCompleted = false;
+  String? toolUseId;
+  String? toolName;
+  final StringBuffer _textBuffer = StringBuffer();
+  RuntimeStreamingPreviewBlock? _cachedSnapshot;
+
+  void appendText(String value) {
+    _textBuffer.write(value);
+    _cachedSnapshot = null;
+  }
+
+  void replaceText(String value) {
+    _textBuffer
+      ..clear()
+      ..write(value);
+    _cachedSnapshot = null;
+  }
+
+  void invalidate() {
+    _cachedSnapshot = null;
+  }
+
+  RuntimeStreamingPreviewBlock toSnapshot() {
+    final cached = _cachedSnapshot;
+    if (cached != null) return cached;
+    final snapshot = RuntimeStreamingPreviewBlock(
+      contentBlockId: contentBlockId,
+      blockType: blockType,
+      createdAt: createdAt,
+      updatedAt: updatedAt,
+      isCompleted: isCompleted,
+      text: _textBuffer.toString(),
+      toolUseId: toolUseId,
+      toolName: toolName,
+    );
+    _cachedSnapshot = snapshot;
+    return snapshot;
   }
 }
 

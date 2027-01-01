@@ -12,29 +12,52 @@ class RuntimeStreamingPreviewProjector {
       DateTime timestamp,
     )? onEventConsumed,
   })  : _state = initialState,
-        _onEventConsumed = onEventConsumed;
+        _onEventConsumed = onEventConsumed {
+    for (final message in initialState.messages) {
+      final draft = _PreviewMessageDraft.fromSnapshot(message);
+      _messageDrafts.add(draft);
+      _messageDraftsById[draft.messageId] = draft;
+    }
+  }
 
   RuntimeStreamingPreviewState _state;
+  bool _dirty = false;
+  final List<_PreviewMessageDraft> _messageDrafts = <_PreviewMessageDraft>[];
+  final Map<String, _PreviewMessageDraft> _messageDraftsById =
+      <String, _PreviewMessageDraft>{};
   final void Function(
     RuntimeStreamingPreviewMessage message,
     StreamingMessageEvent event,
     DateTime timestamp,
   )? _onEventConsumed;
 
-  RuntimeStreamingPreviewState currentState() => _state;
+  RuntimeStreamingPreviewState currentState() {
+    if (!_dirty) {
+      return _state;
+    }
+    _dirty = false;
+    _state = RuntimeStreamingPreviewState(
+      messages: _messageDrafts
+          .map((draft) => draft.toSnapshot())
+          .toList(growable: false),
+    );
+    return _state;
+  }
 
   void clear() {
+    _messageDrafts.clear();
+    _messageDraftsById.clear();
+    _dirty = false;
     _state = const RuntimeStreamingPreviewState();
   }
 
   void removeMessage(String messageId) {
-    final messages = _state.messages
-        .where((message) => message.messageId != messageId)
-        .toList(growable: false);
-    if (messages.length == _state.messages.length) {
+    final removed = _messageDraftsById.remove(messageId);
+    if (removed == null) {
       return;
     }
-    _state = _state.copyWith(messages: messages);
+    _messageDrafts.remove(removed);
+    _dirty = true;
   }
 
   void consume(
@@ -52,202 +75,156 @@ class RuntimeStreamingPreviewProjector {
       key: 'streamTurnId',
     );
     if (event is StreamingMessageStartEvent) {
-      _upsertMessage(
-        event.messageId,
-        (current) => RuntimeStreamingPreviewMessage(
-          messageId: event.messageId,
-          createdAt: current?.createdAt ?? timestamp,
-          updatedAt: timestamp,
-          responseId: responseId ?? current?.responseId,
-          streamTraceId: traceId ?? current?.streamTraceId,
-          streamTurnId: turnId ?? current?.streamTurnId,
-          isCompleted: false,
-          blocks: current?.blocks ?? const <RuntimeStreamingPreviewBlock>[],
-        ),
+      final draft = _ensureMessageDraft(event.messageId, timestamp);
+      draft.updateMetadata(
+        updatedAt: timestamp,
+        responseId: responseId,
+        streamTraceId: traceId,
+        streamTurnId: turnId,
+        isCompleted: false,
       );
+      _dirty = true;
       _emitConsumedEvent(
-        messageId: event.messageId,
+        draft: draft,
         event: event,
         timestamp: timestamp,
       );
       return;
     }
     if (event is StreamingMessageStopEvent) {
-      _upsertMessage(
-        event.messageId,
-        (current) => (current ??
-                RuntimeStreamingPreviewMessage(
-                  messageId: event.messageId,
-                  createdAt: timestamp,
-                  updatedAt: timestamp,
-                ))
-            .copyWith(
-          updatedAt: timestamp,
-          responseId: responseId ?? current?.responseId,
-          streamTraceId: traceId ?? current?.streamTraceId,
-          streamTurnId: turnId ?? current?.streamTurnId,
-          isCompleted: true,
-        ),
+      final draft = _ensureMessageDraft(event.messageId, timestamp);
+      draft.updateMetadata(
+        updatedAt: timestamp,
+        responseId: responseId,
+        streamTraceId: traceId,
+        streamTurnId: turnId,
+        isCompleted: true,
       );
+      _dirty = true;
       _emitConsumedEvent(
-        messageId: event.messageId,
+        draft: draft,
         event: event,
         timestamp: timestamp,
       );
       return;
     }
     if (event is StreamingContentBlockStartEvent) {
-      _upsertMessage(event.messageId, (current) {
-        final base = current ??
-            RuntimeStreamingPreviewMessage(
-              messageId: event.messageId,
-              createdAt: timestamp,
-              updatedAt: timestamp,
-            );
-        final blocks = List<RuntimeStreamingPreviewBlock>.from(base.blocks);
-        final existingIndex = blocks.indexWhere(
-          (block) => block.contentBlockId == event.contentBlockId,
-        );
-        final block = RuntimeStreamingPreviewBlock(
+      final draft = _ensureMessageDraft(event.messageId, timestamp);
+      final existing = draft.blocksById[event.contentBlockId];
+      if (existing == null) {
+        final block = _PreviewBlockDraft(
           contentBlockId: event.contentBlockId,
           blockType: event.blockType,
-          createdAt:
-              existingIndex == -1 ? timestamp : blocks[existingIndex].createdAt,
-          updatedAt:
-              existingIndex == -1 ? timestamp : blocks[existingIndex].updatedAt,
+          createdAt: timestamp,
+          updatedAt: timestamp,
           isCompleted: false,
-          text: existingIndex == -1 ? '' : blocks[existingIndex].text,
           toolUseId: event.toolUseId,
           toolName: event.toolName,
         );
-        if (existingIndex == -1) {
-          blocks.add(block);
-        } else {
-          blocks[existingIndex] = block;
+        draft.blocks.add(block);
+        draft.blocksById[block.contentBlockId] = block;
+      } else {
+        existing.blockType = event.blockType;
+        existing.isCompleted = false;
+        if (event.toolUseId != null) {
+          existing.toolUseId = event.toolUseId;
         }
-        return base.copyWith(
-          updatedAt: timestamp,
-          responseId: responseId ?? base.responseId,
-          streamTraceId: traceId ?? base.streamTraceId,
-          streamTurnId: turnId ?? base.streamTurnId,
-          isCompleted: false,
-          blocks: blocks,
-        );
-      });
+        if (event.toolName != null) {
+          existing.toolName = event.toolName;
+        }
+        existing.invalidate();
+      }
+      draft.updateMetadata(
+        updatedAt: timestamp,
+        responseId: responseId,
+        streamTraceId: traceId,
+        streamTurnId: turnId,
+        isCompleted: false,
+      );
+      _dirty = true;
       _emitConsumedEvent(
-        messageId: event.messageId,
+        draft: draft,
         event: event,
         timestamp: timestamp,
       );
       return;
     }
     if (event is StreamingContentBlockDeltaEvent) {
+      final draft = _ensureMessageDraft(event.messageId, timestamp);
       if (event.deltaType == StreamingContentDeltaType.signature) {
-        _upsertMessage(event.messageId, (current) {
-          final base = current ??
-              RuntimeStreamingPreviewMessage(
-                messageId: event.messageId,
-                createdAt: timestamp,
-                updatedAt: timestamp,
-              );
-          return base.copyWith(
-            updatedAt: timestamp,
-            responseId: responseId ?? base.responseId,
-            streamTraceId: traceId ?? base.streamTraceId,
-            streamTurnId: turnId ?? base.streamTurnId,
-            isCompleted: false,
-          );
-        });
+        draft.updateMetadata(
+          updatedAt: timestamp,
+          responseId: responseId,
+          streamTraceId: traceId,
+          streamTurnId: turnId,
+          isCompleted: false,
+        );
+        _dirty = true;
         _emitConsumedEvent(
-          messageId: event.messageId,
+          draft: draft,
           event: event,
           timestamp: timestamp,
         );
         return;
       }
-      _upsertMessage(event.messageId, (current) {
-        final base = current ??
-            RuntimeStreamingPreviewMessage(
-              messageId: event.messageId,
-              createdAt: timestamp,
-              updatedAt: timestamp,
-            );
-        final blocks = List<RuntimeStreamingPreviewBlock>.from(base.blocks);
-        final existingIndex = blocks.indexWhere(
-          (block) => block.contentBlockId == event.contentBlockId,
-        );
-        final previous = existingIndex == -1
-            ? RuntimeStreamingPreviewBlock(
-                contentBlockId: event.contentBlockId,
-                blockType: _inferBlockType(event.deltaType),
-                createdAt: timestamp,
-                updatedAt: timestamp,
-              )
-            : blocks[existingIndex];
-        final nextBlock = previous.copyWith(
-          updatedAt: event.advancesContent ? timestamp : previous.updatedAt,
-          isCompleted: false,
-          text: previous.text + event.value,
-        );
-        if (existingIndex == -1) {
-          blocks.add(nextBlock);
-        } else {
-          blocks[existingIndex] = nextBlock;
-        }
-        return base.copyWith(
+      var block = draft.blocksById[event.contentBlockId];
+      if (block == null) {
+        block = _PreviewBlockDraft(
+          contentBlockId: event.contentBlockId,
+          blockType: _inferBlockType(event.deltaType),
+          createdAt: timestamp,
           updatedAt: timestamp,
-          responseId: responseId ?? base.responseId,
-          streamTraceId: traceId ?? base.streamTraceId,
-          streamTurnId: turnId ?? base.streamTurnId,
-          isCompleted: false,
-          blocks: blocks,
         );
-      });
+        draft.blocks.add(block);
+        draft.blocksById[block.contentBlockId] = block;
+      }
+      if (event.advancesContent) {
+        block.updatedAt = timestamp;
+      }
+      block.isCompleted = false;
+      block.appendText(event.value);
+      draft.updateMetadata(
+        updatedAt: timestamp,
+        responseId: responseId,
+        streamTraceId: traceId,
+        streamTurnId: turnId,
+        isCompleted: false,
+      );
+      _dirty = true;
       _emitConsumedEvent(
-        messageId: event.messageId,
+        draft: draft,
         event: event,
         timestamp: timestamp,
       );
       return;
     }
     if (event is StreamingContentBlockStopEvent) {
-      _upsertMessage(event.messageId, (current) {
-        final base = current ??
-            RuntimeStreamingPreviewMessage(
-              messageId: event.messageId,
-              createdAt: timestamp,
-              updatedAt: timestamp,
-            );
-        final blocks = List<RuntimeStreamingPreviewBlock>.from(base.blocks);
-        final existingIndex = blocks.indexWhere(
-          (block) => block.contentBlockId == event.contentBlockId,
-        );
-        if (existingIndex == -1) {
-          blocks.add(
-            RuntimeStreamingPreviewBlock(
-              contentBlockId: event.contentBlockId,
-              blockType: StreamingContentBlockType.text,
-              createdAt: timestamp,
-              updatedAt: timestamp,
-              isCompleted: true,
-            ),
-          );
-        } else {
-          blocks[existingIndex] = blocks[existingIndex].copyWith(
-            updatedAt: timestamp,
-            isCompleted: true,
-          );
-        }
-        return base.copyWith(
+      final draft = _ensureMessageDraft(event.messageId, timestamp);
+      final existing = draft.blocksById[event.contentBlockId];
+      if (existing == null) {
+        final block = _PreviewBlockDraft(
+          contentBlockId: event.contentBlockId,
+          blockType: StreamingContentBlockType.text,
+          createdAt: timestamp,
           updatedAt: timestamp,
-          responseId: responseId ?? base.responseId,
-          streamTraceId: traceId ?? base.streamTraceId,
-          streamTurnId: turnId ?? base.streamTurnId,
-          blocks: blocks,
+          isCompleted: true,
         );
-      });
+        draft.blocks.add(block);
+        draft.blocksById[block.contentBlockId] = block;
+      } else {
+        existing.updatedAt = timestamp;
+        existing.isCompleted = true;
+        existing.invalidate();
+      }
+      draft.updateMetadata(
+        updatedAt: timestamp,
+        responseId: responseId,
+        streamTraceId: traceId,
+        streamTurnId: turnId,
+      );
+      _dirty = true;
       _emitConsumedEvent(
-        messageId: event.messageId,
+        draft: draft,
         event: event,
         timestamp: timestamp,
       );
@@ -267,14 +244,15 @@ class RuntimeStreamingPreviewProjector {
   }
 
   StreamingContentBlockType _inferBlockType(
-      StreamingContentDeltaType deltaType) {
+    StreamingContentDeltaType deltaType,
+  ) {
     switch (deltaType) {
       case StreamingContentDeltaType.text:
         return StreamingContentBlockType.text;
       case StreamingContentDeltaType.thinking:
+      case StreamingContentDeltaType.signature:
         return StreamingContentBlockType.thinking;
       case StreamingContentDeltaType.inputJson:
-      case StreamingContentDeltaType.signature:
         return StreamingContentBlockType.toolUse;
     }
   }
@@ -299,27 +277,26 @@ class RuntimeStreamingPreviewProjector {
     return messageId.isEmpty ? null : messageId;
   }
 
-  void _upsertMessage(
+  _PreviewMessageDraft _ensureMessageDraft(
     String messageId,
-    RuntimeStreamingPreviewMessage Function(
-      RuntimeStreamingPreviewMessage? current,
-    ) updater,
+    DateTime timestamp,
   ) {
-    final messages = List<RuntimeStreamingPreviewMessage>.from(_state.messages);
-    final index =
-        messages.indexWhere((message) => message.messageId == messageId);
-    final current = index == -1 ? null : messages[index];
-    final next = updater(current);
-    if (index == -1) {
-      messages.add(next);
-    } else {
-      messages[index] = next;
+    final existing = _messageDraftsById[messageId];
+    if (existing != null) {
+      return existing;
     }
-    _state = _state.copyWith(messages: messages);
+    final created = _PreviewMessageDraft(
+      messageId: messageId,
+      createdAt: timestamp,
+      updatedAt: timestamp,
+    );
+    _messageDrafts.add(created);
+    _messageDraftsById[messageId] = created;
+    return created;
   }
 
   void _emitConsumedEvent({
-    required String messageId,
+    required _PreviewMessageDraft draft,
     required StreamingMessageEvent event,
     required DateTime timestamp,
   }) {
@@ -327,12 +304,167 @@ class RuntimeStreamingPreviewProjector {
     if (callback == null) {
       return;
     }
-    final message = _state.messages
-        .where((entry) => entry.messageId == messageId)
-        .lastOrNull;
-    if (message == null) {
-      return;
+    callback(draft.toSnapshot(), event, timestamp);
+  }
+}
+
+class _PreviewMessageDraft {
+  _PreviewMessageDraft({
+    required this.messageId,
+    required this.createdAt,
+    required this.updatedAt,
+    this.responseId,
+    this.streamTraceId,
+    this.streamTurnId,
+    this.isCompleted = false,
+  });
+
+  factory _PreviewMessageDraft.fromSnapshot(
+    RuntimeStreamingPreviewMessage snapshot,
+  ) {
+    final draft = _PreviewMessageDraft(
+      messageId: snapshot.messageId,
+      createdAt: snapshot.createdAt,
+      updatedAt: snapshot.updatedAt,
+      responseId: snapshot.responseId,
+      streamTraceId: snapshot.streamTraceId,
+      streamTurnId: snapshot.streamTurnId,
+      isCompleted: snapshot.isCompleted,
+    );
+    for (final block in snapshot.blocks) {
+      final blockDraft = _PreviewBlockDraft.fromSnapshot(block);
+      draft.blocks.add(blockDraft);
+      draft.blocksById[blockDraft.contentBlockId] = blockDraft;
     }
-    callback(message, event, timestamp);
+    draft._cachedSnapshot = snapshot;
+    return draft;
+  }
+
+  final String messageId;
+  final DateTime createdAt;
+  DateTime updatedAt;
+  String? responseId;
+  String? streamTraceId;
+  String? streamTurnId;
+  bool isCompleted;
+  final List<_PreviewBlockDraft> blocks = <_PreviewBlockDraft>[];
+  final Map<String, _PreviewBlockDraft> blocksById =
+      <String, _PreviewBlockDraft>{};
+  RuntimeStreamingPreviewMessage? _cachedSnapshot;
+
+  void updateMetadata({
+    required DateTime updatedAt,
+    String? responseId,
+    String? streamTraceId,
+    String? streamTurnId,
+    bool? isCompleted,
+  }) {
+    this.updatedAt = updatedAt;
+    if (responseId != null) {
+      this.responseId = responseId;
+    }
+    if (streamTraceId != null) {
+      this.streamTraceId = streamTraceId;
+    }
+    if (streamTurnId != null) {
+      this.streamTurnId = streamTurnId;
+    }
+    if (isCompleted != null) {
+      this.isCompleted = isCompleted;
+    }
+    _cachedSnapshot = null;
+  }
+
+  RuntimeStreamingPreviewMessage toSnapshot() {
+    final cached = _cachedSnapshot;
+    if (cached != null) {
+      return cached;
+    }
+    final snapshot = RuntimeStreamingPreviewMessage(
+      messageId: messageId,
+      createdAt: createdAt,
+      updatedAt: updatedAt,
+      responseId: responseId,
+      streamTraceId: streamTraceId,
+      streamTurnId: streamTurnId,
+      isCompleted: isCompleted,
+      blocks: blocks.map((block) => block.toSnapshot()).toList(growable: false),
+    );
+    _cachedSnapshot = snapshot;
+    return snapshot;
+  }
+}
+
+class _PreviewBlockDraft {
+  _PreviewBlockDraft({
+    required this.contentBlockId,
+    required this.blockType,
+    required this.createdAt,
+    required this.updatedAt,
+    this.isCompleted = false,
+    this.toolUseId,
+    this.toolName,
+    String initialText = '',
+  }) {
+    if (initialText.isNotEmpty) {
+      _textBuffer.write(initialText);
+    }
+  }
+
+  factory _PreviewBlockDraft.fromSnapshot(
+    RuntimeStreamingPreviewBlock snapshot,
+  ) {
+    final draft = _PreviewBlockDraft(
+      contentBlockId: snapshot.contentBlockId,
+      blockType: snapshot.blockType,
+      createdAt: snapshot.createdAt,
+      updatedAt: snapshot.updatedAt,
+      isCompleted: snapshot.isCompleted,
+      toolUseId: snapshot.toolUseId,
+      toolName: snapshot.toolName,
+      initialText: snapshot.text,
+    );
+    draft._cachedSnapshot = snapshot;
+    return draft;
+  }
+
+  final String contentBlockId;
+  StreamingContentBlockType blockType;
+  final DateTime createdAt;
+  DateTime updatedAt;
+  bool isCompleted;
+  String? toolUseId;
+  String? toolName;
+  final StringBuffer _textBuffer = StringBuffer();
+  RuntimeStreamingPreviewBlock? _cachedSnapshot;
+
+  void appendText(String value) {
+    if (value.isNotEmpty) {
+      _textBuffer.write(value);
+    }
+    _cachedSnapshot = null;
+  }
+
+  void invalidate() {
+    _cachedSnapshot = null;
+  }
+
+  RuntimeStreamingPreviewBlock toSnapshot() {
+    final cached = _cachedSnapshot;
+    if (cached != null) {
+      return cached;
+    }
+    final snapshot = RuntimeStreamingPreviewBlock(
+      contentBlockId: contentBlockId,
+      blockType: blockType,
+      createdAt: createdAt,
+      updatedAt: updatedAt,
+      isCompleted: isCompleted,
+      text: _textBuffer.toString(),
+      toolUseId: toolUseId,
+      toolName: toolName,
+    );
+    _cachedSnapshot = snapshot;
+    return snapshot;
   }
 }

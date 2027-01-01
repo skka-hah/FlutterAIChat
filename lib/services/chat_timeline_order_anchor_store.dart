@@ -1,14 +1,15 @@
 class ChatTimelineOrderAnchorStore {
-  final Map<String, _OrderAnchor> _anchors = <String, _OrderAnchor>{};
+  final Map<String, ChatTimelineOrderAnchor> _anchors =
+      <String, ChatTimelineOrderAnchor>{};
 
-  _OrderAnchor remember({
+  ChatTimelineOrderAnchor remember({
     required String logicalId,
     required int anchorMicros,
     required int sequence,
   }) {
     return _anchors.putIfAbsent(
       logicalId,
-      () => _OrderAnchor(
+      () => ChatTimelineOrderAnchor(
         anchorMicros: anchorMicros,
         sequence: sequence,
       ),
@@ -20,8 +21,8 @@ class ChatTimelineOrderAnchorStore {
   }
 }
 
-class _OrderAnchor {
-  const _OrderAnchor({
+class ChatTimelineOrderAnchor {
+  const ChatTimelineOrderAnchor({
     required this.anchorMicros,
     required this.sequence,
   });

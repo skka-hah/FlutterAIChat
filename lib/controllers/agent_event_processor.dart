@@ -88,6 +88,7 @@ class AgentEventProcessor {
   _AssistantDraftStage? _assistantDraftStage;
   int? _toolUseReasoningMessageId;
   ChatMessage? _toolUseReasoningMessage;
+  StringBuffer? _toolUseReasoningBuffer;
   bool _hasPendingConfirmation = false;
   bool _receivedFinalAnswer = false;
   bool _responseOwnedByRuntimePreview = false;
@@ -289,7 +290,10 @@ class AgentEventProcessor {
         null;
     await _ref
         .read(turnProjectionDispatcherProvider(_groupId))
-        .clearRuntimePreview(turnId: _agentTurnId);
+        .clearRuntimePreview(
+          turnId: _agentTurnId,
+          runId: _run?.runId,
+        );
   }
 
   // --- Private helpers ------------------------------------------------------
@@ -484,11 +488,6 @@ class AgentEventProcessor {
     _ensureAssistantDraftStage(_AssistantDraftStage.response);
     if (_currentTurnHasVisibleRuntimePreviewResponse()) {
       _responseOwnedByRuntimePreview = true;
-      _ref.read(chatSendStateForGroupProvider(_groupId).notifier).update(
-            isGenerating: true,
-            phase: ChatSendPhase.streamingResponse,
-          );
-      return;
     }
     _ref.read(chatSendStateForGroupProvider(_groupId).notifier).update(
           isGenerating: true,
@@ -690,13 +689,19 @@ class AgentEventProcessor {
           left: _toolUseReasoningMessage!.payloadJson,
           right: payloadJson,
         )) {
-      final message = _toolUseReasoningMessage!;
+      _toolUseReasoningBuffer ??=
+          StringBuffer(_toolUseReasoningMessage!.reasoningContent ?? '');
+      _toolUseReasoningBuffer!.write(content);
+      final updatedReasoning = _toolUseReasoningBuffer!.toString();
+      _toolUseReasoningMessage = _toolUseReasoningMessage!.copyWith(
+        reasoningContent: updatedReasoning,
+      );
       _ref
           .read(messagesForGroupProvider(_groupId).notifier)
           .appendReasoningToMessage(_toolUseReasoningMessageId!, content);
       await dbHelper.updateMessageReasoning(
         _toolUseReasoningMessageId!,
-        message.reasoningContent,
+        updatedReasoning,
       );
       return;
     }
@@ -718,6 +723,7 @@ class AgentEventProcessor {
     message.id = id;
     _toolUseReasoningMessageId = id;
     _toolUseReasoningMessage = message;
+    _toolUseReasoningBuffer = StringBuffer(content);
     _ref.read(messagesForGroupProvider(_groupId).notifier).addMessage(message);
   }
 

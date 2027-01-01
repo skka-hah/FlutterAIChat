@@ -454,8 +454,8 @@ class ChatTimelineProjectionService {
     }
 
     final runtimePreviewBlocks = <AssistantTurnBlock>[];
+    var sequence = 90000;
     for (final message in runtimePreviewState.messages) {
-      var sequence = 90000;
       final targetTurnId = _resolveProjectedRuntimeTurnId(
         entryTurnId: 'preview:${message.messageId}',
         fallbackTurnId: resolvedTurnId,

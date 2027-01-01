@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:ai_chat/providers/chat_providers.dart';
 import 'package:ai_chat/utils/logger.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -77,7 +79,9 @@ class DshSettingsController extends StateNotifier<DshSettingsAction> {
     final DshDebugConnection config;
     try {
       final key = await _ref.read(dshApiKeyProvider.future);
-      if (!mounted || attempt != _startAttempt) return;
+      if (!mounted || attempt != _startAttempt) {
+        return;
+      }
       config = await startAndroidDshHost(key);
     } on Exception {
       if (mounted && attempt == _startAttempt) {
@@ -85,7 +89,10 @@ class DshSettingsController extends StateNotifier<DshSettingsAction> {
       }
       return;
     }
-    if (!mounted || attempt != _startAttempt) return;
+    if (!mounted || attempt != _startAttempt) {
+      unawaited(stopAndroidDshHost().catchError((Object _) {}));
+      return;
+    }
     state = DshSettingsAction.idle;
     await connect(config);
   }

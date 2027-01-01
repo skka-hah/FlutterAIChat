@@ -17,6 +17,7 @@ import '../llm_config.dart';
 import '../llm_request_options.dart';
 import '../runtime/protocol_request_spec.dart';
 import '../streaming_decision_accumulator.dart';
+import '../streaming_message_event.dart';
 import 'adapter_utils.dart';
 import 'api_style_adapter.dart';
 import '../api_protocol_resolver.dart';
@@ -311,20 +312,20 @@ class SdkAnthropicMessagesAdapter extends ApiStyleAdapter {
       if (text != null) textBuffer.write(text);
     }
 
+    final assistantMessage = normalizeAggregatedText(textBuffer.toString());
     final visibleReasoning =
         normalizeAggregatedText(reasoningBuffer.toString());
 
     if (toolCalls.isNotEmpty) {
       return ModelTurnDecision(
         toolCalls: toolCalls,
-        assistantMessage: null,
+        assistantMessage: assistantMessage,
         visibleReasoning: visibleReasoning,
         providerState: providerState,
         isTerminal: false,
       );
     }
 
-    final assistantMessage = normalizeAggregatedText(textBuffer.toString());
     if (assistantMessage == null) return null;
     return ModelTurnDecision(
       toolCalls: const [],
@@ -370,31 +371,33 @@ class SdkAnthropicMessagesAdapter extends ApiStyleAdapter {
   ) {
     final blocks = <Map<String, dynamic>>[];
 
-    final reasoning = snapshot.reasoning;
-    if (reasoning != null && reasoning.isNotEmpty) {
-      final signature =
-          snapshot.providerState['anthropic_thinking_signature']?.toString() ??
-              '';
-      blocks.add({
-        'type': 'thinking',
-        'thinking': reasoning,
-        'signature': signature,
-      });
-    }
-
-    final text = snapshot.text;
-    if (text != null && text.isNotEmpty) {
-      blocks.add({'type': 'text', 'text': text});
-    }
-
-    for (final tc in snapshot.toolCalls) {
-      if (tc.id == null || tc.toolName == null) continue;
-      blocks.add({
-        'type': 'tool_use',
-        'id': tc.id,
-        'name': tc.toolName,
-        'input': _safeDecodeArgs(tc.argumentsBuffer),
-      });
+    for (final block in snapshot.blocks) {
+      switch (block.type) {
+        case StreamingContentBlockType.thinking:
+          if (block.text.isEmpty) continue;
+          final signature = (block.metadataText != null &&
+                  block.metadataText!.isNotEmpty)
+              ? block.metadataText!
+              : snapshot.providerState['anthropic_thinking_signature']
+                      ?.toString() ??
+                  '';
+          blocks.add({
+            'type': 'thinking',
+            'thinking': block.text,
+            'signature': signature,
+          });
+        case StreamingContentBlockType.text:
+          if (block.text.isEmpty) continue;
+          blocks.add({'type': 'text', 'text': block.text});
+        case StreamingContentBlockType.toolUse:
+          if (block.toolUseId == null || block.toolName == null) continue;
+          blocks.add({
+            'type': 'tool_use',
+            'id': block.toolUseId,
+            'name': block.toolName,
+            'input': _safeDecodeArgs(block.text),
+          });
+      }
     }
 
     if (blocks.isEmpty) return null;
@@ -504,7 +507,7 @@ class SdkAnthropicMessagesAdapter extends ApiStyleAdapter {
             })
         .toList(growable: false);
 
-    return <String, dynamic>{
+    final payload = <String, dynamic>{
       'model': modelName,
       if (systemText != null) 'system': systemText,
       'messages': messages,
@@ -526,6 +529,8 @@ class SdkAnthropicMessagesAdapter extends ApiStyleAdapter {
           requestOptions.reasoningEffort != 'none')
         'output_config': {'effort': requestOptions.reasoningEffort},
     };
+    _applyCacheHints(payload, requestOptions.cache);
+    return payload;
   }
 
   List<Map<String, dynamic>> _buildUserContentParts({

@@ -1,11 +1,14 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:http/http.dart' as http;
 
 import '../../models/tool/tool_result.dart';
 import '../web_search_images.dart';
 import 'web_search_types.dart';
+
+const int _maxSearchResponseBytes = 4 * 1024 * 1024;
 
 /// Unified provider-level search callback accepting runtime credentials and
 /// optional structured filters.
@@ -93,13 +96,15 @@ StructuredProviderWebSearcher buildExaWebSearcher({
         endpoint,
         abortTrigger: abort.future,
       )
+        ..followRedirects = false
         ..headers['Content-Type'] = 'application/json'
         ..headers['x-api-key'] = normalizedApiKey
         ..body = jsonEncode(payload);
-      final response = await resolvedClient
-          .send(request)
-          .then(http.Response.fromStream)
-          .timeout(searchTimeout);
+      final response = await _sendBoundedRequest(
+        resolvedClient,
+        request,
+        timeout: searchTimeout,
+      );
       if (response.statusCode < 200 || response.statusCode >= 300) {
         return _httpFailureResult(
           query: query,
@@ -107,7 +112,8 @@ StructuredProviderWebSearcher buildExaWebSearcher({
           statusCode: response.statusCode,
         );
       }
-      final decoded = jsonDecode(utf8.decode(response.bodyBytes));
+      final decoded =
+          jsonDecode(utf8.decode(response.bodyBytes, allowMalformed: true));
       final rawResults =
           decoded is Map<String, dynamic> ? decoded['results'] : null;
       if (decoded is! Map<String, dynamic> ||
@@ -207,12 +213,14 @@ StructuredProviderWebSearcher buildBraveWebSearcher({
         uri,
         abortTrigger: abort.future,
       )
+        ..followRedirects = false
         ..headers['Accept'] = 'application/json'
         ..headers['X-Subscription-Token'] = normalizedApiKey;
-      final response = await resolvedClient
-          .send(request)
-          .then(http.Response.fromStream)
-          .timeout(searchTimeout);
+      final response = await _sendBoundedRequest(
+        resolvedClient,
+        request,
+        timeout: searchTimeout,
+      );
       if (response.statusCode < 200 || response.statusCode >= 300) {
         return _httpFailureResult(
           query: query,
@@ -220,7 +228,8 @@ StructuredProviderWebSearcher buildBraveWebSearcher({
           statusCode: response.statusCode,
         );
       }
-      final decoded = jsonDecode(utf8.decode(response.bodyBytes));
+      final decoded =
+          jsonDecode(utf8.decode(response.bodyBytes, allowMalformed: true));
       if (decoded is! Map<String, dynamic>) {
         return _failureResult(
           query: query,
@@ -331,13 +340,15 @@ StructuredProviderWebSearcher buildSerperWebSearcher({
         endpoint,
         abortTrigger: abort.future,
       )
+        ..followRedirects = false
         ..headers['Content-Type'] = 'application/json'
         ..headers['X-API-KEY'] = normalizedApiKey
         ..body = jsonEncode(payload);
-      final response = await resolvedClient
-          .send(request)
-          .then(http.Response.fromStream)
-          .timeout(searchTimeout);
+      final response = await _sendBoundedRequest(
+        resolvedClient,
+        request,
+        timeout: searchTimeout,
+      );
       if (response.statusCode < 200 || response.statusCode >= 300) {
         return _httpFailureResult(
           query: query,
@@ -345,7 +356,8 @@ StructuredProviderWebSearcher buildSerperWebSearcher({
           statusCode: response.statusCode,
         );
       }
-      final decoded = jsonDecode(utf8.decode(response.bodyBytes));
+      final decoded =
+          jsonDecode(utf8.decode(response.bodyBytes, allowMalformed: true));
       if (decoded is! Map<String, dynamic>) {
         return _failureResult(
           query: query,
@@ -463,15 +475,18 @@ StructuredProviderWebSearcher buildSearxngWebSearcher({
         'GET',
         uri,
         abortTrigger: abort.future,
-      )..headers['Accept'] = 'application/json';
+      )
+        ..followRedirects = false
+        ..headers['Accept'] = 'application/json';
       final token = apiKey?.trim() ?? '';
       if (token.isNotEmpty) {
         request.headers['Authorization'] = 'Bearer $token';
       }
-      final response = await resolvedClient
-          .send(request)
-          .then(http.Response.fromStream)
-          .timeout(searchTimeout);
+      final response = await _sendBoundedRequest(
+        resolvedClient,
+        request,
+        timeout: searchTimeout,
+      );
       if (response.statusCode < 200 || response.statusCode >= 300) {
         return _httpFailureResult(
           query: query,
@@ -479,7 +494,8 @@ StructuredProviderWebSearcher buildSearxngWebSearcher({
           statusCode: response.statusCode,
         );
       }
-      final decoded = jsonDecode(utf8.decode(response.bodyBytes));
+      final decoded =
+          jsonDecode(utf8.decode(response.bodyBytes, allowMalformed: true));
       final rawResults =
           decoded is Map<String, dynamic> ? decoded['results'] : null;
       if (decoded is! Map<String, dynamic> || rawResults is! List) {
@@ -574,10 +590,11 @@ StructuredProviderWebSearcher buildOpenAlexWebSearcher({
       )
         ..headers['Accept'] = 'application/json'
         ..headers['User-Agent'] = 'FlutterAIChat/1.0 (OpenAlex academic search)';
-      final response = await resolvedClient
-          .send(request)
-          .then(http.Response.fromStream)
-          .timeout(searchTimeout);
+      final response = await _sendBoundedRequest(
+        resolvedClient,
+        request,
+        timeout: searchTimeout,
+      );
       if (response.statusCode < 200 || response.statusCode >= 300) {
         return _httpFailureResult(
           query: query,
@@ -585,7 +602,8 @@ StructuredProviderWebSearcher buildOpenAlexWebSearcher({
           statusCode: response.statusCode,
         );
       }
-      final decoded = jsonDecode(utf8.decode(response.bodyBytes));
+      final decoded =
+          jsonDecode(utf8.decode(response.bodyBytes, allowMalformed: true));
       final rawResults =
           decoded is Map<String, dynamic> ? decoded['results'] : null;
       if (decoded is! Map<String, dynamic> || rawResults is! List) {
@@ -679,10 +697,11 @@ StructuredProviderWebSearcher buildWikimediaImageSearcher({
       )
         ..headers['Accept'] = 'application/json'
         ..headers['User-Agent'] = 'FlutterAIChat/1.0 (Wikimedia Commons search)';
-      final response = await resolvedClient
-          .send(request)
-          .then(http.Response.fromStream)
-          .timeout(imageSearchTimeout);
+      final response = await _sendBoundedRequest(
+        resolvedClient,
+        request,
+        timeout: imageSearchTimeout,
+      );
       if (response.statusCode < 200 || response.statusCode >= 300) {
         return _httpFailureResult(
           query: query,
@@ -690,7 +709,8 @@ StructuredProviderWebSearcher buildWikimediaImageSearcher({
           statusCode: response.statusCode,
         );
       }
-      final decoded = jsonDecode(utf8.decode(response.bodyBytes));
+      final decoded =
+          jsonDecode(utf8.decode(response.bodyBytes, allowMalformed: true));
       if (decoded is! Map<String, dynamic>) {
         return _failureResult(
           query: query,
@@ -918,12 +938,32 @@ String _reconstructOpenAlexAbstract(Object? invertedIndex) {
 
 String _extractWikimediaDescription(Map? extmetadata, String? fileTitle) {
   String cleanHtml(String raw) {
-    return raw
+    final stripped = raw
         .replaceAll(RegExp(r'<[^>]+>'), ' ')
         .replaceAll('&nbsp;', ' ')
-        .replaceAll('&amp;', '&')
         .replaceAll('&quot;', '"')
         .replaceAll('&#39;', "'")
+        .replaceAll('&apos;', "'")
+        .replaceAll('&lt;', '<')
+        .replaceAll('&gt;', '>');
+    final decodedNumeric = stripped.replaceAllMapped(
+      RegExp(r'&#(?:x([0-9a-fA-F]+)|(\d+));'),
+      (match) {
+        final hex = match.group(1);
+        final dec = match.group(2);
+        final codePoint =
+            hex != null ? int.tryParse(hex, radix: 16) : int.tryParse(dec!);
+        if (codePoint == null ||
+            codePoint < 0x20 ||
+            codePoint > 0x10FFFF ||
+            (codePoint >= 0xD800 && codePoint <= 0xDFFF)) {
+          return ' ';
+        }
+        return String.fromCharCode(codePoint);
+      },
+    );
+    return decodedNumeric
+        .replaceAll('&amp;', '&')
         .replaceAll(RegExp(r'\s+'), ' ')
         .trim();
   }
@@ -1030,6 +1070,34 @@ ToolResult _failureResult({
       errorMessage: reason,
     );
 
+Future<http.Response> _sendBoundedRequest(
+  http.Client client,
+  http.BaseRequest request, {
+  required Duration timeout,
+  int maxBytes = _maxSearchResponseBytes,
+}) async {
+  return (() async {
+    final streamed = await client.send(request);
+    final builder = BytesBuilder(copy: false);
+    await for (final chunk in streamed.stream) {
+      if (builder.length + chunk.length > maxBytes) {
+        throw const FormatException('Search response exceeded size limit');
+      }
+      builder.add(chunk);
+    }
+    return http.Response.bytes(
+      builder.takeBytes(),
+      streamed.statusCode,
+      request: streamed.request,
+      headers: streamed.headers,
+      isRedirect: streamed.isRedirect,
+      persistentConnection: streamed.persistentConnection,
+      reasonPhrase: streamed.reasonPhrase,
+    );
+  })()
+      .timeout(timeout);
+}
+
 ToolResult _exceptionResult({
   required String query,
   required String provider,
@@ -1038,7 +1106,11 @@ ToolResult _exceptionResult({
 }) {
   final timedOut = error is TimeoutException;
   if (timedOut && !abort.isCompleted) abort.complete();
-  final reason = timedOut ? 'search_timeout' : 'network_error';
+  final reason = timedOut
+      ? 'search_timeout'
+      : error is FormatException
+          ? 'invalid_response'
+          : 'network_error';
   return ToolResult(
     toolName: 'web_search',
     status: ToolExecutionStatus.failure,

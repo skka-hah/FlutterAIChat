@@ -112,12 +112,17 @@ class ModelRecommendationWebTools {
           client: transport,
           searchTimeout: window.requireRemaining(),
         );
-        final result = await router.search(
-          query: query,
-          maxResults: maxResults,
-          options: options,
-          bypassCache: true,
-        );
+        final ToolResult result;
+        try {
+          result = await router.search(
+            query: query,
+            maxResults: maxResults,
+            options: options,
+            bypassCache: true,
+          );
+        } finally {
+          router.close();
+        }
         window.requireRemaining();
         if (transport.admissionFailure case final error?) throw error;
         _checkResult(result);

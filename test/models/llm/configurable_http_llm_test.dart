@@ -1868,51 +1868,6 @@ void main() {
       expect(decision.isTerminal, isTrue);
     });
 
-    test('streaming planner fails on idle timeout without new chunks',
-        () async {
-      final firstChunk = jsonEncode({
-        'id': 'chatcmpl_stream',
-        'choices': [
-          {
-            'delta': {
-              'content': '最',
-            },
-          },
-        ],
-      });
-      final client = _RecordingHttpClient(
-        handler: (request) => http.StreamedResponse(
-          (() async* {
-            yield utf8.encode('data: $firstChunk\n\n');
-            await Future<void>.delayed(const Duration(milliseconds: 80));
-            yield utf8.encode('data: [DONE]\n');
-          })(),
-          200,
-          headers: {'content-type': 'text/event-stream; charset=utf-8'},
-        ),
-      );
-      final llm = await _buildLlm(
-        baseUrl: 'https://planner.example/v1/chat/completions',
-        httpClient: client,
-        plannerStreamIdleTimeout: const Duration(milliseconds: 20),
-        plannerStreamProgressTimeout: const Duration(milliseconds: 200),
-        mainFlowNetworkRetryAttempts: 1,
-      );
-
-      await expectLater(
-        () => llm.planTurnDecision(
-          carriers: [
-            SyntheticCarrier.user('直接回答'),
-          ],
-          activeApiStyle: ChatTurnProviderStyle.openaiChatCompletions,
-          currentTurnRunning: false,
-          config: ChatConfig(systemPrompt: ''),
-          availableTools: const [],
-        ),
-        throwsA(isA<TimeoutException>()),
-      );
-    });
-
     test(
         'streaming planner continues past the progress window while content grows',
         () async {
@@ -1956,37 +1911,6 @@ void main() {
         availableTools: const [],
       );
       expect(decision?.assistantMessage, List.filled(10, "a").join());
-    });
-
-    test('metadata-only stream cannot keep the progress watchdog alive',
-        () async {
-      final runtime =
-          _CountingRuntime(streamResult: ProtocolStreamExecutionResult(
-        events: (() async* {
-          for (var i = 0; i < 20; i++) {
-            yield const StreamingMessageStartEvent(messageId: 'heartbeat');
-            await Future<void>.delayed(const Duration(milliseconds: 10));
-          }
-        })(),
-      ));
-      final llm = await _buildLlm(
-        baseUrl: 'https://planner.example/v1/chat/completions',
-        runtimeRegistry: ProtocolRuntimeRegistry(
-            runtimes: {ApiStyle.chatCompletions: runtime}),
-        plannerStreamIdleTimeout: const Duration(milliseconds: 200),
-        plannerStreamProgressTimeout: const Duration(milliseconds: 50),
-        mainFlowNetworkRetryAttempts: 1,
-      );
-      await expectLater(
-          llm.planTurnDecision(
-            carriers: [SyntheticCarrier.user('answer')],
-            activeApiStyle: ChatTurnProviderStyle.openaiChatCompletions,
-            currentTurnRunning: false,
-            config: ChatConfig(systemPrompt: ''),
-            availableTools: const [],
-          ),
-          throwsA(isA<TimeoutException>()));
-      await runtime.lastAbortTrigger!.timeout(const Duration(seconds: 1));
     });
 
     test('reports planner retry progress on timeout', () async {

@@ -47,5 +47,79 @@ void main() {
         '2026-04-01T16:30:00+08:00',
       );
     });
+
+    test('exposes android and ios as supported platforms', () {
+      final handler = CreateCalendarEventToolHandler(
+        calendarEventCreator: ({
+          required title,
+          required startAt,
+          endAt,
+          location,
+          notes,
+        }) async =>
+            const ToolResult(
+          toolName: 'create_calendar_event',
+          status: ToolExecutionStatus.success,
+        ),
+      );
+      expect(handler.definition.supportedPlatforms, ['android', 'ios']);
+    });
+
+    test('validates endAt type, blank omission, and chronological order',
+        () async {
+      final handler = CreateCalendarEventToolHandler(
+        calendarEventCreator: ({
+          required title,
+          required startAt,
+          endAt,
+          location,
+          notes,
+        }) async =>
+            const ToolResult(
+          toolName: 'create_calendar_event',
+          status: ToolExecutionStatus.success,
+        ),
+      );
+      final now = DateTime.parse('2026-03-31T09:00:00+08:00');
+
+      final nonStringEndAt = await handler.normalizeArguments(
+        rawArguments: {
+          'title': '评审',
+          'startAt': '2026-04-01T15:00:00+08:00',
+          'endAt': 12345,
+        },
+        userMessage: '安排评审',
+        history: const [],
+        now: now,
+      );
+      expect(nonStringEndAt.isValid, isFalse);
+      expect(nonStringEndAt.errorCode, 'invalid_end_at');
+
+      final blankEndAt = await handler.normalizeArguments(
+        rawArguments: {
+          'title': '评审',
+          'startAt': '2026-04-01T15:00:00+08:00',
+          'endAt': '   ',
+        },
+        userMessage: '安排评审',
+        history: const [],
+        now: now,
+      );
+      expect(blankEndAt.isValid, isTrue);
+      expect(blankEndAt.normalizedArguments.containsKey('endAt'), isFalse);
+
+      final endBeforeStart = await handler.normalizeArguments(
+        rawArguments: {
+          'title': '评审',
+          'startAt': '2026-04-01T15:00:00+08:00',
+          'endAt': '2026-04-01T15:00:00+08:00',
+        },
+        userMessage: '安排评审',
+        history: const [],
+        now: now,
+      );
+      expect(endBeforeStart.isValid, isFalse);
+      expect(endBeforeStart.errorCode, 'invalid_end_at');
+    });
   });
 }
