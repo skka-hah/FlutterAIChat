@@ -8,6 +8,21 @@ import '../../models/chat/chat_attachment.dart';
 import 'document_input.dart';
 import 'image_picker_chat_attachment_picker_service.dart';
 
+/// Structured payload read from [MobileInput.readWithDraft].
+class MobileInputReadResult {
+  const MobileInputReadResult({
+    this.attachments = const <ChatAttachment>[],
+    this.draftTexts = const <String>[],
+    this.draftTextTruncated = false,
+  });
+
+  final List<ChatAttachment> attachments;
+  final List<String> draftTexts;
+  final bool draftTextTruncated;
+
+  bool get isEmpty => attachments.isEmpty && draftTexts.isEmpty;
+}
+
 /// Local pick, paste and share-in. Only the composer can accept a draft.
 /// Incoming data never starts a conversation or sends anything automatically.
 class MobileInput {
@@ -60,6 +75,21 @@ class MobileInput {
     ValueChanged<int>? onSkipped,
     VoidCallback? onDocumentReadStarted,
   }) async {
+    final result = await readWithDraft(
+      method,
+      onSkipped: onSkipped,
+      onDocumentReadStarted: onDocumentReadStarted,
+    );
+    return result.attachments;
+  }
+
+  /// Reads attachments and optional plain-text draft inflows (for example
+  /// Android `ACTION_PROCESS_TEXT` selections) without auto-sending.
+  static Future<MobileInputReadResult> readWithDraft(
+    String method, {
+    ValueChanged<int>? onSkipped,
+    VoidCallback? onDocumentReadStarted,
+  }) async {
     final String? requestId;
     if (reportsDocumentReads && onDocumentReadStarted != null) {
       requestId = '${++_documentReadSequence}';
@@ -76,14 +106,26 @@ class MobileInput {
     }
     if (items == null || items.isEmpty) {
       if (method == 'paste') throw const FormatException('剪贴板中没有可添加的图片或文档');
-      return const [];
+      return const MobileInputReadResult();
     }
     final selected = <ChatAttachment>[];
+    final draftTexts = <String>[];
+    var draftTextTruncated = false;
     var skipped = 0;
     for (final value in items) {
       final item = value as Map;
       if (item['skipped'] case final int count) {
         skipped += count;
+        continue;
+      }
+      if (item['draftText'] case final String rawDraft) {
+        final normalized = rawDraft.trim();
+        if (normalized.isNotEmpty) {
+          draftTexts.add(normalized);
+          if (item['truncated'] == true) {
+            draftTextTruncated = true;
+          }
+        }
         continue;
       }
       try {
@@ -102,11 +144,15 @@ class MobileInput {
       }
     }
     if (skipped != 0) {
-      if (selected.isEmpty) {
+      if (selected.isEmpty && draftTexts.isEmpty) {
         throw const FormatException('无法读取文件，请检查格式、大小或访问权限');
       }
       onSkipped?.call(skipped);
     }
-    return selected;
+    return MobileInputReadResult(
+      attachments: selected,
+      draftTexts: draftTexts,
+      draftTextTruncated: draftTextTruncated,
+    );
   }
 }

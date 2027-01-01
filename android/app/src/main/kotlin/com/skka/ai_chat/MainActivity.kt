@@ -16,6 +16,7 @@ class MainActivity : FlutterActivity() {
     private var mobileInput: MobileInput? = null
     private var conversationFileSave: ConversationFileSave? = null
     private var calendarReader: CalendarReader? = null
+    private var locationBridge: LocationBridge? = null
 
     override fun onRequestPermissionsResult(
         requestCode: Int, permissions: Array<out String>, grantResults: IntArray
@@ -30,6 +31,10 @@ class MainActivity : FlutterActivity() {
             calendarReader?.permissionResult(
                 grantResults.firstOrNull() == android.content.pm.PackageManager.PERMISSION_GRANTED
             )
+            return
+        }
+        if (requestCode == LocationBridge.REQUEST) {
+            locationBridge?.onRequestPermissionsResult(permissions, grantResults)
             return
         }
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
@@ -66,6 +71,7 @@ class MainActivity : FlutterActivity() {
         mobileInput?.capture(intent)
         conversationFileSave = ConversationFileSave(this, flutterEngine.dartExecutor.binaryMessenger)
         calendarReader = CalendarReader(this)
+        locationBridge = LocationBridge(this)
         inlineWebViewTouches = InlineWebViewTouches(flutterEngine)
 
         productChannels.attach(flutterEngine.dartExecutor.binaryMessenger) { applicationContext }
@@ -74,15 +80,35 @@ class MainActivity : FlutterActivity() {
             flutterEngine.dartExecutor.binaryMessenger,
             HOST_TOOLS_CHANNEL
         ).setMethodCallHandler { call, result ->
-            if (call.method == "listCalendarEvents") {
-                val arguments = call.arguments as? Map<*, *>
-                calendarReader?.listCalendarEvents(arguments, result)
-                    ?: result.success(mapOf("status" to "failed", "message" to "detached"))
-                return@setMethodCallHandler
-            }
-            if (call.method != "launchHostIntent") {
-                result.notImplemented()
-                return@setMethodCallHandler
+            when (call.method) {
+                "listCalendarEvents" -> {
+                    val arguments = call.arguments as? Map<*, *>
+                    calendarReader?.listCalendarEvents(arguments, result)
+                        ?: result.success(mapOf("status" to "failed", "message" to "detached"))
+                    return@setMethodCallHandler
+                }
+                "getLocationPermissionState" -> {
+                    locationBridge?.getLocationPermissionState(result)
+                        ?: result.success(mapOf("status" to "unsupported"))
+                    return@setMethodCallHandler
+                }
+                "getCurrentLocation" -> {
+                    val arguments = call.arguments as? Map<*, *>
+                    locationBridge?.getCurrentLocation(arguments, result)
+                        ?: result.success(mapOf("status" to "failed", "message" to "detached"))
+                    return@setMethodCallHandler
+                }
+                "cancelLocationRequest" -> {
+                    val arguments = call.arguments as? Map<*, *>
+                    locationBridge?.cancelLocationRequest(arguments, result)
+                        ?: result.success(mapOf("cancelled" to false))
+                    return@setMethodCallHandler
+                }
+                "launchHostIntent" -> {}
+                else -> {
+                    result.notImplemented()
+                    return@setMethodCallHandler
+                }
             }
 
             val payload = call.arguments as? Map<*, *>
@@ -93,6 +119,7 @@ class MainActivity : FlutterActivity() {
             val launchResult = when (action) {
                 "create_reminder" -> launchReminderIntent(arguments)
                 "create_calendar_event" -> launchCalendarEventIntent(arguments)
+                "set_timer", "start_timer" -> launchTimerIntent(arguments)
                 "save_image_to_gallery" -> {
                     conversationFileSave?.saveImage(arguments, result)
                         ?: result.error("detached", null, null)
@@ -124,6 +151,8 @@ class MainActivity : FlutterActivity() {
         conversationFileSave = null
         calendarReader?.dispose()
         calendarReader = null
+        locationBridge?.dispose()
+        locationBridge = null
         super.cleanUpFlutterEngine(flutterEngine)
     }
 
@@ -207,6 +236,30 @@ class MainActivity : FlutterActivity() {
         return launchIntent(intent)
     }
 
+    private fun launchTimerIntent(arguments: Map<*, *>): Map<String, String> {
+        val lengthSeconds = (arguments["lengthSeconds"] as? Number)?.toInt()
+            ?: (arguments["durationSeconds"] as? Number)?.toInt()
+            ?: return mapOf("status" to "failed", "message" to "missing_length_seconds")
+        if (lengthSeconds !in 1..MAX_TIMER_SECONDS) {
+            return mapOf("status" to "failed", "message" to "invalid_length_seconds")
+        }
+        val label = ((arguments["message"] as? String) ?: (arguments["label"] as? String))
+            ?.replace(Regex("[\\r\\n\\t]+"), " ")
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() }
+            ?.take(MAX_TIMER_LABEL_LENGTH)
+
+        val intent = Intent(AlarmClock.ACTION_SET_TIMER).apply {
+            putExtra(AlarmClock.EXTRA_LENGTH, lengthSeconds)
+            if (label != null) {
+                putExtra(AlarmClock.EXTRA_MESSAGE, label)
+            }
+            putExtra(AlarmClock.EXTRA_SKIP_UI, false)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        return launchIntent(intent)
+    }
+
     private fun launchIntent(intent: Intent): Map<String, String> {
         return try {
             val resolved = intent.resolveActivity(packageManager)
@@ -245,6 +298,8 @@ class MainActivity : FlutterActivity() {
         private const val HOST_TOOLS_CHANNEL = "ai_chat/host_tools"
         private const val HOST_TOOLS_LOG_TAG = "AIChatHostTools"
         private const val REMINDER_FALLBACK_DURATION_MILLIS = 30 * 60 * 1000L
+        private const val MAX_TIMER_SECONDS = 86400
+        private const val MAX_TIMER_LABEL_LENGTH = 120
     }
 }
 

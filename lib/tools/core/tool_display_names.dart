@@ -65,6 +65,12 @@ String resolveToolDisplayName(String toolName) {
       return '创建日历事件';
     case 'share_result':
       return '分享结果';
+    case 'extract_image_text':
+      return '识别图片文字';
+    case 'scan_image_code':
+      return '扫描二维码/条码';
+    case 'get_current_location':
+      return '获取当前位置';
     default:
       final trimmed = toolName.trim();
       if (trimmed.startsWith('mcp__')) {

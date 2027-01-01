@@ -63,4 +63,19 @@ void main() {
     expect(takes, 1);
     expect(scope.read(composerAttachmentsProvider), isEmpty);
   });
+
+  test('readWithDraft parses ACTION_PROCESS_TEXT entries alongside attachments',
+      () async {
+    messenger.setMockMethodCallHandler(
+        channel,
+        (call) async => [
+              {'draftText': '  外部划词内容  ', 'truncated': true},
+              {'name': 'note.txt', 'bytes': utf8.encode('hello')},
+            ]);
+
+    final result = await MobileInput.readWithDraft('takeShared');
+    expect(result.draftTexts, ['外部划词内容']);
+    expect(result.draftTextTruncated, isTrue);
+    expect(result.attachments.map((item) => item.documentText), ['hello']);
+  });
 }

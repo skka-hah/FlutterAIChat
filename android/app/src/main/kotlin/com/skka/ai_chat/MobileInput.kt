@@ -27,6 +27,8 @@ class MobileInput(private val activity: Activity, messenger: BinaryMessenger) {
     private var pending: PickerRequest? = null
     private val incoming = mutableListOf<Uri>()
     private var sharedText: String? = null
+    private var processText: String? = null
+    private var processTextTruncated = false
     private var skipped = 0
 
     companion object {
@@ -66,12 +68,29 @@ class MobileInput(private val activity: Activity, messenger: BinaryMessenger) {
                     val entry = if (clip != null && clip.itemCount > 0) clip.getItemAt(0) else null
                     read(listOfNotNull(entry?.uri), entry?.text?.toString(), reply, requestId = requestId)
                 }
-                "hasShared" -> reply.success(incoming.isNotEmpty() || sharedText != null || skipped > 0)
+                "hasShared" -> reply.success(
+                    incoming.isNotEmpty() || sharedText != null || processText != null || skipped > 0
+                )
                 "takeShared" -> {
-                    read(incoming.toList(), sharedText, reply, skipped, requestId)
+                    val uris = incoming.toList()
+                    val text = sharedText
+                    val draft = processText
+                    val draftTruncated = processTextTruncated
+                    val omitted = skipped
                     skipped = 0
                     incoming.clear()
                     sharedText = null
+                    processText = null
+                    processTextTruncated = false
+                    read(
+                        uris,
+                        text,
+                        reply,
+                        omitted = omitted,
+                        requestId = requestId,
+                        draftText = draft,
+                        draftTruncated = draftTruncated,
+                    )
                 }
                 else -> reply.notImplemented()
             }
@@ -86,6 +105,24 @@ class MobileInput(private val activity: Activity, messenger: BinaryMessenger) {
     @Suppress("DEPRECATION")
     fun capture(intent: Intent?) {
         if (intent == null) return
+        if (intent.action == Intent.ACTION_PROCESS_TEXT) {
+            try {
+                // Strictly read-only: never setResult() to overwrite source app text.
+                val raw = intent.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT)?.toString()?.trim()
+                if (!raw.isNullOrEmpty()) {
+                    val (truncated, didTruncate) = truncateProcessText(raw, MAX_TEXT)
+                    processText = truncated
+                    processTextTruncated = didTruncate
+                }
+            } catch (_: RuntimeException) {
+                // Ignore malformed external extras without crashing.
+            }
+            intent.action = null
+            if (processText != null) {
+                channel.invokeMethod("incoming", null)
+            }
+            return
+        }
         if (intent.action !in setOf(Intent.ACTION_SEND, Intent.ACTION_SEND_MULTIPLE)) return
         try {
             val usesStream = intent.hasExtra(Intent.EXTRA_STREAM)
@@ -130,6 +167,8 @@ class MobileInput(private val activity: Activity, messenger: BinaryMessenger) {
         reply: MethodChannel.Result,
         omitted: Int = 0,
         requestId: String? = null,
+        draftText: String? = null,
+        draftTruncated: Boolean = false,
     ) {
         worker.execute {
             var documentStarted = false
@@ -143,6 +182,9 @@ class MobileInput(private val activity: Activity, messenger: BinaryMessenger) {
                     try { extract(it, ::reportDocument) } catch (_: Exception) { mapOf("skipped" to 1) }
                 }.toMutableList()
                 if (omitted > 0) values.add(mapOf("skipped" to omitted))
+                if (!draftText.isNullOrBlank()) {
+                    values.add(mapOf("draftText" to draftText, "truncated" to draftTruncated))
+                }
                 if (values.isEmpty() && !text.isNullOrBlank()) {
                     require(text.length <= MAX_SIZE)
                     values.add(mapOf("name" to "Shared.txt", "bytes" to text.toByteArray()))
@@ -152,6 +194,13 @@ class MobileInput(private val activity: Activity, messenger: BinaryMessenger) {
                 activity.runOnUiThread { reply.error("unreadable", null, null) }
             }
         }
+    }
+
+    private fun truncateProcessText(raw: String, maxLength: Int): Pair<String, Boolean> {
+        if (raw.length <= maxLength) return raw to false
+        // Avoid splitting a UTF-16 surrogate pair at the truncation boundary.
+        val end = if (Character.isHighSurrogate(raw[maxLength - 1])) maxLength - 1 else maxLength
+        return raw.substring(0, end) to true
     }
 
     private fun extract(uri: Uri, onDocument: () -> Unit): Map<String, Any> {
