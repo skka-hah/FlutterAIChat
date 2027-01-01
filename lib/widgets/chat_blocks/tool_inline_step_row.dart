@@ -4,6 +4,7 @@ import 'package:ai_chat/theme/app_control_style.dart';
 import 'package:ai_chat/theme/app_spacing.dart';
 import 'package:ai_chat/widgets/tool_renderers/tool_status_badge.dart';
 import 'package:flutter/material.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../animations/action_mark.dart';
 import '../animations/tool_action_glyph.dart';
@@ -46,7 +47,10 @@ class ToolInlineStepRow extends StatelessWidget {
           SizedBox(width: spacing.xs),
           ToolStatusBadge(
               label: model.statusLabel!,
-              statusColor: colors.workflowRunning,
+              statusColor: model.statusLabel == '失败'
+                  ? colors.semantic.state.error
+                  : colors.workflowRunning,
+              icon: model.statusLabel == '失败' ? LucideIcons.circleAlert : null,
               isRunning: model.isRunning),
         ],
       ]),

@@ -214,22 +214,36 @@ class ChatTimelineRow extends ConsumerWidget {
     final toolUiRegistry = ref.watch(toolUiRendererRegistryProvider);
     final motion = Theme.of(context).extension<AppMotion>()!;
 
+    final isFailedMessage = sourceMessage?.status == MessageStatus.failed;
     late final Widget blockWidget;
     switch (block.type) {
       case AssistantTurnBlockType.analysis:
         final hasReasoning = (block.reasoningText ?? '').trim().isNotEmpty;
-        blockWidget = AssistantDocBlock(
-          text: block.text ?? '',
-          reasoningText: block.reasoningText,
-          selectable: true,
-          reasoningVariant: hasReasoning
-              ? ReasoningSectionVariant.finalAnswerCollapsible
-              : ReasoningSectionVariant.toolUseInline,
-          reasoningInitiallyExpanded: hasReasoning,
-          onReasoningExpansionChanged:
-              hasReasoning ? (_) => onActiveStatusLayoutChanged?.call() : null,
-          markdownCacheKey: item.stableKey,
-        );
+        blockWidget = isFailedMessage
+            ? FinalResponseBlock(
+                title: block.title ?? '最终回答',
+                text: block.text ?? '',
+                reasoningText: block.reasoningText,
+                markdownCacheKey: item.stableKey,
+                components: false,
+                isError: true,
+                onReasoningExpansionChanged: hasReasoning
+                    ? (_) => onActiveStatusLayoutChanged?.call()
+                    : null,
+              )
+            : AssistantDocBlock(
+                text: block.text ?? '',
+                reasoningText: block.reasoningText,
+                selectable: true,
+                reasoningVariant: hasReasoning
+                    ? ReasoningSectionVariant.finalAnswerCollapsible
+                    : ReasoningSectionVariant.toolUseInline,
+                reasoningInitiallyExpanded: hasReasoning,
+                onReasoningExpansionChanged: hasReasoning
+                    ? (_) => onActiveStatusLayoutChanged?.call()
+                    : null,
+                markdownCacheKey: item.stableKey,
+              );
         break;
       case AssistantTurnBlockType.finalResponse:
         final isRuntimePreview = block.payload?['isRuntimePreview'] == true;
@@ -307,8 +321,9 @@ class ChatTimelineRow extends ConsumerWidget {
                 ),
           onQuote: terminal ? actions.quote : null,
           onEditPrompt: prompt == null ? null : () => actions.edit(prompt),
-          components:
-              isRuntimePreview || block.payload?['isFinalAnswer'] == true,
+          components: !isFailedMessage &&
+              (isRuntimePreview || block.payload?['isFinalAnswer'] == true),
+          isError: isFailedMessage,
           title: block.title ?? '最终回答',
           text: block.text ?? '',
           reasoningText: block.reasoningText,

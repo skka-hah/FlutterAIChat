@@ -4,8 +4,10 @@ import 'package:ai_chat/models/chat/answer_media.dart';
 import 'package:ai_chat/models/debug/streaming_trace_snapshot.dart';
 import 'package:ai_chat/providers/streaming_trace_providers.dart';
 import 'package:ai_chat/services/presentation/turn_sources.dart';
+import 'package:ai_chat/theme/app_control_style.dart';
 import 'package:ai_chat/theme/app_motion.dart';
 import 'package:ai_chat/theme/app_spacing.dart';
+import 'package:ai_chat/theme/app_theme_context.dart';
 import 'package:ai_chat/theme/app_typography.dart';
 import 'package:ai_chat/widgets/chat_blocks/answer_action_button.dart';
 import 'package:ai_chat/widgets/chat_blocks/answer_media_block.dart';
@@ -19,6 +21,7 @@ import 'package:ai_chat/services/answer_ui/host_answer_ui_engine.dart';
 import 'package:ai_chat/widgets/answer_ui/answer_ui_markdown_bridge.dart';
 import 'package:ai_chat/widgets/markdown/flutter_markdown_impl.dart';
 import 'package:ai_chat/widgets/shared/app_chat_icons.dart';
+import 'package:ai_chat/widgets/shared/app_icon.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
@@ -80,6 +83,10 @@ class FinalResponseBlock extends ConsumerStatefulWidget {
   /// Intermediate planner messages can share this layout without rich content.
   final bool components;
 
+  /// True when this block represents a system/request/tool failure notice
+  /// rather than a normal model reply. Framed in a distinct alert box.
+  final bool isError;
+
   /// Optional streaming trace correlation, only used while [isStreaming].
   final String? streamTraceId;
   final String? streamTurnId;
@@ -102,6 +109,7 @@ class FinalResponseBlock extends ConsumerStatefulWidget {
     this.onOpenLocalLink,
     this.isStreaming = false,
     this.components = true,
+    this.isError = false,
     this.streamTraceId,
     this.streamTurnId,
   });
@@ -320,13 +328,17 @@ class _FinalResponseBlockState extends ConsumerState<FinalResponseBlock>
 
   @override
   Widget build(BuildContext context) {
+    final spec = context.appThemeSpec;
     final motion = Theme.of(context).extension<AppMotion>()!;
     final spacing = Theme.of(context).extension<AppSpacing>()!;
 
     final hasReasoning = (widget.reasoningText ?? '').trim().isNotEmpty;
-    final showTitle = widget.title.trim().isNotEmpty && widget.title != '最终回答';
+    final showTitle =
+        !widget.isError && widget.title.trim().isNotEmpty && widget.title != '最终回答';
     final showCopyButton = !widget.isStreaming && widget.text.trim().isNotEmpty;
-    final references = widget.isStreaming ? null : widget.references;
+    final references =
+        widget.isStreaming || widget.isError ? null : widget.references;
+    final allowComponents = !widget.isError && widget.components;
 
     // Streaming and completed phases render the exact same Markdown subtree
     // so takeover is a pure text update with no visual transition. The
@@ -336,7 +348,7 @@ class _FinalResponseBlockState extends ConsumerState<FinalResponseBlock>
       cacheKey: widget.markdownCacheKey ??
           'final:${widget.title.trim()}:${widget.text.hashCode}',
       child: AnswerSelection(
-        onQuote: widget.isStreaming ? null : widget.onQuote,
+        onQuote: widget.isStreaming || widget.isError ? null : widget.onQuote,
         footer: (hasSelection, quoteSelection) => !showCopyButton
             ? const SizedBox.shrink()
             : Padding(
@@ -348,12 +360,12 @@ class _FinalResponseBlockState extends ConsumerState<FinalResponseBlock>
                       action: _isCopied ? AppChatIcon.copied : AppChatIcon.copy,
                       onPressed: _copyAnswerBody,
                     ),
-                    if (widget.components && widget.onEditPrompt == null)
+                    if (allowComponents && widget.onEditPrompt == null)
                       ReadAnswerButton(
                         answerId: widget.markdownCacheKey,
                         text: () => _readableText,
                       ),
-                    if (widget.onQuote != null)
+                    if (!widget.isError && widget.onQuote != null)
                       AnswerActionButton.action(
                         action: AppChatIcon.quote,
                         onPressed: hasSelection ? quoteSelection : _pickExcerpt,
@@ -389,19 +401,76 @@ class _FinalResponseBlockState extends ConsumerState<FinalResponseBlock>
           visualizationClaims: _visualizationClaims,
           onInsertDraft: widget.onInsertDraft,
           child: AnswerMediaScope(
-            byLine: widget.answerMediaByLine ?? const {},
-            byId: widget.answerMediaById ?? const {},
+            byLine: widget.isError
+                ? const {}
+                : (widget.answerMediaByLine ?? const {}),
+            byId: widget.isError
+                ? const {}
+                : (widget.answerMediaById ?? const {}),
             child: FlutterMarkdownImpl(
               key: _markdownKey,
               data: widget.text,
-              components: widget.components,
-              answerMedia: widget.answerMediaByLine != null,
-              onOpenLocalLink: widget.onOpenLocalLink,
+              components: allowComponents,
+              answerMedia: !widget.isError && widget.answerMediaByLine != null,
+              onOpenLocalLink: widget.isError ? null : widget.onOpenLocalLink,
             ),
           ),
         ),
       ),
     );
+
+    final Widget bodyContent = widget.isError
+        ? Semantics(
+            container: true,
+            child: DecoratedBox(
+              key: const ValueKey('chat-error-notice-card'),
+              decoration: BoxDecoration(
+                color: spec.toolExceptionSurface,
+                borderRadius: BorderRadius.circular(spec.core.radius.lg),
+                border: Border.all(
+                  color: spec.semantic.state.error.withValues(alpha: 0.24),
+                  width: spec.core.stroke.thin,
+                ),
+              ),
+              child: Padding(
+                padding: EdgeInsets.fromLTRB(
+                  spacing.md,
+                  spacing.sm + spacing.xxs,
+                  spacing.md,
+                  spacing.sm,
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        AppIcon(
+                          LucideIcons.circleAlert,
+                          size: AppIconSize.sm,
+                          color: spec.semantic.state.error,
+                        ),
+                        SizedBox(width: spacing.xs),
+                        Flexible(
+                          child: Text(
+                            '未能完成',
+                            style: context.uiText(
+                              AppTextRole.caption,
+                              color: spec.semantic.state.error,
+                              weight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    SizedBox(height: spacing.xs),
+                    stableMarkdown,
+                  ],
+                ),
+              ),
+            ),
+          )
+        : stableMarkdown;
 
     return AnimatedOpacity(
       duration: motion.quick,
@@ -410,9 +479,9 @@ class _FinalResponseBlockState extends ConsumerState<FinalResponseBlock>
       child: Padding(
         padding: EdgeInsets.fromLTRB(
           spacing.sm,
-          0,
+          widget.isError ? spacing.xxs : 0,
           spacing.sm,
-          spacing.xxs,
+          widget.isError ? spacing.xs : spacing.xxs,
         ),
         child: SizedBox(
           width: double.infinity,
@@ -438,7 +507,7 @@ class _FinalResponseBlockState extends ConsumerState<FinalResponseBlock>
                   initiallyExpanded: widget.isStreaming,
                   onExpansionChanged: widget.onReasoningExpansionChanged,
                 ),
-              stableMarkdown,
+              bodyContent,
             ],
           ),
         ),
