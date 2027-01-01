@@ -1,10 +1,12 @@
 import 'package:ai_chat/models/chat/chat_attachment.dart';
 import 'package:ai_chat/models/chat_group.dart';
 import 'package:ai_chat/providers/chat_collection_providers.dart';
+import 'package:ai_chat/providers/chat_dependency_providers.dart';
 import 'package:ai_chat/providers/composer_draft_providers.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
   late ProviderContainer container;
@@ -137,5 +139,46 @@ void main() {
     send.restoreIfEmpty();
     expect(draft.text.text, isEmpty);
     expect(container.read(composerAttachmentsProvider), [photo]);
+  });
+
+  test('throttles rapid burst saves and skips selection-only cursor moves',
+      () async {
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await SharedPreferences.getInstance();
+    final scoped = ProviderContainer(overrides: [
+      sharedPreferencesProvider.overrideWithValue(prefs),
+    ]);
+    addTearDown(scoped.dispose);
+    scoped.read(currentGroupProvider.notifier).state = group;
+
+    final draft = scoped.read(activeComposerDraftProvider);
+    final recovery = scoped.read(chatRecoveryRepositoryProvider);
+    // Leading-edge edit persists immediately for crash durability.
+    draft.text.value = const TextEditingValue(
+      text: 'hello',
+      selection: TextSelection.collapsed(offset: 5),
+    );
+    expect(recovery.read(1, 'draft')?['text'], 'hello');
+    expect(recovery.read(1, 'draft')?['base'], 5);
+
+    // Immediate burst edits within the throttle window coalesce until flushed.
+    draft.text.value = const TextEditingValue(
+      text: 'hello world',
+      selection: TextSelection.collapsed(offset: 11),
+    );
+    expect(recovery.read(1, 'draft')?['text'], 'hello');
+
+    draft.flushSave();
+    expect(recovery.read(1, 'draft')?['text'], 'hello world');
+    expect(recovery.read(1, 'draft')?['base'], 11);
+
+    // Selection-only cursor move does not overwrite persisted selection.
+    draft.text.selection = const TextSelection.collapsed(offset: 2);
+    draft.flushSave();
+    expect(recovery.read(1, 'draft')?['base'], 11);
+
+    // Clearing flushes immediately.
+    draft.text.clear();
+    expect(recovery.read(1, 'draft'), isNull);
   });
 }

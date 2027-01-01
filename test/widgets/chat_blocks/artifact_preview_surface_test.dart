@@ -403,11 +403,16 @@ void main() {
     );
   });
 
-  test('normalizes reported preview height without a three-screen cap', () {
+  test('normalizes reported preview height with finite upper bound', () {
     expect(clampArtifactPreviewHeight(80, viewportHeight: 800), 180);
     expect(clampArtifactPreviewHeight(320, viewportHeight: 800), 320);
     expect(clampArtifactPreviewHeight(2000, viewportHeight: 800), 2000);
     expect(clampArtifactPreviewHeight(5000, viewportHeight: 800), 5000);
+    expect(clampArtifactPreviewHeight(100000, viewportHeight: 800), 12000);
+    expect(
+      clampArtifactPreviewHeight(double.infinity, viewportHeight: 800),
+      260,
+    );
   });
 
   test('runtime preview height stays monotonic when a smaller sample arrives',

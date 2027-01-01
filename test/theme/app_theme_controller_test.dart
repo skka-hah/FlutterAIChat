@@ -43,8 +43,7 @@ void main() {
 
     expect(container.read(appThemeControllerProvider).id, 'claude');
 
-    await Future<void>.delayed(Duration.zero);
-    await Future<void>.delayed(Duration.zero);
+    await pumpEventQueue();
 
     expect(container.read(appThemeControllerProvider).id, 'olive-paper');
   });
@@ -109,8 +108,7 @@ void main() {
     addTearDown(container.dispose);
 
     container.read(appThemeControllerProvider);
-    await Future<void>.delayed(Duration.zero);
-    await Future<void>.delayed(Duration.zero);
+    await pumpEventQueue();
 
     final restored = container.read(appThemeControllerProvider);
     expect(restored.id, 'olive-paper');

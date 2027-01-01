@@ -324,17 +324,30 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
   }
 
   Future<void> _openPersonalTasks() async {
-    final service = PersonalTaskService(
-      repository: PersonalTaskRepository(DatabaseHelper()),
-    );
+    var service = ref.read(personalTaskChatServiceProvider);
+    if (service == null) {
+      final storage = ref.read(databaseProvider);
+      if (storage is! DatabaseHelper) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('个人任务暂不可用')),
+          );
+        }
+        return;
+      }
+      service = PersonalTaskService(
+        repository: PersonalTaskRepository(storage),
+      );
+    }
+    final activeService = service;
     await Navigator.of(context).push<void>(MaterialPageRoute(
       builder: (_) => PersonalTasksPage(
-        load: service.load,
-        readStatuses: service.readStatuses,
-        schedule: service.schedule,
-        cancel: service.cancel,
+        load: activeService.load,
+        readStatuses: activeService.readStatuses,
+        schedule: activeService.schedule,
+        cancel: activeService.cancel,
         openResult: _openPersonalTaskResult,
-        runCatchUp: service.runCatchUpNow,
+        runCatchUp: activeService.runCatchUpNow,
       ),
     ));
   }

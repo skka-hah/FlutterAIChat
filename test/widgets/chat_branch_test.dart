@@ -215,6 +215,7 @@ void main() {
     expect(tester.widget<EditableText>(field).controller, same(draft.text));
     expect(tester.widget<EditableText>(field).focusNode.hasFocus, isTrue);
     await tester.enterText(field, '${draft.text.text}如果下雨呢？');
+    await tester.pump(const Duration(milliseconds: 350));
     await tester.pumpAndSettle();
     expect(draft.document.exportPlainText(), '$answerOnly\n\n如果下雨呢？');
     expect(draft.document.nodes, isEmpty);

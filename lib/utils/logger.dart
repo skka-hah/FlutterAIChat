@@ -153,6 +153,7 @@ class Logger {
     String? reason,
     Map<String, dynamic>? data,
   }) {
+    if (kReleaseMode) return;
     final payload = <String, dynamic>{
       if (reason != null && reason.trim().isNotEmpty) 'reason': reason.trim(),
       ...?data,
@@ -199,7 +200,9 @@ class Logger {
       message: error == null ? message : '$message error=${_stringify(error)}',
       data: data,
     );
-    debugPrint(line);
+    if (!kReleaseMode) {
+      debugPrint(line);
+    }
     unawaited(_fileSink?.writeLine(line));
   }
 

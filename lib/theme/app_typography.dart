@@ -26,6 +26,16 @@ class AppTypography {
     'sans-serif',
   ];
 
+  static List<FontVariation>? _variableWeightFor(
+    String fontFamily,
+    FontWeight? fontWeight,
+  ) {
+    if (fontFamily != uiFontFamily || fontWeight == null) {
+      return null;
+    }
+    return <FontVariation>[FontVariation('wght', fontWeight.value.toDouble())];
+  }
+
   static String resolveUiFontFamily(BuildContext context) {
     return DocumentFontPreviewScope.maybeOf(context)?.uiFontFamily ??
         Theme.of(context)
@@ -77,9 +87,10 @@ class AppTypography {
     FontWeight fontWeight = FontWeight.w400,
     FontStyle fontStyle = FontStyle.normal,
   }) {
+    final fontFamily =
+        context == null ? uiFontFamily : resolveDocumentFontFamily(context);
     return TextStyle(
-      fontFamily:
-          context == null ? uiFontFamily : resolveDocumentFontFamily(context),
+      fontFamily: fontFamily,
       fontFamilyFallback: context == null
           ? documentFontFallback
           : resolveDocumentFontFallback(context),
@@ -88,6 +99,7 @@ class AppTypography {
       height: height,
       fontWeight: fontWeight,
       fontStyle: fontStyle,
+      fontVariations: _variableWeightFor(fontFamily, fontWeight),
     );
   }
 
@@ -100,8 +112,10 @@ class AppTypography {
     FontStyle fontStyle = FontStyle.normal,
     double? letterSpacing,
   }) {
+    final fontFamily =
+        context == null ? uiFontFamily : resolveUiFontFamily(context);
     return TextStyle(
-      fontFamily: context == null ? uiFontFamily : resolveUiFontFamily(context),
+      fontFamily: fontFamily,
       fontFamilyFallback: context == null
           ? documentFontFallback
           : resolveDocumentFontFallback(context),
@@ -110,6 +124,7 @@ class AppTypography {
       height: height,
       fontWeight: fontWeight,
       fontStyle: fontStyle,
+      fontVariations: _variableWeightFor(fontFamily, fontWeight),
       letterSpacing: letterSpacing,
     );
   }

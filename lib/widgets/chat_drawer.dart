@@ -25,6 +25,7 @@ import '../providers/chat_reading_position_providers.dart';
 import '../providers/memory_providers.dart';
 import '../providers/pending_decision_providers.dart';
 import '../services/agent_run_manager.dart';
+import '../storage/local_chat_history.dart';
 import 'assistant_avatar.dart';
 import 'conversation_actions_sheet.dart';
 import 'shared/app_chat_icons.dart';
@@ -64,12 +65,64 @@ enum _TaskFilter {
       };
   final String label;
 
-  bool includes(_DrawerActivity activity) => switch (this) {
+  bool includes(_DrawerGroupClassification activity) => switch (this) {
         recent => true,
-        pending => activity.pendingLabel != null,
-        running => activity.operation != null,
-        newResult => activity.resultId != null,
+        pending => activity.hasPending,
+        running => activity.isRunning,
+        newResult => activity.hasNewResult,
       };
+}
+
+typedef _DrawerGroupClassification = ({
+  bool hasPending,
+  bool isRunning,
+  bool hasNewResult,
+});
+
+sealed class _DrawerListEntry {
+  const _DrawerListEntry();
+}
+
+final class _DrawerEmptyMessageEntry extends _DrawerListEntry {
+  const _DrawerEmptyMessageEntry(this.message, {required this.centered});
+
+  final String message;
+  final bool centered;
+}
+
+final class _DrawerDraftGroupEntry extends _DrawerListEntry {
+  const _DrawerDraftGroupEntry(this.group);
+
+  final ChatGroup group;
+}
+
+final class _DrawerSectionHeaderEntry extends _DrawerListEntry {
+  const _DrawerSectionHeaderEntry(this.title);
+
+  final String title;
+}
+
+final class _DrawerGroupEntry extends _DrawerListEntry {
+  const _DrawerGroupEntry(this.group, {required this.grouped});
+
+  final ChatGroup group;
+  final bool grouped;
+}
+
+final class _DrawerHitsStatusEntry extends _DrawerListEntry {
+  const _DrawerHitsStatusEntry({
+    required this.isLoading,
+    required this.hasError,
+  });
+
+  final bool isLoading;
+  final bool hasError;
+}
+
+final class _DrawerHistoryHitEntry extends _DrawerListEntry {
+  const _DrawerHistoryHitEntry(this.hit);
+
+  final HistoryHit hit;
 }
 
 class _ChatDrawerState extends ConsumerState<ChatDrawer> {
@@ -178,7 +231,7 @@ class _ChatDrawerState extends ConsumerState<ChatDrawer> {
   List<({String? title, List<ChatGroup> groups})> _buildSections(
     List<ChatGroup> visibleGroups,
     Map<int, ChatPlacement> placements,
-    Map<int, _DrawerActivity> activities,
+    Map<int, _DrawerGroupClassification> activities,
   ) {
     final attention = <ChatGroup>[];
     final pinned = <ChatGroup>[];
@@ -195,8 +248,8 @@ class _ChatDrawerState extends ConsumerState<ChatDrawer> {
     for (final group in visibleGroups) {
       final id = group.id;
       final activity = id == null ? null : activities[id];
-      final needsAttention = activity != null &&
-          (activity.pendingLabel != null || activity.operation != null);
+      final needsAttention =
+          activity != null && (activity.hasPending || activity.isRunning);
       if (needsAttention) {
         attention.add(group);
         continue;
@@ -258,9 +311,16 @@ class _ChatDrawerState extends ConsumerState<ChatDrawer> {
         groups.where((g) => placements[g.id] == ChatPlacement.archived).length;
     final archivedOnly = _showArchive && archiveCount > 0;
     final taskFilter = _filter != _TaskFilter.recent;
-    final activities = <int, _DrawerActivity>{
+    final activities = <int, _DrawerGroupClassification>{
       for (final group in groups)
-        if (group.id case final id?) id: ref.watch(_drawerActivityProvider(id)),
+        if (group.id case final id?)
+          id: ref.watch(_drawerActivityProvider(id).select(
+            (a) => (
+              hasPending: a.pendingLabel != null,
+              isRunning: a.operation != null,
+              hasNewResult: a.resultId != null,
+            ),
+          )),
     };
     int countFor(_TaskFilter filter) => switch (filter) {
           _TaskFilter.recent => 0,
@@ -350,6 +410,121 @@ class _ChatDrawerState extends ConsumerState<ChatDrawer> {
         onLongPress: () => showConversationActions(context, ref, group),
       );
     }
+
+    final entries = <_DrawerListEntry>[
+      if (visibleGroups.isEmpty &&
+          !showDraftGroup &&
+          query.isEmpty &&
+          !taskFilter &&
+          !archivedOnly)
+        const _DrawerEmptyMessageEntry('暂无历史对话', centered: true),
+      if ((query.isNotEmpty || taskFilter) &&
+          visibleGroups.isEmpty &&
+          hits.isEmpty &&
+          results?.isLoading != true &&
+          results?.hasError != true &&
+          !showDraftGroup)
+        _DrawerEmptyMessageEntry(
+          query.isNotEmpty
+              ? '没有匹配的对话'
+              : switch (_filter) {
+                  _TaskFilter.pending => '暂无待处理的对话',
+                  _TaskFilter.running => '暂无进行中的对话',
+                  _TaskFilter.newResult => '暂无新结果',
+                  _TaskFilter.recent => '没有匹配的对话',
+                },
+          centered: false,
+        ),
+      if (showDraftGroup) _DrawerDraftGroupEntry(currentGroup),
+      for (final section in sections) ...[
+        if (section.title case final heading?)
+          _DrawerSectionHeaderEntry(heading),
+        for (final group in section.groups)
+          _DrawerGroupEntry(group, grouped: useGroupedSections),
+      ],
+      if (query.isNotEmpty &&
+          (hits.isNotEmpty ||
+              results?.isLoading == true ||
+              results?.hasError == true))
+        _DrawerHitsStatusEntry(
+          isLoading: results?.isLoading == true,
+          hasError: results?.hasError == true,
+        ),
+      for (final hit in hits) _DrawerHistoryHitEntry(hit),
+    ];
+
+    Widget buildEntry(_DrawerListEntry entry) => switch (entry) {
+          _DrawerEmptyMessageEntry(:final message, :final centered) => Padding(
+              padding: centered
+                  ? EdgeInsets.symmetric(
+                      vertical: spacing.xl, horizontal: spacing.md)
+                  : EdgeInsets.all(spacing.md),
+              child: Text(
+                message,
+                textAlign: centered ? TextAlign.center : TextAlign.start,
+                style: context.captionStyle,
+              ),
+            ),
+          _DrawerDraftGroupEntry(:final group) => _DrawerGroupTile(
+              groupId: null,
+              title: group.title,
+              relativeTime: '新对话',
+              badgeLabel:
+                  group.isLocal ? null : group.backendId.toUpperCase(),
+              isSelected: true,
+              enabled: false,
+            ),
+          _DrawerSectionHeaderEntry(:final title) =>
+            _DrawerSectionHeader(title: title),
+          _DrawerGroupEntry(:final group, :final grouped) =>
+            buildGroupTile(group, grouped: grouped),
+          _DrawerHitsStatusEntry(:final isLoading, :final hasError) => Padding(
+              padding: EdgeInsets.all(spacing.md),
+              child: isLoading
+                  ? Row(
+                      children: [
+                        const ActionMark(
+                          glyph: ActionGlyph.history,
+                          running: true,
+                          size: 16,
+                        ),
+                        SizedBox(width: spacing.xs),
+                        Flexible(
+                          child: Text('正在搜索本地消息…',
+                              style: context.captionStyle),
+                        ),
+                      ],
+                    )
+                  : Text(
+                      hasError ? '暂时无法搜索本地消息' : '本地消息',
+                      style: context.captionStyle,
+                    ),
+            ),
+          _DrawerHistoryHitEntry(:final hit) => _InklessListTile(
+              key: ValueKey('history-hit-${hit.messageId}'),
+              contentPadding: EdgeInsets.symmetric(horizontal: spacing.md),
+              title: Text(
+                  '${placements[hit.group.id] == ChatPlacement.archived ? '已归档 · ' : ''}${hit.group.title} · ${hit.role == MessageRole.user ? '你' : '助手'}',
+                  style: context.captionStyle,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis),
+              subtitle: Text(hit.excerpt,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: context.uiType(14)),
+              onTap: () async {
+                final locator = ref.read(chatHistoryLocatorProvider);
+                final messenger = ScaffoldMessenger.of(context);
+                _close();
+                final found =
+                    await locator.openMessage(hit.group, hit.messageId);
+                if (!found && messenger.mounted) {
+                  messenger.showSnackBar(
+                      const SnackBar(content: Text('这条消息已不可用')));
+                }
+              },
+            ),
+        };
 
     final content = SafeArea(
       child: Column(
@@ -478,202 +653,116 @@ class _ChatDrawerState extends ConsumerState<ChatDrawer> {
             ),
           ],
           Expanded(
-            child: ListView(
-              padding: EdgeInsets.fromLTRB(
-                  spacing.md, spacing.xs, spacing.md, spacing.md),
-              children: [
-                if (groups.isNotEmpty || showDraftGroup)
-                  ConstrainedBox(
-                    constraints: const BoxConstraints(minHeight: 40),
-                    child: Row(children: [
-                      Expanded(
-                        child: Align(
-                          alignment: AlignmentDirectional.centerStart,
-                          child: AppMenuButton<_TaskFilter>(
-                            key: const ValueKey('drawer-task-filter'),
-                            tooltip: '筛选任务会话',
-                            selectedValue: archivedOnly ? null : _filter,
-                            onSelected: (filter) => setState(() {
-                              _filter = filter;
-                              _showArchive = false;
-                            }),
-                            items: [
-                              for (final filter in _TaskFilter.values)
-                                AppMenuItem(
-                                  key: ValueKey(
-                                      'drawer-task-option-${filter.name}'),
-                                  value: filter,
-                                  icon: filter.icon,
-                                  label: switch (countFor(filter)) {
-                                    > 0 && final count =>
-                                      '${filter.label} · $count',
-                                    _ => filter.label,
-                                  },
-                                ),
-                            ],
-                            child: Padding(
-                              padding:
-                                  EdgeInsets.symmetric(horizontal: spacing.sm),
-                              child: Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    Flexible(
-                                      child: Text(
-                                        archivedOnly
-                                            ? '已归档'
-                                            : !taskFilter && query.isNotEmpty
-                                                ? '搜索结果'
-                                                : _filter.label,
-                                        style: context.uiType(14,
-                                            weight: FontWeight.w600,
-                                            color: taskFilter
-                                                ? colors
-                                                    .semantic.interaction.focus
-                                                : colors.secondaryText),
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                      ),
+            child: CustomScrollView(
+              slivers: [
+                SliverPadding(
+                  padding: EdgeInsets.fromLTRB(
+                      spacing.md, spacing.xs, spacing.md, 0),
+                  sliver: SliverToBoxAdapter(
+                    child: (groups.isNotEmpty || showDraftGroup)
+                        ? ConstrainedBox(
+                            constraints: const BoxConstraints(minHeight: 40),
+                            child: Row(children: [
+                              Expanded(
+                                child: Align(
+                                  alignment: AlignmentDirectional.centerStart,
+                                  child: AppMenuButton<_TaskFilter>(
+                                    key: const ValueKey('drawer-task-filter'),
+                                    tooltip: '筛选任务会话',
+                                    selectedValue:
+                                        archivedOnly ? null : _filter,
+                                    onSelected: (filter) => setState(() {
+                                      _filter = filter;
+                                      _showArchive = false;
+                                    }),
+                                    items: [
+                                      for (final filter in _TaskFilter.values)
+                                        AppMenuItem(
+                                          key: ValueKey(
+                                              'drawer-task-option-${filter.name}'),
+                                          value: filter,
+                                          icon: filter.icon,
+                                          label: switch (countFor(filter)) {
+                                            > 0 && final count =>
+                                              '${filter.label} · $count',
+                                            _ => filter.label,
+                                          },
+                                        ),
+                                    ],
+                                    child: Padding(
+                                      padding: EdgeInsets.symmetric(
+                                          horizontal: spacing.sm),
+                                      child: Row(
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            Flexible(
+                                              child: Text(
+                                                archivedOnly
+                                                    ? '已归档'
+                                                    : !taskFilter &&
+                                                            query.isNotEmpty
+                                                        ? '搜索结果'
+                                                        : _filter.label,
+                                                style: context.uiType(14,
+                                                    weight: FontWeight.w600,
+                                                    color: taskFilter
+                                                        ? colors.semantic
+                                                            .interaction.focus
+                                                        : colors.secondaryText),
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                              ),
+                                            ),
+                                            SizedBox(width: spacing.xxs),
+                                            Icon(LucideIcons.chevronDown,
+                                                size: 16,
+                                                color: colors.secondaryText),
+                                          ]),
                                     ),
-                                    SizedBox(width: spacing.xxs),
-                                    Icon(LucideIcons.chevronDown,
-                                        size: 16, color: colors.secondaryText),
-                                  ]),
-                            ),
-                          ),
-                        ),
-                      ),
-                      if (taskFilter && !archivedOnly)
-                        TextButton(
-                          key: const ValueKey('drawer-clear-filter'),
-                          onPressed: () =>
-                              setState(() => _filter = _TaskFilter.recent),
-                          style: TextButton.styleFrom(
-                            foregroundColor: colors.secondaryText,
-                            textStyle:
-                                context.uiType(13, weight: FontWeight.w500),
-                          ),
-                          child: const Text('清除'),
-                        ),
-                      if (archiveCount > 0)
-                        TextButton(
-                          key: const ValueKey('drawer-archive-filter'),
-                          onPressed: () => setState(() {
-                            _filter = _TaskFilter.recent;
-                            _showArchive = !archivedOnly;
-                          }),
-                          style: TextButton.styleFrom(
-                            foregroundColor: colors.secondaryText,
-                            textStyle:
-                                context.uiType(13, weight: FontWeight.w500),
-                          ),
-                          child: Text(
-                              archivedOnly ? '返回列表' : '已归档 · $archiveCount'),
-                        ),
-                    ]),
-                  ),
-                if (visibleGroups.isEmpty &&
-                    !showDraftGroup &&
-                    query.isEmpty &&
-                    !taskFilter &&
-                    !archivedOnly)
-                  Padding(
-                    padding: EdgeInsets.symmetric(
-                        vertical: spacing.xl, horizontal: spacing.md),
-                    child: Text(
-                      '暂无历史对话',
-                      textAlign: TextAlign.center,
-                      style: context.captionStyle,
-                    ),
-                  ),
-                if ((query.isNotEmpty || taskFilter) &&
-                    visibleGroups.isEmpty &&
-                    hits.isEmpty &&
-                    results?.isLoading != true &&
-                    results?.hasError != true &&
-                    !showDraftGroup)
-                  Padding(
-                    padding: EdgeInsets.all(spacing.md),
-                    child: Text(
-                      query.isNotEmpty
-                          ? '没有匹配的对话'
-                          : switch (_filter) {
-                              _TaskFilter.pending => '暂无待处理的对话',
-                              _TaskFilter.running => '暂无进行中的对话',
-                              _TaskFilter.newResult => '暂无新结果',
-                              _TaskFilter.recent => '没有匹配的对话',
-                            },
-                      style: context.captionStyle,
-                    ),
-                  ),
-                if (showDraftGroup)
-                  _DrawerGroupTile(
-                    groupId: null,
-                    title: currentGroup.title,
-                    relativeTime: '新对话',
-                    badgeLabel: currentGroup.isLocal
-                        ? null
-                        : currentGroup.backendId.toUpperCase(),
-                    isSelected: true,
-                    enabled: false,
-                  ),
-                for (final section in sections) ...[
-                  if (section.title case final heading?)
-                    _DrawerSectionHeader(title: heading),
-                  for (final group in section.groups)
-                    buildGroupTile(group, grouped: useGroupedSections),
-                ],
-                if (query.isNotEmpty &&
-                    (hits.isNotEmpty ||
-                        results?.isLoading == true ||
-                        results?.hasError == true))
-                  Padding(
-                    padding: EdgeInsets.all(spacing.md),
-                    child: results?.isLoading == true
-                        ? Row(
-                            children: [
-                              const ActionMark(
-                                glyph: ActionGlyph.history,
-                                running: true,
-                                size: 16,
+                                  ),
+                                ),
                               ),
-                              SizedBox(width: spacing.xs),
-                              Flexible(
-                                child: Text('正在搜索本地消息…',
-                                    style: context.captionStyle),
-                              ),
-                            ],
+                              if (taskFilter && !archivedOnly)
+                                TextButton(
+                                  key: const ValueKey('drawer-clear-filter'),
+                                  onPressed: () => setState(
+                                      () => _filter = _TaskFilter.recent),
+                                  style: TextButton.styleFrom(
+                                    foregroundColor: colors.secondaryText,
+                                    textStyle: context.uiType(13,
+                                        weight: FontWeight.w500),
+                                  ),
+                                  child: const Text('清除'),
+                                ),
+                              if (archiveCount > 0)
+                                TextButton(
+                                  key: const ValueKey('drawer-archive-filter'),
+                                  onPressed: () => setState(() {
+                                    _filter = _TaskFilter.recent;
+                                    _showArchive = !archivedOnly;
+                                  }),
+                                  style: TextButton.styleFrom(
+                                    foregroundColor: colors.secondaryText,
+                                    textStyle: context.uiType(13,
+                                        weight: FontWeight.w500),
+                                  ),
+                                  child: Text(archivedOnly
+                                      ? '返回列表'
+                                      : '已归档 · $archiveCount'),
+                                ),
+                            ]),
                           )
-                        : Text(
-                            results?.hasError == true ? '暂时无法搜索本地消息' : '本地消息',
-                            style: context.captionStyle,
-                          ),
+                        : const SizedBox.shrink(),
                   ),
-                for (final hit in hits)
-                  _InklessListTile(
-                    key: ValueKey('history-hit-${hit.messageId}'),
-                    contentPadding:
-                        EdgeInsets.symmetric(horizontal: spacing.md),
-                    title: Text(
-                        '${placements[hit.group.id] == ChatPlacement.archived ? '已归档 · ' : ''}${hit.group.title} · ${hit.role == MessageRole.user ? '你' : '助手'}',
-                        style: context.captionStyle,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis),
-                    subtitle: Text(hit.excerpt,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: context.uiType(14)),
-                    onTap: () async {
-                      final locator = ref.read(chatHistoryLocatorProvider);
-                      final messenger = ScaffoldMessenger.of(context);
-                      _close();
-                      final found =
-                          await locator.openMessage(hit.group, hit.messageId);
-                      if (!found && messenger.mounted) {
-                        messenger.showSnackBar(
-                            const SnackBar(content: Text('这条消息已不可用')));
-                      }
-                    },
+                ),
+                SliverPadding(
+                  padding: EdgeInsets.fromLTRB(
+                      spacing.md, 0, spacing.md, spacing.md),
+                  sliver: SliverList.builder(
+                    itemCount: entries.length,
+                    itemBuilder: (_, index) => buildEntry(entries[index]),
                   ),
+                ),
               ],
             ),
           ),

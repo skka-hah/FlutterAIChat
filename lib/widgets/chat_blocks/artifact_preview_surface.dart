@@ -36,6 +36,7 @@ import 'package:webview_flutter_android/webview_flutter_android.dart';
 
 const double _minArtifactPreviewHeight = 180;
 const double _defaultArtifactPreviewHeight = 260;
+const double _maxArtifactPreviewHeightFloor = 12000;
 const String _artifactHeightChannelName = 'ArtifactHeight';
 const String _artifactRenderStateChannelName = 'ArtifactRenderState';
 const Duration _streamingDebounceDelay = Duration(milliseconds: 240);
@@ -90,10 +91,14 @@ double clampArtifactPreviewHeight(
   if (!rawHeight.isFinite) {
     return _defaultArtifactPreviewHeight;
   }
+  final maxHeight = math.max(
+    viewportHeight.isFinite && viewportHeight > 0 ? viewportHeight * 8.0 : 0.0,
+    _maxArtifactPreviewHeightFloor,
+  );
   return rawHeight
       .clamp(
         _minArtifactPreviewHeight,
-        double.infinity,
+        maxHeight,
       )
       .toDouble();
 }
@@ -480,7 +485,7 @@ ${_artifactResourcePolicy(photos.values)}
 <base target="_self">
 <script>
   (function() {
-${ArtifactIcons.script}
+${ArtifactIcons.scriptForSource(initialMarkup ?? '', allowDynamicAdd: true)}
 $_artifactReadoutScript
     const isFullDocumentSource = source => /$_documentStart/i.test(source);
     const applyManagedHead = (parsed) => {
@@ -585,6 +590,7 @@ String buildFinalArtifactPreviewDocument(
   Map<String, String> hostCssVariables = const <String, String>{},
 }) {
   final headInjection = _buildArtifactPreviewHeadInjection(
+    source: source,
     photoUrls: _savedPhotos(source),
     lockScroll: lockScroll,
     reduceMotion: reduceMotion,
@@ -748,6 +754,7 @@ String _motionPreferenceScript(bool reduce) =>
     "document.documentElement.dataset.artifactReducedMotion = '$reduce';";
 
 String _buildArtifactPreviewHeadInjection({
+  required String source,
   required Iterable<String> photoUrls,
   required bool lockScroll,
   required bool reduceMotion,
@@ -761,7 +768,7 @@ ${_artifactResourcePolicy(photoUrls)}
 <base target="_self">
 <script>
   (function() {
-${ArtifactIcons.script}
+${ArtifactIcons.scriptForSource(source)}
 $_artifactReadoutScript
 ${_motionPreferenceScript(reduceMotion)}
 $artifactMotionScript
@@ -968,6 +975,7 @@ class _ArtifactPreviewSurfaceState extends State<ArtifactPreviewSurface>
   // in-flight applies compare generations after each await and abandon
   // silently when superseded.
   int _controllerGeneration = 0;
+  final Set<String> _injectedRuntimeIcons = <String>{};
   int _runtimeApplyRetryCount = 0;
   bool _hasRebuiltControllerForApplyFailure = false;
   bool _runtimeApplyUnavailable = false;
@@ -1501,11 +1509,14 @@ class _ArtifactPreviewSurfaceState extends State<ArtifactPreviewSurface>
         _recordRuntimeApplyAbandoned(generation, source);
         return;
       }
+      final iconPatch =
+          ArtifactIcons.deltaAddScriptForSource(source, _injectedRuntimeIcons);
       final encodedPayload = base64Encode(utf8.encode(source));
       final payloadJson = jsonEncode(encodedPayload);
       final updateScript = '''
         (function() {
           try {
+            ${iconPatch ?? ''}
             if (window.__applyArtifactPayload__) {
               return window.__applyArtifactPayload__($payloadJson);
             }
@@ -1655,6 +1666,8 @@ class _ArtifactPreviewSurfaceState extends State<ArtifactPreviewSurface>
     _streamingUpdateTimer?.cancel();
     _heightDebounceTimer?.cancel();
     _takeoverFallbackTimer?.cancel();
+    _invalidateDocument();
+    _abandonControllerReadyWaiters();
     _leaseHandle?.unregister();
     _leaseHandle = null;
     _isWaitingForHeightRenderCatchUp = false;
@@ -1688,7 +1701,9 @@ class _ArtifactPreviewSurfaceState extends State<ArtifactPreviewSurface>
       _revealingFirstContent = false;
       _beginControllerDocumentLoad();
       late final WebViewController controller;
-      controller = WebViewController()
+      controller = WebViewController(
+        onPermissionRequest: (request) => unawaited(request.deny()),
+      )
         ..setJavaScriptMode(JavaScriptMode.unrestricted)
         ..enableZoom(widget.enableInternalScroll)
         ..setNavigationDelegate(
@@ -1739,6 +1754,11 @@ class _ArtifactPreviewSurfaceState extends State<ArtifactPreviewSurface>
       _isPreviewDocument = widget.isRuntimePreview;
       if (_isPreviewDocument) {
         final bootstrap = _inlineAndroidHtml;
+        if (bootstrap) {
+          _injectedRuntimeIcons.addAll(
+            ArtifactIcons.extractReferencedIcons(source).canonical,
+          );
+        }
         controller.loadHtmlString(buildArtifactPreviewDocument(
           lockScroll: !widget.enableInternalScroll,
           initialMarkup: bootstrap ? source : null,
@@ -1843,7 +1863,9 @@ class _ArtifactPreviewSurfaceState extends State<ArtifactPreviewSurface>
 
     try {
       late final WebViewController controller;
-      controller = WebViewController()
+      controller = WebViewController(
+        onPermissionRequest: (request) => unawaited(request.deny()),
+      )
         ..setJavaScriptMode(JavaScriptMode.unrestricted)
         ..enableZoom(widget.enableInternalScroll)
         ..setNavigationDelegate(
@@ -2313,6 +2335,20 @@ class _ArtifactPreviewSurfaceState extends State<ArtifactPreviewSurface>
     int? generation,
   }) {
     final probeGeneration = generation ?? ++_heightRenderProbeGeneration;
+    if (!kDebugMode && widget.sessionRecorder == null) {
+      if (!_isWaitingForHeightRenderCatchUp) return;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || probeGeneration != _heightRenderProbeGeneration) {
+          return;
+        }
+        if (_isWaitingForHeightRenderCatchUp) {
+          setState(() {
+            _isWaitingForHeightRenderCatchUp = false;
+          });
+        }
+      });
+      return;
+    }
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || probeGeneration != _heightRenderProbeGeneration) {
         return;
@@ -2436,6 +2472,7 @@ class _ArtifactPreviewSurfaceState extends State<ArtifactPreviewSurface>
   void _beginControllerDocumentLoad() {
     _invalidateDocument();
     _abandonControllerReadyWaiters();
+    _injectedRuntimeIcons.clear();
     _isControllerReady = false;
     _controllerReadyCompleter = Completer<void>();
   }

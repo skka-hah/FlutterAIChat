@@ -6,12 +6,12 @@ import 'package:ai_chat/models/chat/assistant_turn_block.dart';
 import 'package:ai_chat/models/chat_group.dart';
 import 'package:ai_chat/models/chat_message.dart';
 import 'package:ai_chat/models/llm/llm_provider_config.dart';
-import 'package:ai_chat/models/llm/llm_selection_state.dart';
 import 'package:ai_chat/models/response/message_content_type.dart';
 import 'package:ai_chat/models/tool/tool_invocation.dart';
 import 'package:ai_chat/models/tool/tool_result.dart';
 import 'package:ai_chat/pages/model_management_page.dart';
 import 'package:ai_chat/providers/assistant_task_providers.dart';
+import 'package:ai_chat/providers/chat_model_selection_provider.dart';
 import 'package:ai_chat/providers/chat_providers.dart';
 import 'package:ai_chat/providers/chat_reading_position_providers.dart';
 import 'package:ai_chat/providers/model_recommendation_provider.dart';
@@ -40,6 +40,50 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 enum _MessageAction { copy, edit, branch, delete }
+
+final _emptyStateRequiresModelSetupProvider =
+    FutureProvider.autoDispose<bool>((ref) async {
+  final AppSettingsRepository repository;
+  try {
+    repository = ref.watch(appSettingsRepositoryProvider);
+  } on UnimplementedError {
+    return false;
+  }
+  // Re-evaluate when model selection changes (e.g. after returning from model
+  // management) without triggering a redundant rebuild on initial AsyncLoading.
+  ref.listen(chatModelSelectionProvider, (previous, next) {
+    if (previous is AsyncData && next != previous) {
+      ref.invalidateSelf();
+    }
+  });
+  final providers = await repository.getProviders();
+  final selection = await repository.getSelectionState();
+  if (providers.isEmpty) {
+    return true;
+  }
+  final selectedProviderId = selection.selectedProviderId;
+  final selectedModelId = selection.selectedModelId;
+
+  LlmProviderConfig? provider;
+  if (selectedProviderId != null) {
+    for (final item in providers) {
+      if (item.id == selectedProviderId) {
+        provider = item;
+        break;
+      }
+    }
+  }
+  provider ??= providers.first;
+  if (provider.models.isEmpty || selectedModelId == null) {
+    return true;
+  }
+  for (final model in provider.models) {
+    if (model.id == selectedModelId) {
+      return false;
+    }
+  }
+  return true;
+});
 
 class ChatMessageList extends ConsumerStatefulWidget {
   const ChatMessageList({
@@ -90,6 +134,7 @@ class _ChatMessageListState extends ConsumerState<ChatMessageList> {
   );
   Timer? _floatingVisibilityGraceTimer;
   bool _layoutSyncScheduled = false;
+  bool _pendingEmptyInsetReset = false;
   bool _refreshBottomButton = false;
   ActiveTurnStatusPresentation? _inlineStatus;
   ({String key, double top})? _pendingPin;
@@ -305,19 +350,53 @@ class _ChatMessageListState extends ConsumerState<ChatMessageList> {
     _groupSwitchStaleMessages = staleMessages;
   }
 
-  void _resetDynamicInsetState() {
+  void _resetLocalDynamicInsetState() {
     _lastPinnedLatestUserStableKey = null;
     _inlineStatus = null;
     _pendingPin = null;
     _minInsetForGrowth = null;
-    ref.read(pendingPinnedUserMessageStableKeyProvider.notifier).state = null;
-    final notifier = ref.read(chatMessageListExtraBottomInsetProvider.notifier);
-    if (notifier.state == 0) {
-      ref.read(scrollToBottomButtonVisibleProvider.notifier).state = false;
+  }
+
+  void _resetDynamicInsetProviders() {
+    final pinnedNotifier =
+        ref.read(pendingPinnedUserMessageStableKeyProvider.notifier);
+    if (pinnedNotifier.state != null) {
+      pinnedNotifier.state = null;
+    }
+    final insetNotifier =
+        ref.read(chatMessageListExtraBottomInsetProvider.notifier);
+    if (insetNotifier.state != 0) {
+      insetNotifier.state = 0;
+    }
+    final buttonNotifier =
+        ref.read(scrollToBottomButtonVisibleProvider.notifier);
+    if (buttonNotifier.state) {
+      buttonNotifier.state = false;
+    }
+  }
+
+  void _resetDynamicInsetState() {
+    _resetLocalDynamicInsetState();
+    _resetDynamicInsetProviders();
+  }
+
+  void _scheduleEmptyDynamicInsetReset() {
+    _resetLocalDynamicInsetState();
+    final needsReset =
+        ref.read(pendingPinnedUserMessageStableKeyProvider) != null ||
+            ref.read(chatMessageListExtraBottomInsetProvider) != 0 ||
+            ref.read(scrollToBottomButtonVisibleProvider);
+    if (!needsReset || _pendingEmptyInsetReset) {
       return;
     }
-    notifier.state = 0;
-    ref.read(scrollToBottomButtonVisibleProvider.notifier).state = false;
+    _pendingEmptyInsetReset = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _pendingEmptyInsetReset = false;
+      if (!mounted) return;
+      if (ref.read(visibleMessagesProvider).isEmpty && _items.isEmpty) {
+        _resetDynamicInsetProviders();
+      }
+    });
   }
 
   @override
@@ -477,7 +556,7 @@ class _ChatMessageListState extends ConsumerState<ChatMessageList> {
 
     if (messages.isEmpty && timelineItems.isEmpty) {
       _resetInitialHistoryPosition();
-      _resetDynamicInsetState();
+      _scheduleEmptyDynamicInsetReset();
       AppSettingsRepository? repository;
       if (group == null || group.isLocal) {
         try {
@@ -518,30 +597,25 @@ class _ChatMessageListState extends ConsumerState<ChatMessageList> {
         ),
       );
       if (repository == null) return starters;
-      final providerFuture = repository.getProviders();
-      final selectionFuture = repository.getSelectionState();
-      return FutureBuilder<_EmptyStateModelSetupState>(
-        future: _buildEmptyStateModelSetupState(
-          providersFuture: providerFuture,
-          selectionFuture: selectionFuture,
-        ),
-        builder: (context, snapshot) {
-          if (snapshot.data?.requiresSetup != true) return starters;
-          return ChatEmptyState(
-            insets: welcomeInsets,
-            showModelSetupCallout: true,
-            onConfigureModel: () {
-              Navigator.of(context).push(
-                MaterialPageRoute(
-                  builder: (_) => ModelManagementPage(
-                    repository: repository!,
-                    recommendations:
-                        ref.read(modelRecommendationControllerProvider),
-                  ),
-                ),
-              );
-            },
+      final requiresSetup =
+          ref.watch(_emptyStateRequiresModelSetupProvider).valueOrNull == true;
+      if (!requiresSetup) return starters;
+      return ChatEmptyState(
+        insets: welcomeInsets,
+        showModelSetupCallout: true,
+        onConfigureModel: () async {
+          await Navigator.of(context).push(
+            MaterialPageRoute(
+              builder: (_) => ModelManagementPage(
+                repository: repository!,
+                recommendations:
+                    ref.read(modelRecommendationControllerProvider),
+              ),
+            ),
           );
+          if (!mounted) return;
+          ref.invalidate(chatModelSelectionProvider);
+          ref.invalidate(_emptyStateRequiresModelSetupProvider);
         },
       );
     }
@@ -671,50 +745,6 @@ class _ChatMessageListState extends ConsumerState<ChatMessageList> {
         ),
       ),
     );
-  }
-
-  Future<_EmptyStateModelSetupState> _buildEmptyStateModelSetupState({
-    required Future<List<LlmProviderConfig>> providersFuture,
-    required Future<LlmSelectionState> selectionFuture,
-  }) async {
-    final providers = await providersFuture;
-    final selection = await selectionFuture;
-    if (providers.isEmpty) {
-      return const _EmptyStateModelSetupState(requiresSetup: true);
-    }
-    final selectedProviderId = selection.selectedProviderId;
-    final selectedModelId = selection.selectedModelId;
-
-    LlmProviderConfig? provider;
-    for (final candidateId in [selectedProviderId]) {
-      if (candidateId == null) {
-        continue;
-      }
-      for (final item in providers) {
-        if (item.id == candidateId) {
-          provider = item;
-          break;
-        }
-      }
-      if (provider != null) {
-        break;
-      }
-    }
-    provider ??= providers.first;
-    if (provider.models.isEmpty) {
-      return const _EmptyStateModelSetupState(requiresSetup: true);
-    }
-    for (final candidateId in [selectedModelId]) {
-      if (candidateId == null) {
-        continue;
-      }
-      for (final model in provider.models) {
-        if (model.id == candidateId) {
-          return const _EmptyStateModelSetupState(requiresSetup: false);
-        }
-      }
-    }
-    return const _EmptyStateModelSetupState(requiresSetup: true);
   }
 
   List<ChatTimelineItem> _buildTimelineItems(
@@ -1370,10 +1400,4 @@ class _ChatMessageListState extends ConsumerState<ChatMessageList> {
       },
     );
   }
-}
-
-class _EmptyStateModelSetupState {
-  const _EmptyStateModelSetupState({required this.requiresSetup});
-
-  final bool requiresSetup;
 }

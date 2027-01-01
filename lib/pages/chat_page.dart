@@ -59,6 +59,7 @@ class ChatPage extends ConsumerStatefulWidget {
 
 class _ChatPageState extends ConsumerState<ChatPage> {
   static const String _debugIdleStatusText = '测试边界状态';
+  static _ChatPageState? _activeHostOverlayOwner;
   final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
   bool _didScheduleBootstrapReadyLoad = false;
   bool _initialHistorySettled = false;
@@ -70,11 +71,14 @@ class _ChatPageState extends ConsumerState<ChatPage> {
   final _controlsOpacity = ValueNotifier<double>(1);
   late final _controls =
       Animation<double>.fromValueListenable(_controlsOpacity);
+  bool _lastControlsFullyVisible = true;
+  final _controlsFullyVisible = ValueNotifier<bool>(true);
 
   @override
   void initState() {
     super.initState();
     _controlsOpacity.addListener(_refreshAssistantAvatarVisibility);
+    _activeHostOverlayOwner = this;
     ApplicationHeadlessInspector.registerHostOverlay(
       () => mounted ? Overlay.maybeOf(context) : null,
     );
@@ -102,23 +106,28 @@ class _ChatPageState extends ConsumerState<ChatPage> {
 
   @override
   void dispose() {
-    ApplicationHeadlessInspector.registerHostOverlay(null);
+    if (identical(_activeHostOverlayOwner, this)) {
+      _activeHostOverlayOwner = null;
+      ApplicationHeadlessInspector.registerHostOverlay(null);
+    }
     _noticeLifecycle.dispose();
     _releaseReaderSurface?.call();
+    _controlsOpacity.removeListener(_refreshAssistantAvatarVisibility);
     _controlsOpacity.dispose();
+    _controlsFullyVisible.dispose();
     super.dispose();
   }
 
   void _openHistory() => _scaffoldKey.currentState?.openDrawer();
 
   void _refreshAssistantAvatarVisibility() {
+    final next = _controlsOpacity.value >= .999;
+    if (next == _lastControlsFullyVisible) return;
+    _lastControlsFullyVisible = next;
     // The drawer changes opacity while mounting or unmounting its own subtree.
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
-      final homeId = ref.read(assistantHomeGroupIdProvider);
-      if (homeId != null && ref.read(currentGroupProvider)?.id == homeId) {
-        setState(() {});
-      }
+      _controlsFullyVisible.value = _lastControlsFullyVisible;
     });
   }
 
@@ -262,12 +271,11 @@ class _ChatPageState extends ConsumerState<ChatPage> {
     final assistantActivity = isAssistantHome
         ? _assistantActivity(selectedGroupId)
         : AssistantAvatarActivity.idle;
-    final reactToAssistantActivity = isAssistantHome &&
+    final baseReactToAssistantActivity = isAssistantHome &&
         isBootstrapReady &&
         !isInitializing &&
         ref.watch(chatReaderForegroundProvider) &&
-        ModalRoute.isCurrentOf(context) != false &&
-        _controlsOpacity.value >= .999;
+        ModalRoute.isCurrentOf(context) != false;
     if (isAssistantHome) {
       ref.listen(modelPickerRequestProvider(selectedGroupId), (_, __) {
         unawaited(_openAssistantSettings(selectedGroupId));
@@ -291,11 +299,12 @@ class _ChatPageState extends ConsumerState<ChatPage> {
     final backendSessionError = selectedGroupId == null
         ? null
         : ref.watch(chatBackendSessionErrorProvider(selectedGroupId));
-    final traceOverlayState =
-        ref.watch(streamingTraceOverlayControllerProvider);
+    final traceOverlayState = kDebugMode
+        ? ref.watch(streamingTraceOverlayControllerProvider)
+        : null;
     // Trace entries can arrive for every tool chunk. Keep recording them
     // without rebuilding the entire page while the inspector is closed.
-    final traceSnapshot = traceOverlayState.isVisible
+    final traceSnapshot = kDebugMode && traceOverlayState?.isVisible == true
         ? ref.watch(streamingTraceSnapshotProvider)
         : null;
     final activeTurnStatus = ref.watch(activeTurnStatusPresentationProvider);
@@ -329,13 +338,15 @@ class _ChatPageState extends ConsumerState<ChatPage> {
       });
     }
 
-    ref.listen(streamingTraceSnapshotProvider, (previous, next) {
-      if (next == null) {
-        ref
-            .read(streamingTraceOverlayControllerProvider.notifier)
-            .closeIfAnchorDisappeared();
-      }
-    });
+    if (kDebugMode) {
+      ref.listen(streamingTraceSnapshotProvider, (previous, next) {
+        if (next == null) {
+          ref
+              .read(streamingTraceOverlayControllerProvider.notifier)
+              .closeIfAnchorDisappeared();
+        }
+      });
+    }
 
     final isDarkTheme = Theme.of(context).brightness == Brightness.dark;
     final page = AnnotatedRegion<SystemUiOverlayStyle>(
@@ -607,47 +618,56 @@ class _ChatPageState extends ConsumerState<ChatPage> {
                       child: FadeTransition(
                         key: const ValueKey('chat-navigation-visibility'),
                         opacity: _controls,
-                        child: ChatTopNavigation(
-                          scrollController: scrollController,
-                          onMenuPressed: () {
-                            if (wide) {
-                              setState(() => _sidebarOpen = !_sidebarOpen);
-                            } else {
-                              _openHistory();
-                            }
-                          },
-                          onNewChatPressed: wide && _sidebarOpen
-                              ? null
-                              : ref.read(chatControllerProvider).createNewGroup,
-                          onAssistantTasksPressed: isAssistantHome
-                              ? () => _openAssistantTasks(selectedGroupId)
-                              : null,
-                          onAssistantSettingsPressed: isAssistantHome
-                              ? () => _openAssistantSettings(selectedGroupId)
-                              : null,
-                          assistantActivity: assistantActivity,
-                          reactToAssistantActivity: reactToAssistantActivity,
-                          onConversationFilesPressed: groupWithFiles == null
-                              ? null
-                              : () => showConversationFiles(
-                                  context, groupWithFiles),
-                          onDebugCasesPressed: kDebugMode
-                              ? () => _showDebugTestCases(context)
-                              : null,
-                          onDebugInspectorPressed: kDebugMode
-                              ? () => _showDebugTurnInspector(context)
-                              : null,
-                          onDebugInspectorLongPressed: kDebugMode
-                              ? () => ref
-                                  .read(streamingTraceOverlayControllerProvider
-                                      .notifier)
-                                  .show(
-                                    anchorId: 'debug-turn-inspector-button',
-                                    hasActiveTrace: ref.read(
-                                            streamingTraceSnapshotProvider) !=
-                                        null,
-                                  )
-                              : null,
+                        child: ValueListenableBuilder<bool>(
+                          valueListenable: _controlsFullyVisible,
+                          builder: (context, controlsFullyVisible, _) =>
+                              ChatTopNavigation(
+                            scrollController: scrollController,
+                            onMenuPressed: () {
+                              if (wide) {
+                                setState(() => _sidebarOpen = !_sidebarOpen);
+                              } else {
+                                _openHistory();
+                              }
+                            },
+                            onNewChatPressed: wide && _sidebarOpen
+                                ? null
+                                : ref
+                                    .read(chatControllerProvider)
+                                    .createNewGroup,
+                            onAssistantTasksPressed: isAssistantHome
+                                ? () => _openAssistantTasks(selectedGroupId)
+                                : null,
+                            onAssistantSettingsPressed: isAssistantHome
+                                ? () => _openAssistantSettings(selectedGroupId)
+                                : null,
+                            assistantActivity: assistantActivity,
+                            reactToAssistantActivity:
+                                baseReactToAssistantActivity &&
+                                    controlsFullyVisible,
+                            onConversationFilesPressed: groupWithFiles == null
+                                ? null
+                                : () => showConversationFiles(
+                                    context, groupWithFiles),
+                            onDebugCasesPressed: kDebugMode
+                                ? () => _showDebugTestCases(context)
+                                : null,
+                            onDebugInspectorPressed: kDebugMode
+                                ? () => _showDebugTurnInspector(context)
+                                : null,
+                            onDebugInspectorLongPressed: kDebugMode
+                                ? () => ref
+                                    .read(
+                                        streamingTraceOverlayControllerProvider
+                                            .notifier)
+                                    .show(
+                                      anchorId: 'debug-turn-inspector-button',
+                                      hasActiveTrace: ref.read(
+                                              streamingTraceSnapshotProvider) !=
+                                          null,
+                                    )
+                                : null,
+                          ),
                         ),
                       ),
                     ),

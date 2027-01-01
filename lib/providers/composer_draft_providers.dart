@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:ai_chat/controllers/composer_document_controller.dart';
 import 'package:ai_chat/controllers/composer_text_editing_controller.dart';
@@ -15,6 +16,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 /// Local editing state. Checkpoints never enter the transcript until submitted.
 class ComposerDraft {
+  static const Duration saveDebounceDuration = Duration(milliseconds: 300);
+
   ComposerDraft._(this._recovery, this._groupId) {
     final groupId = _groupId;
     if (groupId == null) return;
@@ -41,25 +44,116 @@ class ComposerDraft {
       }
       _photos = ChatRecoveryRepository.readPhotos(snapshot);
     }
-    text.addListener(_save);
-    document.addListener(_save);
+    _lastContentSignature = _computeContentSignature(
+      text.text,
+      _currentCommands(),
+      ChatRecoveryRepository.photos(_photos),
+    );
+    text.addListener(_scheduleSave);
+    document.addListener(_scheduleSave);
   }
 
   final ChatRecoveryRepository _recovery;
   int? _groupId;
+  Timer? _saveTimer;
+  DateTime? _lastWriteAt;
+  String? _lastContentSignature;
+  bool _hasPendingSnapshot = false;
+  Map<String, Object?>? _pendingSnapshot;
 
-  void _save() {
+  List<String> _currentCommands() => document.nodes
+      .whereType<CommandComposerNode>()
+      .map((node) => node.commandText)
+      .toList(growable: false);
+
+  static String _computeContentSignature(
+    String textValue,
+    List<String> commands,
+    List<Map<String, Object?>> photos,
+  ) =>
+      jsonEncode([textValue, commands, photos]);
+
+  void _scheduleSave() {
     final id = _groupId;
-    if (id == null ||
-        _disposed ||
-        document.nodes.whereType<SpeechComposerNode>().isNotEmpty) {
+    if (id == null || _disposed) {
       return;
     }
-    final commands = document.nodes
-        .whereType<CommandComposerNode>()
-        .map((node) => node.commandText)
-        .toList();
+    if (document.nodes.whereType<SpeechComposerNode>().isNotEmpty) {
+      // Preserve any queued pre-speech snapshot before interim speech mutates
+      // the text controller, while still ignoring interim speech deltas.
+      if (_hasPendingSnapshot) {
+        _writePendingSnapshot(id);
+      }
+      return;
+    }
+    final commands = _currentCommands();
     final photos = ChatRecoveryRepository.photos(_photos);
+    final signature = _computeContentSignature(text.text, commands, photos);
+    if (signature == _lastContentSignature) {
+      // Selection-only cursor movement with unchanged content: skip persistence.
+      return;
+    }
+    _lastContentSignature = signature;
+    if (text.text.isEmpty && commands.isEmpty && photos.isEmpty) {
+      _saveTimer?.cancel();
+      _saveTimer = null;
+      _hasPendingSnapshot = false;
+      _pendingSnapshot = null;
+      _recovery.write(id, 'draft', null);
+      return;
+    }
+    _pendingSnapshot = {
+      'text': text.text,
+      'base': text.selection.baseOffset,
+      'extent': text.selection.extentOffset,
+      'commands': commands,
+      'photos': photos,
+    };
+    _hasPendingSnapshot = true;
+    final now = DateTime.now();
+    final elapsed = _lastWriteAt == null ? null : now.difference(_lastWriteAt!);
+    if (elapsed == null || elapsed >= saveDebounceDuration) {
+      _writePendingSnapshot(id);
+      return;
+    }
+    if (_saveTimer == null) {
+      _saveTimer = Timer(saveDebounceDuration - elapsed, () {
+        _saveTimer = null;
+        if (_disposed || _groupId == null || !_hasPendingSnapshot) return;
+        _writePendingSnapshot(_groupId!);
+      });
+    }
+  }
+
+  void _writePendingSnapshot(int id) {
+    _saveTimer?.cancel();
+    _saveTimer = null;
+    if (!_hasPendingSnapshot) return;
+    final snapshot = _pendingSnapshot;
+    _hasPendingSnapshot = false;
+    _pendingSnapshot = null;
+    _lastWriteAt = DateTime.now();
+    _recovery.write(id, 'draft', snapshot);
+  }
+
+  /// Flushes any debounced draft checkpoint immediately.
+  void flushSave() {
+    final id = _groupId;
+    if (id == null || _disposed) return;
+    if (_hasPendingSnapshot) {
+      _writePendingSnapshot(id);
+      return;
+    }
+    if (document.nodes.whereType<SpeechComposerNode>().isNotEmpty) {
+      return;
+    }
+    final commands = _currentCommands();
+    final photos = ChatRecoveryRepository.photos(_photos);
+    final signature = _computeContentSignature(text.text, commands, photos);
+    if (signature == _lastContentSignature) {
+      return;
+    }
+    _lastContentSignature = signature;
     if (text.text.isEmpty && commands.isEmpty && photos.isEmpty) {
       _recovery.write(id, 'draft', null);
       return;
@@ -75,9 +169,14 @@ class ComposerDraft {
 
   void _promote(int id) {
     if (_groupId == null) return;
+    _saveTimer?.cancel();
+    _saveTimer = null;
+    _hasPendingSnapshot = false;
+    _pendingSnapshot = null;
     _recovery.write(_groupId!, 'draft', null);
     _groupId = id;
-    _save();
+    _lastContentSignature = null;
+    flushSave();
   }
 
   /// Plain input and cursor selection for this draft.
@@ -104,7 +203,13 @@ class ComposerDraft {
     _mountedEditors++;
     return () {
       _mountedEditors--;
-      if (_disposed && _mountedEditors == 0) _releaseControllers();
+      if (_mountedEditors == 0) {
+        if (!_disposed) {
+          flushSave();
+        } else {
+          _releaseControllers();
+        }
+      }
     };
   }
 
@@ -122,8 +227,16 @@ class ComposerDraft {
   }
 
   /// A deleted draft must reject late send failures even if its ID is reused.
-  void _dispose() {
+  void _dispose({bool flush = true}) {
     if (_disposed) return;
+    if (flush) {
+      flushSave();
+    } else {
+      _saveTimer?.cancel();
+      _saveTimer = null;
+      _hasPendingSnapshot = false;
+      _pendingSnapshot = null;
+    }
     _disposed = true;
     for (final photo in _photos) {
       unawaited(MobileInput.releaseTemporaryImage(photo));
@@ -165,7 +278,7 @@ class ComposerSubmission {
     _draft.document.setPlainText(_value.text);
     _draft._photos = _photos;
     _draft._visiblePhotos?.state = _photos;
-    _draft._save();
+    _draft.flushSave();
   }
 }
 
@@ -194,7 +307,7 @@ class ComposerDraftStore {
           _recovery.write(
               SessionRuntimeConfigService.draftGroupId, 'draft', null);
         }
-        _newGroup?._dispose();
+        _newGroup?._dispose(flush: false);
         _newGroup = null;
         _newGroupOwner = group;
       }
@@ -235,14 +348,14 @@ class ComposerDraftStore {
 
   /// Release a deleted session, including any unsent attachments.
   void remove(int id) {
-    _groups.remove(id)?._dispose();
+    _groups.remove(id)?._dispose(flush: false);
     _recovery.write(id, 'draft', null);
   }
 
   void _dispose() {
-    _newGroup?._dispose();
+    _newGroup?._dispose(flush: true);
     for (final draft in _groups.values) {
-      draft._dispose();
+      draft._dispose(flush: true);
     }
   }
 }
@@ -284,7 +397,7 @@ final composerAttachmentsProvider = StateNotifierProvider<
   draft._visiblePhotos = photos;
   final unsubscribe = photos.addListener((next) {
     draft._photos = next;
-    draft._save();
+    draft._scheduleSave();
   });
   ref.onDispose(() {
     unsubscribe();

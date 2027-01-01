@@ -15,7 +15,8 @@ void main() {
   final catalog = jsonDecode(lucideGeometry) as Map<String, dynamic>;
   final aliases = (jsonDecode(lucideAliases) as Map).cast<String, String>();
 
-  test('both visualization stages and the application frame supply icons', () {
+  test('both visualization stages and the application frame supply icons on demand',
+      () {
     const source = '<button><i data-lucide="save"></i>保存</button>';
     final outer = parse(buildApplicationDocument(
       source: source,
@@ -25,8 +26,32 @@ void main() {
       reducedMotion: false,
     ));
     final inner = outer.querySelector('iframe')!.attributes['srcdoc']!;
-    for (final document in [
+    final expectedFinalScript = ArtifactIcons.scriptForSource(source);
+    final expectedStreamingScript = ArtifactIcons.scriptForSource(
+      source,
+      allowDynamicAdd: true,
+    );
+    expect(expectedFinalScript, contains('"save"'));
+    expect(expectedFinalScript, isNot(contains('"accessibility"')));
+    expect(expectedFinalScript.length, lessThan(12 * 1024));
+
+    final streamingHost = parse(buildArtifactPreviewDocument(initialMarkup: source));
+    expect(
+      streamingHost.querySelectorAll('script[src],link[rel=stylesheet]'),
+      isEmpty,
+    );
+    expect(
+      streamingHost
+          .querySelectorAll('script')
+          .where((s) => s.text.contains(expectedStreamingScript)),
+      hasLength(1),
+    );
+    expect(
       buildArtifactPreviewDocument(initialMarkup: source),
+      contains(ArtifactIcons.style),
+    );
+
+    for (final document in [
       buildFinalArtifactPreviewDocument(source),
       inner,
     ]) {
@@ -36,10 +61,47 @@ void main() {
       expect(
           host
               .querySelectorAll('script')
-              .where((s) => s.text.contains(ArtifactIcons.script)),
+              .where((s) => s.text.contains(expectedFinalScript)),
           hasLength(1));
       expect(document, contains(ArtifactIcons.style));
     }
+  });
+
+  test('scriptForSource emits tiny stub for icon-free sources and subsets React/alias icons',
+      () {
+    final stub = ArtifactIcons.scriptForSource('<div>Plain chart</div>');
+    expect(stub.length, lessThan(1024));
+    expect(stub, contains('window.lucide'));
+    expect(stub, contains('window.__artifactLucideReact'));
+
+    final reactScript = ArtifactIcons.scriptForSource('''
+      import { Play, RotateCcw as Reset, CircleHelp } from 'lucide-react';
+      const Icon = __artifactRuntimeLucide.get("Trash2");
+    ''');
+    expect(reactScript, contains('"play"'));
+    expect(reactScript, contains('"rotate-ccw"'));
+    expect(reactScript, contains('"circle-question-mark"'));
+    expect(reactScript, contains('"circle-help"'));
+    expect(reactScript, contains('"trash-2"'));
+    expect(reactScript, isNot(contains('"accessibility"')));
+    expect(reactScript.length, lessThan(16 * 1024));
+
+    final injected = <String>{'play'};
+    expect(
+      ArtifactIcons.deltaAddScriptForSource(
+        '<i data-lucide="play"></i>',
+        injected,
+      ),
+      isNull,
+    );
+    final patch = ArtifactIcons.deltaAddScriptForSource(
+      '<i data-lucide="play"></i><i data-lucide="camera"></i>',
+      injected,
+    );
+    expect(patch, isNotNull);
+    expect(patch, contains('"camera"'));
+    expect(patch, isNot(contains('"play"')));
+    expect(injected, containsAll(['play', 'camera']));
   });
 
   test('the offline catalog contains only named, inert SVG geometry', () {

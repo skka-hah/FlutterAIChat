@@ -5,6 +5,8 @@ import 'package:ai_chat/theme/app_radius.dart';
 import 'package:ai_chat/theme/app_spacing.dart';
 import 'package:ai_chat/theme/app_theme_spec.dart';
 import 'package:ai_chat/theme/app_theme.dart';
+import 'package:ai_chat/theme/app_typography.dart';
+import 'package:ai_chat/theme/document_font_preview_scope.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/physics.dart' show SpringSimulation;
 import 'package:flutter_test/flutter_test.dart';
@@ -118,5 +120,70 @@ void main() {
     expect(spec.semantic.interaction.subtleBorder, const Color(0xFFE2E8E2));
     expect(spec.semantic.interaction.border, const Color(0xFFCED9D0));
     expect(spec.semantic.interaction.focus, const Color(0xFF326750));
+  });
+
+  testWidgets(
+      'AppTypography attaches wght FontVariation only for AnthropicSans',
+      (tester) async {
+    late TextStyle defaultUiStyle;
+    late TextStyle defaultDocStyle;
+    late TextStyle customUiStyle;
+    late TextStyle customDocStyle;
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.light(),
+        home: Column(
+          children: [
+            Builder(builder: (context) {
+              defaultUiStyle = AppTypography.uiStyle(
+                context: context,
+                color: Colors.black,
+                fontSize: 15,
+                height: 1.4,
+                fontWeight: FontWeight.w600,
+              );
+              defaultDocStyle = AppTypography.documentStyle(
+                context: context,
+                color: Colors.black,
+                fontSize: 16,
+                height: 1.5,
+                fontWeight: FontWeight.w500,
+              );
+              return const SizedBox.shrink();
+            }),
+            DocumentFontPreviewScope(
+              config: const DocumentFontPreviewConfig(
+                uiFontFamily: 'AIChatSansManrope',
+                documentFontFamily: 'AIChatSansManrope',
+                documentFontFallback: AppTypography.documentFontFallback,
+              ),
+              child: Builder(builder: (context) {
+                customUiStyle = AppTypography.uiStyle(
+                  context: context,
+                  color: Colors.black,
+                  fontSize: 15,
+                  height: 1.4,
+                  fontWeight: FontWeight.w600,
+                );
+                customDocStyle = AppTypography.documentStyle(
+                  context: context,
+                  color: Colors.black,
+                  fontSize: 16,
+                  height: 1.5,
+                  fontWeight: FontWeight.w500,
+                );
+                return const SizedBox.shrink();
+              }),
+            ),
+          ],
+        ),
+      ),
+    );
+
+    expect(defaultUiStyle.fontVariations, const [FontVariation('wght', 600)]);
+    expect(defaultDocStyle.fontVariations, const [FontVariation('wght', 500)]);
+    expect(customUiStyle.fontVariations, isNull);
+    expect(customDocStyle.fontVariations, isNull);
   });
 }

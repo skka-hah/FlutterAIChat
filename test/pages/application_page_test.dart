@@ -168,10 +168,9 @@ void main() {
       ),
     );
     await tester.tap(find.text('打开'));
-    for (var i = 0; i < 40 && platform.controllers.isEmpty; i++) {
+    for (var i = 0; i < 200 && platform.controllers.isEmpty; i++) {
       await tester.pump(const Duration(milliseconds: 20));
-      await tester.runAsync(
-          () => Future<void>.delayed(const Duration(milliseconds: 5)));
+      await tester.runAsync(() => pumpEventQueue());
     }
     await tester.pump();
     expect(platform.controllers, hasLength(1));
@@ -500,10 +499,8 @@ void main() {
         'textExcerpt': 'Neon Orbit',
       },
     });
-    for (var i = 0; i < 40 && draft.text.text.isEmpty; i++) {
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 10)),
-      );
+    for (var i = 0; i < 200 && draft.text.text.isEmpty; i++) {
+      await tester.runAsync(() => pumpEventQueue());
       await tester.pump(const Duration(milliseconds: 20));
     }
     await tester.pumpAndSettle();
@@ -517,6 +514,43 @@ void main() {
     expect(draft.text.text, contains('screenshot'));
     expect(draft.text.text, contains('音量'));
     expect(draft.text.text, contains(sourcePath));
+    expect(tester.takeException(), isNull);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
+  testWidgets(
+      'edit and fix refuse to mutate composer when current conversation changed',
+      (tester) async {
+    final env = await pumpLiveApplication(tester);
+    final controller = env.platform.controllers.single;
+    sendBridgeEvent(controller, {'event': 'ready'});
+    await tester.pumpAndSettle();
+
+    // Switch active conversation away from the application's owning group.
+    final unrelated = ChatGroup(id: 999, title: '无关会话');
+    env.container.read(currentGroupProvider.notifier).state = unrelated;
+    final unrelatedDraft = env.container.read(activeComposerDraftProvider);
+    expect(unrelatedDraft.text.text, isEmpty);
+
+    await tester.tap(find.byTooltip('更多操作'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('让助手修改'));
+    await tester.pumpAndSettle();
+
+    expect(unrelatedDraft.text.text, isEmpty);
+    expect(find.text('原对话已切换，请返回该应用所属对话后重试'), findsOneWidget);
+
+    sendBridgeEvent(controller, {
+      'event': 'error',
+      'kind': 'error',
+      'message': 'Boom',
+      'line': 1,
+      'column': 1,
+    });
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('让助手修复'));
+    await tester.pumpAndSettle();
+
+    expect(unrelatedDraft.text.text, isEmpty);
     expect(tester.takeException(), isNull);
   }, variant: TargetPlatformVariant.only(TargetPlatform.android));
 }

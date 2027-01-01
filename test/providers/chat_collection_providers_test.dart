@@ -95,5 +95,39 @@ void main() {
       expect(firstPass, ['assistant alpha', 'assistant beta']);
       expect(secondPass, firstPass);
     });
+
+    test('text and reasoning updates produce immutable copies without mutating prior snapshot',
+        () {
+      final container = ProviderContainer();
+      addTearDown(container.dispose);
+
+      final initial = ChatMessage(
+        id: 10,
+        text: 'Hello',
+        reasoningContent: 'Step 1',
+        role: MessageRole.assistant,
+        timestamp: DateTime(2026, 4, 13, 2, 0, 0),
+      );
+      final notifier = container.read(selectedMessagesNotifierProvider);
+      notifier.setMessages([initial]);
+      final beforeAppend = container.read(messagesProvider).single;
+
+      notifier.appendToMessage(10, ' world');
+      final afterText = container.read(messagesProvider).single;
+      expect(beforeAppend.text, 'Hello');
+      expect(afterText.text, 'Hello world');
+      expect(identical(beforeAppend, afterText), isFalse);
+
+      notifier.appendReasoningToMessage(10, ' -> Step 2');
+      final afterReasoning = container.read(messagesProvider).single;
+      expect(afterText.reasoningContent, 'Step 1');
+      expect(afterReasoning.reasoningContent, 'Step 1 -> Step 2');
+      expect(identical(afterText, afterReasoning), isFalse);
+
+      notifier.updateMessage(10, 'Final');
+      final afterUpdate = container.read(messagesProvider).single;
+      expect(afterReasoning.text, 'Hello world');
+      expect(afterUpdate.text, 'Final');
+    });
   });
 }

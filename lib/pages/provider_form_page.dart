@@ -765,11 +765,13 @@ class _ProviderFormPageState extends State<ProviderFormPage> {
 
   void _removeModelRow(int index) {
     final row = _models[index];
-    row.dispose();
     setState(() {
       _models.removeAt(index);
       if (_editing == row) _editing = null;
       if (_models.length < modelSearchThreshold) _modelQuery = '';
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      row.dispose();
     });
   }
 

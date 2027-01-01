@@ -101,6 +101,9 @@ String buildApplicationDocument({
       "style-src 'unsafe-inline'; img-src data: blob:; media-src data: blob:; "
       "font-src data:; base-uri 'none'; form-action 'none'; connect-src 'none'; "
       "object-src 'none'; worker-src blob:;";
+  final iconSource =
+      react == null ? checked!.sanitizedSource : '$source\n${react.script}';
+  final iconScript = ArtifactIcons.scriptForSource(iconSource);
   final inner = '''
 <!doctype html><html data-artifact-reduced-motion="$reducedMotion"><head>
 <meta charset="utf-8">
@@ -113,7 +116,7 @@ ${ArtifactHostStyleBuilder.applicationUtilityClasses}
 ${ArtifactHostStyleBuilder.controlPaint}
 ${ArtifactIcons.style}
 <script>
-${ArtifactIcons.script}
+$iconScript
 $artifactMotionScript
 (() => {
 $artifactControlScript

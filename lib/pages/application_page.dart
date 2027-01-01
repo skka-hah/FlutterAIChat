@@ -113,6 +113,11 @@ class _ApplicationPageState extends ConsumerState<ApplicationPage> {
       !_showSource &&
       _failure == null;
 
+  bool get _isAppForeground {
+    final state = WidgetsBinding.instance.lifecycleState;
+    return state == null || state == AppLifecycleState.resumed;
+  }
+
   @override
   void initState() {
     super.initState();
@@ -210,9 +215,7 @@ class _ApplicationPageState extends ConsumerState<ApplicationPage> {
   void _syncThreeVisibility({bool force = false}) {
     if (!_usesThree || _controller == null) return;
     final routeCurrent = ModalRoute.of(context)?.isCurrent == true;
-    final visible = routeCurrent &&
-        !_showSource &&
-        WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
+    final visible = routeCurrent && !_showSource && _isAppForeground;
     if (!force && visible == _threeVisible) return;
     _threeVisible = visible;
     _sendThreeVisibility(visible ? 'show' : 'hide');
@@ -240,7 +243,7 @@ class _ApplicationPageState extends ConsumerState<ApplicationPage> {
       DeviceActions actions, String method, Map<String, dynamic> args) async {
     final value = await actions.invoke(method, args);
     if (_actions == actions &&
-        WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed &&
+        !_isAppForeground &&
         const {'photo.pick', 'photo.capture', 'scan.code', 'share.text'}
             .contains(method)) {
       final returning = _returning = Completer<void>();
@@ -277,11 +280,30 @@ class _ApplicationPageState extends ConsumerState<ApplicationPage> {
     super.dispose();
   }
 
+  bool _ensureOwningConversationActive({bool throwOnMismatch = false}) {
+    final owner = _activeApp.groupId ?? widget.projection.groupId;
+    if (owner != null && ref.read(currentGroupProvider)?.id == owner) {
+      return true;
+    }
+    if (throwOnMismatch) {
+      throw PlatformException(code: 'unavailable');
+    }
+    ScaffoldMessenger.of(context)
+      ..removeCurrentSnackBar()
+      ..showSnackBar(
+        const SnackBar(content: Text('原对话已切换，请返回该应用所属对话后重试')),
+      );
+    return false;
+  }
+
   bool _attachDraftToComposer(
     String text, {
     bool throwOnBusy = false,
     ChatAttachment? attachment,
   }) {
+    if (!_ensureOwningConversationActive(throwOnMismatch: throwOnBusy)) {
+      return false;
+    }
     final draft = ref.read(activeComposerDraftProvider);
     if (draft.document.nodes.whereType<SpeechComposerNode>().isNotEmpty) {
       if (throwOnBusy) throw PlatformException(code: 'busy');
@@ -306,6 +328,7 @@ class _ApplicationPageState extends ConsumerState<ApplicationPage> {
       selection: TextSelection.collapsed(offset: content.length),
     );
     draft.document.setPlainText(content);
+    draft.flushSave();
     _restoreOrientation();
     _session?.dispose();
     if (widget.onDraftAttached case final onDraftAttached?) {
@@ -366,6 +389,7 @@ class _ApplicationPageState extends ConsumerState<ApplicationPage> {
 
   Future<void> _editWithAssistant() async {
     if (_busyAction) return;
+    if (!_ensureOwningConversationActive()) return;
     final draft = ref.read(activeComposerDraftProvider);
     if (draft.document.nodes.whereType<SpeechComposerNode>().isNotEmpty) {
       ScaffoldMessenger.of(context)
@@ -377,16 +401,13 @@ class _ApplicationPageState extends ConsumerState<ApplicationPage> {
     }
     final app = _activeApp;
     final owner = app.groupId ?? widget.projection.groupId;
-    final lifecycleState = WidgetsBinding.instance.lifecycleState;
-    final isForeground =
-        lifecycleState == null || lifecycleState == AppLifecycleState.resumed;
     final canCaptureVisuals = mounted &&
         _controller != null &&
         _ready &&
         !_showSource &&
         _failure == null &&
         ModalRoute.of(context)?.isCurrent == true &&
-        isForeground &&
+        _isAppForeground &&
         owner != null &&
         ref.read(currentGroupProvider)?.id == owner;
 
@@ -429,9 +450,9 @@ class _ApplicationPageState extends ConsumerState<ApplicationPage> {
       }
     }
     if (!mounted) return;
-    if (owner != null && ref.read(currentGroupProvider)?.id != owner) {
-      // Never attach an application's snapshot into an unrelated conversation.
-      snapshotAttachment = null;
+    if (!_ensureOwningConversationActive()) {
+      // Never mutate an unrelated conversation's composer or attach a snapshot to it.
+      return;
     }
     final canAttachSnapshot = snapshotAttachment != null &&
         ref.read(composerAttachmentsProvider).length < 4;
@@ -452,6 +473,7 @@ class _ApplicationPageState extends ConsumerState<ApplicationPage> {
   }
 
   void _fixWithAssistant() {
+    if (!_ensureOwningConversationActive()) return;
     final app = _activeApp;
     final error = _runtimeError;
     final prompt = error != null
@@ -675,8 +697,7 @@ class _ApplicationPageState extends ConsumerState<ApplicationPage> {
             mounted &&
             _controller == controller &&
             !_showSource &&
-            WidgetsBinding.instance.lifecycleState ==
-                AppLifecycleState.resumed &&
+            _isAppForeground &&
             ModalRoute.of(context)?.isCurrent == true &&
             ref.read(currentGroupProvider)?.id == owner,
         blocked: blocked,

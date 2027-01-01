@@ -102,6 +102,7 @@ class MessageDraftActions {
       selection: TextSelection.collapsed(offset: text.length),
     );
     ref.read(composerDocumentControllerProvider).setPlainText(text);
+    ref.read(activeComposerDraftProvider).flushSave();
     ref.read(focusNodeProvider).requestFocus();
   }
 

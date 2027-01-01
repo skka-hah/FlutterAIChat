@@ -157,7 +157,7 @@ final featuredDebugTestCasesProvider = Provider<List<DebugTestCase>>((ref) {
 });
 
 final contextWindowSnapshotProvider =
-    FutureProvider<ContextWindowSnapshot?>((ref) async {
+    FutureProvider.autoDispose<ContextWindowSnapshot?>((ref) async {
   final group = ref.watch(currentGroupProvider);
   // Recompute the inspector snapshot whenever the visible conversation
   // timeline changes. Without this dependency, a newly created group can
@@ -386,7 +386,7 @@ final latestMessageRunningStatusProvider =
   final messages = ref.watch(messagesProvider);
   final sendState = ref.watch(chatSendStateProvider);
   return ref.read(latestMessageRunningStatusResolverProvider).resolve(
-        messages: [...messages]..sort(compareChatMessagesForTimeline),
+        messages: messages,
         sendPhase: sendState.phase,
         statusTextOverride: sendState.statusText,
       );

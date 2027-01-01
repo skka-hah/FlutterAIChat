@@ -78,37 +78,40 @@ class MessagesNotifier extends StateNotifier<List<ChatMessage>> {
   void updateMessage(int id, String text) {
     final index = state.indexWhere((message) => message.id == id);
     if (index != -1) {
-      final message = state[index];
-      message.text = text;
-      state = _sorted(state);
+      final newList = [...state];
+      newList[index] = state[index].copyWith(text: text);
+      state = newList;
     }
   }
 
   void appendToMessage(int id, String text) {
     final index = state.indexWhere((message) => message.id == id);
     if (index != -1) {
-      final message = state[index];
-      message.appendText(text);
-      state = _sorted(state);
+      final current = state[index];
+      final newList = [...state];
+      newList[index] = current.copyWith(text: '${current.text}$text');
+      state = newList;
     }
   }
 
   void appendReasoningToMessage(int id, String reasoning) {
     final index = state.indexWhere((message) => message.id == id);
     if (index != -1) {
-      final message = state[index];
-      message.appendReasoning(reasoning);
-      state = _sorted(state);
+      final current = state[index];
+      final newList = [...state];
+      newList[index] = current.copyWith(
+        reasoningContent: '${current.reasoningContent ?? ''}$reasoning',
+      );
+      state = newList;
     }
   }
 
   void updateMessageStatus(int id, MessageStatus status) {
     final index = state.indexWhere((message) => message.id == id);
     if (index != -1) {
-      final message = state[index].copyWith(status: status);
       final newList = [...state];
-      newList[index] = message;
-      state = _sorted(newList);
+      newList[index] = state[index].copyWith(status: status);
+      state = newList;
     }
   }
 
@@ -119,9 +122,13 @@ class MessagesNotifier extends StateNotifier<List<ChatMessage>> {
       return;
     }
 
+    final previous = state[index];
     final newList = [...state];
     newList[index] = updatedMessage;
-    state = _sorted(newList);
+    state = previous.timestamp == updatedMessage.timestamp &&
+            previous.id == updatedMessage.id
+        ? newList
+        : _sorted(newList);
   }
 
   void deleteMessageById(int id) {
