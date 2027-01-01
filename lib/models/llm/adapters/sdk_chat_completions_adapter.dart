@@ -330,13 +330,41 @@ class SdkChatCompletionsAdapter extends ApiStyleAdapter {
     LlmRequestOptions requestOptions = const LlmRequestOptions(),
   }) {
     final messages = <Map<String, dynamic>>[];
+    final pendingToolImages = <({String? toolCallId, String imageUrl})>[];
+
+    void flushPendingToolImages() {
+      if (pendingToolImages.isEmpty) return;
+      final callIds = pendingToolImages
+          .map((item) => item.toolCallId)
+          .whereType<String>()
+          .where((id) => id.isNotEmpty)
+          .toSet()
+          .toList(growable: false);
+      final note = callIds.isEmpty
+          ? 'Attached image(s) returned by the preceding tool result(s) for visual inspection.'
+          : 'Attached image(s) returned by tool call(s) ${callIds.join(', ')} for visual inspection.';
+      messages.add({
+        'role': 'user',
+        'content': <Map<String, dynamic>>[
+          {'type': 'text', 'text': note},
+          for (final item in pendingToolImages)
+            {
+              'type': 'image_url',
+              'image_url': {'url': item.imageUrl},
+            },
+        ],
+      });
+      pendingToolImages.clear();
+    }
 
     for (final carrier in carriers) {
       switch (carrier) {
         case SyntheticCarrier(role: SyntheticRole.system, :final content):
+          flushPendingToolImages();
           messages.add({'role': 'system', 'content': content});
 
         case SyntheticCarrier(role: SyntheticRole.user, :final content):
+          flushPendingToolImages();
           messages.add({
             'role': 'user',
             'content': _userContent(content, carrier.attachments),
@@ -346,18 +374,34 @@ class SdkChatCompletionsAdapter extends ApiStyleAdapter {
             role: SyntheticRole.toolResult,
             :final toolCallId,
             :final content,
+            :final attachments,
           ):
           messages.add({
             'role': 'tool',
             'tool_call_id': toolCallId,
             'content': content,
           });
+          for (final attachment
+              in ChatAttachmentPayloadCodec.imageAttachments(attachments)) {
+            final imageUrl =
+                ChatAttachmentPayloadCodec.resolveImageReferenceForRuntime(
+              attachment,
+            );
+            if (imageUrl != null && imageUrl.trim().isNotEmpty) {
+              pendingToolImages.add(
+                (toolCallId: toolCallId, imageUrl: imageUrl),
+              );
+            }
+          }
 
         case RawAssistantCarrier(:final rawJson):
+          flushPendingToolImages();
           // Verbatim splice — this is the whole point of the architecture.
           messages.add(Map<String, dynamic>.from(rawJson));
       }
     }
+
+    flushPendingToolImages();
 
     final tools = availableTools
         .map((t) => <String, dynamic>{

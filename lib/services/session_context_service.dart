@@ -6,6 +6,7 @@ import '../models/chat/chat_attachment.dart';
 import '../models/chat/send_message_request.dart';
 import '../models/chat_message.dart';
 import '../models/chat_turn.dart';
+import '../models/context/model_content_part.dart';
 import '../models/context/model_context_item.dart';
 import '../models/context/planner_context_carrier.dart';
 import '../models/llm/llm_config.dart';
@@ -842,8 +843,14 @@ class SessionContextService {
     var runtimeUserContextTokens =
         _tokenBudgetService.estimateMessagesTokens(userContextMessages);
     int fixedPrefixTokens() => systemPromptTokens + runtimeUserContextTokens;
+    final currentTurnCarriers = _eventsToCarriers(filteredCurrentTurnTranscript);
+    final currentTurnImageTokens = currentTurnCarriers
+        .whereType<SyntheticCarrier>()
+        .expand((carrier) => carrier.parts.whereType<ImageContentPart>())
+        .fold<int>(0, (total, part) => total + part.estimatedTokens);
     final currentTurnTokens =
-        _tokenBudgetService.estimateMessagesTokens(normalizedCurrentMessages);
+        _tokenBudgetService.estimateMessagesTokens(normalizedCurrentMessages) +
+            currentTurnImageTokens;
 
     var activeSummary = snapshot;
     final prefixBudget =
@@ -1136,17 +1143,19 @@ class SessionContextService {
         case ChatEventType.userInteractionResult:
           final providerCallId =
               event.payloadJson?['providerCallId']?.toString().trim();
-          final content = skillReceipt ??
-              _toolResultCarrierContent(event, toolResultContextProjector);
+          final projected = skillReceipt != null
+              ? (content: skillReceipt, attachments: const <ChatAttachment>[])
+              : _toolResultCarrierProjection(event, toolResultContextProjector);
           if (providerCallId == null ||
               providerCallId.isEmpty ||
-              content.isEmpty) {
+              projected.content.isEmpty) {
             break;
           }
           carriers.add(
             SyntheticCarrier.toolResult(
               toolCallId: providerCallId,
-              content: content,
+              content: projected.content,
+              attachments: projected.attachments,
             ),
           );
 
@@ -1245,7 +1254,8 @@ class SessionContextService {
         .toList(growable: false);
   }
 
-  static String _toolResultCarrierContent(
+  static ({String content, List<ChatAttachment> attachments})
+      _toolResultCarrierProjection(
     ChatEvent event,
     ToolResultContextProjector projector,
   ) {
@@ -1254,13 +1264,23 @@ class SessionContextService {
         (event.eventType == ChatEventType.toolResult ||
             event.eventType == ChatEventType.toolError)) {
       final result = ToolResult.fromJson(payload);
-      final projected = projector.projectToContextText(result)?.trim();
-      if (projected != null && projected.isNotEmpty) {
-        return projected;
+      final projected = projector.projectToContext(result);
+      final text = projected?.text.trim();
+      if (text != null && text.isNotEmpty) {
+        return (
+          content: text,
+          attachments: projected!.attachments,
+        );
       }
-      return _emptyToolResultContent(result);
+      return (
+        content: _emptyToolResultContent(result),
+        attachments: const <ChatAttachment>[],
+      );
     }
-    return (event.content ?? '').trim();
+    return (
+      content: (event.content ?? '').trim(),
+      attachments: const <ChatAttachment>[],
+    );
   }
 
   static String _emptyToolResultContent(ToolResult result) {

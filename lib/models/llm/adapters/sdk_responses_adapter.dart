@@ -521,11 +521,18 @@ class SdkResponsesAdapter extends ApiStyleAdapter {
             role: SyntheticRole.toolResult,
             :final toolCallId,
             :final content,
+            :final attachments,
           ):
+          final imageParts = _buildPlannerImageParts(attachments);
           input.add({
             'type': 'function_call_output',
             'call_id': toolCallId,
-            'output': content,
+            'output': imageParts.isEmpty
+                ? content
+                : <Map<String, dynamic>>[
+                    {'type': 'input_text', 'text': content},
+                    ...imageParts,
+                  ],
           });
 
         case RawAssistantCarrier(:final rawJson):
@@ -680,22 +687,28 @@ class SdkResponsesAdapter extends ApiStyleAdapter {
     if (content.trim().isNotEmpty) {
       parts.add({'type': 'input_text', 'text': content});
     }
-    parts.addAll(
-      ChatAttachmentPayloadCodec.imageAttachments(attachments)
-          .map((attachment) {
-        final imageReference =
-            ChatAttachmentPayloadCodec.resolveImageReferenceForRuntime(
-          attachment,
-        );
-        if (imageReference == null || imageReference.trim().isEmpty) {
-          return null;
-        }
-        return <String, dynamic>{
-          'type': 'input_image',
-          'image_url': imageReference,
-        };
-      }).whereType<Map<String, dynamic>>(),
-    );
+    parts.addAll(_buildPlannerImageParts(attachments));
     return parts;
+  }
+
+  List<Map<String, dynamic>> _buildPlannerImageParts(
+    List<ChatAttachment> attachments,
+  ) {
+    return ChatAttachmentPayloadCodec.imageAttachments(attachments)
+        .map((attachment) {
+          final imageReference =
+              ChatAttachmentPayloadCodec.resolveImageReferenceForRuntime(
+            attachment,
+          );
+          if (imageReference == null || imageReference.trim().isEmpty) {
+            return null;
+          }
+          return <String, dynamic>{
+            'type': 'input_image',
+            'image_url': imageReference,
+          };
+        })
+        .whereType<Map<String, dynamic>>()
+        .toList(growable: false);
   }
 }

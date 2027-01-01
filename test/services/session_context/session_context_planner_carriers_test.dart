@@ -1,4 +1,5 @@
 import 'package:ai_chat/database/database_helper.dart';
+import 'package:ai_chat/models/chat/chat_attachment.dart';
 import 'package:ai_chat/models/chat_event.dart';
 import 'package:ai_chat/models/chat_group.dart';
 import 'package:ai_chat/models/chat_message.dart';
@@ -532,6 +533,136 @@ void main() {
           .where((c) => c.role == SyntheticRole.user)
           .toList();
       expect(userMessages.any((c) => c.content == 'q'), isTrue);
+
+      await storage.deleteGroup(groupId);
+    });
+
+    test(
+        'buildPlannerCarriers replays validated toolResult multimodalAttachments and counts image tokens in budget state',
+        () async {
+      final storage = DatabaseHelper(
+        databaseName: 'session_context_multimodal_tool_result_carrier_test.db',
+      );
+      final groupId = await storage.insertGroup(
+        ChatGroup(title: 'multimodal tool result'),
+      );
+      final turnRepository = ChatTurnRepository(storage);
+      final eventRepository = ChatEventRepository(storage);
+      final snapshotRepository = SessionContextSnapshotRepository(storage);
+
+      final currentTurnId = await turnRepository.createTurn(
+        ChatTurn(
+          groupId: groupId,
+          status: ChatTurnStatus.running,
+          userInput: 'Read the screenshot',
+        ),
+      );
+
+      final tokenBudget = createTestTokenBudgetService(
+        maxContextTokens: 10000,
+        reservedOutputTokens: 1000,
+        safetyMarginTokens: 500,
+      );
+      final service = SessionContextService(
+        chatTurnRepository: turnRepository,
+        chatEventRepository: eventRepository,
+        snapshotRepository: snapshotRepository,
+        chatStorage: storage,
+        contextProjector: SessionContextProjector(),
+        tokenBudgetService: tokenBudget,
+        summaryService: SessionSummaryService(
+          summaryGenerator: (_) async => throw UnimplementedError(),
+        ),
+        chatService: ChatService(llm: FakeBaseLLM()),
+      );
+
+      final validAttachment = ChatAttachment.image(
+        localId: 'read-img-1',
+        fileName: 'chart.png',
+        mimeType: 'image/png',
+        status: ChatAttachmentStatus.ready,
+        localPath: '/workspaces/.default/chart.png',
+        providerFileRefJson: const {'width': 1024, 'height': 1024},
+      ).toJson();
+      final unreadyAttachment = ChatAttachment.image(
+        localId: 'read-img-unready',
+        fileName: 'pending.png',
+        mimeType: 'image/png',
+        status: ChatAttachmentStatus.preparing,
+        localPath: '/workspaces/.default/pending.png',
+      ).toJson();
+      final docAttachment = ChatAttachment(
+        localId: 'doc-1',
+        kind: ChatAttachmentKind.document,
+        source: ChatAttachmentSource.localFile,
+        fileName: 'notes.txt',
+        mimeType: 'text/plain',
+        status: ChatAttachmentStatus.ready,
+        localPath: '/workspaces/.default/notes.txt',
+      ).toJson();
+
+      final transcript = [
+        ChatEvent(
+          turnId: currentTurnId,
+          groupId: groupId,
+          sequence: 1,
+          eventType: ChatEventType.userMessage,
+          role: MessageRole.user,
+          content: 'Read the screenshot',
+        ),
+        ChatEvent(
+          turnId: currentTurnId,
+          groupId: groupId,
+          sequence: 2,
+          eventType: ChatEventType.toolResult,
+          role: MessageRole.system,
+          content: '已读取图片',
+          payloadJson: {
+            'toolName': 'Read',
+            'status': 'success',
+            'summary': '已读取图片',
+            'providerCallId': 'call_read_img',
+            'data': {
+              'filePath': '/workspaces/.default/chart.png',
+              'mimeType': 'image/png',
+              'byteSize': 2048,
+              'width': 1024,
+              'height': 1024,
+              'multimodalAttachments': [
+                validAttachment,
+                unreadyAttachment,
+                docAttachment,
+              ],
+            },
+          },
+        ),
+      ];
+
+      final carriers = await service.buildPlannerCarriers(
+        groupId: groupId,
+        currentTurnId: currentTurnId,
+        currentTurnTranscript: transcript,
+        config: ChatConfig(systemPrompt: ''),
+      );
+
+      final toolCarrier = carriers
+          .whereType<SyntheticCarrier>()
+          .singleWhere((c) => c.role == SyntheticRole.toolResult);
+      expect(toolCarrier.toolCallId, 'call_read_img');
+      expect(toolCarrier.content, contains('Read path: /workspaces/.default/chart.png'));
+      expect(toolCarrier.content, contains('dimensions: 1024x1024'));
+      expect(toolCarrier.attachments, hasLength(1));
+      expect(toolCarrier.attachments.single.localId, 'read-img-1');
+      // 1024x1024 image alone contributes 765 tokens.
+      expect(toolCarrier.estimatedTokens, greaterThanOrEqualTo(765));
+
+      final state = await service.buildPlannerContextState(
+        groupId: groupId,
+        currentTurnId: currentTurnId,
+        currentTurnTranscript: transcript,
+        config: ChatConfig(systemPrompt: ''),
+      );
+      expect(state.budgetEvaluation.currentTurnTokens, greaterThanOrEqualTo(765));
 
       await storage.deleteGroup(groupId);
     });

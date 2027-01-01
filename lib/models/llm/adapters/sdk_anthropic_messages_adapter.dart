@@ -171,36 +171,7 @@ class SdkAnthropicMessagesAdapter extends ApiStyleAdapter {
       'role': message.role == MessageRole.assistant ? 'assistant' : 'user',
       'content': [
         {'type': 'text', 'text': message.text},
-        ...ChatAttachmentPayloadCodec.imageAttachments(message.attachments)
-            .map((attachment) {
-          final imageReference =
-              ChatAttachmentPayloadCodec.resolveImageReferenceForRuntime(
-            attachment,
-          );
-          if (imageReference == null) {
-            return null;
-          }
-          final dataUrlMatch = RegExp(
-            r'^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$',
-          ).firstMatch(imageReference);
-          if (dataUrlMatch != null) {
-            return <String, dynamic>{
-              'type': 'image',
-              'source': {
-                'type': 'base64',
-                'media_type': dataUrlMatch.group(1),
-                'data': dataUrlMatch.group(2),
-              },
-            };
-          }
-          return <String, dynamic>{
-            'type': 'image',
-            'source': {
-              'type': 'url',
-              'url': imageReference,
-            },
-          };
-        }).whereType<Map<String, dynamic>>(),
+        ..._buildImageBlocks(message.attachments),
       ],
     };
   }
@@ -482,13 +453,15 @@ class SdkAnthropicMessagesAdapter extends ApiStyleAdapter {
             role: SyntheticRole.toolResult,
             :final toolCallId,
             :final content,
+            :final attachments,
           ):
           (pendingToolResults ??= <Map<String, dynamic>>[]).add({
             'type': 'tool_result',
             'tool_use_id': toolCallId,
-            'content': [
-              {'type': 'text', 'text': content},
-            ],
+            'content': _buildToolResultContentParts(
+              content: content,
+              attachments: attachments,
+            ),
           });
 
         case RawAssistantCarrier(:final rawJson):
@@ -541,38 +514,54 @@ class SdkAnthropicMessagesAdapter extends ApiStyleAdapter {
     if (content.trim().isNotEmpty) {
       parts.add({'type': 'text', 'text': content});
     }
-    parts.addAll(
-      ChatAttachmentPayloadCodec.imageAttachments(attachments)
-          .map((attachment) {
-        final imageReference =
-            ChatAttachmentPayloadCodec.resolveImageReferenceForRuntime(
-          attachment,
-        );
-        if (imageReference == null) {
-          return null;
-        }
-        final dataUrlMatch = RegExp(
-          r'^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$',
-        ).firstMatch(imageReference);
-        if (dataUrlMatch != null) {
+    parts.addAll(_buildImageBlocks(attachments));
+    return parts;
+  }
+
+  List<Map<String, dynamic>> _buildToolResultContentParts({
+    required String content,
+    required List<ChatAttachment> attachments,
+  }) {
+    return <Map<String, dynamic>>[
+      {'type': 'text', 'text': content},
+      ..._buildImageBlocks(attachments),
+    ];
+  }
+
+  List<Map<String, dynamic>> _buildImageBlocks(
+    List<ChatAttachment> attachments,
+  ) {
+    return ChatAttachmentPayloadCodec.imageAttachments(attachments)
+        .map((attachment) {
+          final imageReference =
+              ChatAttachmentPayloadCodec.resolveImageReferenceForRuntime(
+            attachment,
+          );
+          if (imageReference == null) {
+            return null;
+          }
+          final dataUrlMatch = RegExp(
+            r'^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$',
+          ).firstMatch(imageReference);
+          if (dataUrlMatch != null) {
+            return <String, dynamic>{
+              'type': 'image',
+              'source': {
+                'type': 'base64',
+                'media_type': dataUrlMatch.group(1),
+                'data': dataUrlMatch.group(2),
+              },
+            };
+          }
           return <String, dynamic>{
             'type': 'image',
             'source': {
-              'type': 'base64',
-              'media_type': dataUrlMatch.group(1),
-              'data': dataUrlMatch.group(2),
+              'type': 'url',
+              'url': imageReference,
             },
           };
-        }
-        return <String, dynamic>{
-          'type': 'image',
-          'source': {
-            'type': 'url',
-            'url': imageReference,
-          },
-        };
-      }).whereType<Map<String, dynamic>>(),
-    );
-    return parts;
+        })
+        .whereType<Map<String, dynamic>>()
+        .toList(growable: false);
   }
 }

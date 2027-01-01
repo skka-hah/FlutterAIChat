@@ -1,3 +1,4 @@
+import '../../models/chat/chat_attachment.dart';
 import '../../models/chat_message.dart';
 import '../../models/mcp/remote_mcp_server.dart';
 import '../../models/tool/localized_tool_text.dart';
@@ -192,6 +193,7 @@ class RemoteMcpToolHandler extends ToolHandler {
           },
         );
       }
+      final multimodalAttachments = _buildMultimodalAttachments(outcome.images);
       return ToolResult(
         toolName: runtimeToolName,
         status: ToolExecutionStatus.success,
@@ -203,6 +205,10 @@ class RemoteMcpToolHandler extends ToolHandler {
           'remoteToolName': _descriptor.name,
           'content': outcome.content,
           'truncated': outcome.truncated,
+          if (multimodalAttachments.isNotEmpty)
+            'multimodalAttachments': multimodalAttachments,
+          if (outcome.omittedImageCount > 0)
+            'omittedImageCount': outcome.omittedImageCount,
         },
       );
     } on RemoteMcpException catch (error) {
@@ -249,6 +255,39 @@ class RemoteMcpToolHandler extends ToolHandler {
       }
     }
     return false;
+  }
+
+  List<Map<String, dynamic>> _buildMultimodalAttachments(
+    List<RemoteMcpImageBlock> images,
+  ) {
+    if (images.isEmpty) return const <Map<String, dynamic>>[];
+    final encoded = <Map<String, dynamic>>[];
+    for (var i = 0; i < images.length; i++) {
+      final image = images[i];
+      final ext = switch (image.mimeType) {
+        'image/png' => 'png',
+        'image/jpeg' => 'jpg',
+        'image/webp' => 'webp',
+        _ => 'img',
+      };
+      encoded.add(
+        ChatAttachment(
+          localId: 'mcp_${_serverId}_${_descriptor.name}_${i + 1}',
+          kind: ChatAttachmentKind.image,
+          source: ChatAttachmentSource.providerFile,
+          fileName: '${_descriptor.name}_${i + 1}.$ext',
+          mimeType: image.mimeType,
+          status: ChatAttachmentStatus.ready,
+          byteSize: image.byteSize,
+          providerFileRefJson: {
+            'data_url': image.dataUrl,
+            if (image.width != null) 'width': image.width,
+            if (image.height != null) 'height': image.height,
+          },
+        ).toJson(),
+      );
+    }
+    return encoded;
   }
 
   static bool _matchesJsonType(Object value, String type) => switch (type) {
