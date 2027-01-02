@@ -4,7 +4,9 @@
 
 # Flutter AI Chat
 
-**把你常用的 AI 模型装进一个私密、顺手的个人空间——说一句话，拿到能直接用的答案、图解和手机小应用。**
+**跨平台个人 AI 助手与 Personal Agent 客户端**
+
+融合多模态理解、交互式回答、即时小应用与后台任务协作，在保障本地安全与隐私的前提下，帮你更直接地把问题落到结果。
 
 中文 | [English](README.en.md)
 
@@ -12,42 +14,50 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Flutter 3.35.7](https://img.shields.io/badge/Flutter-3.35.7-02569B?logo=flutter&logoColor=white)](.fvmrc)
 
-[下载 Android 正式版](https://github.com/skka-hah/FlutterAIChat/releases) · [获取分支预览包](https://github.com/skka-hah/FlutterAIChat/actions?query=workflow%3A%22Regression+checks%22+branch%3Amain) · [3 分钟上手](#3-分钟上手) · [项目文档](docs/README.md)
+[下载 Android 正式版](https://github.com/skka-hah/FlutterAIChat/releases) · [获取预览包 (Actions)](https://github.com/skka-hah/FlutterAIChat/actions?query=workflow%3A%22Regression+checks%22+branch%3Amain) · [快速开始](#快速开始) · [项目文档](docs/README.md)
 
 </div>
 
 ---
 
-## 平时找 AI 帮忙，你真正想要的是什么？
+## 核心功能
 
-### 想要结果拿来就能用，而不是看完一大段字再自己动手
-查一次周末出行，直接看到清晰的行程卡片和地点，点一下就能衔接地图或日程；遇到抽象难懂的原理，直接在聊天里拖动滑块、拨动图表看明白；临时缺一个读书摘录本、分账器或倒计时，说一声就能现场生成一个留在手机里的离线小应用，下次还能随时打开接着用。
+### 1. 交互式回答与个人小应用
+根据任务需要呈现更易理解和操作的界面，而非只有静态文本：
+- **原生富组件回答**：直接呈现行程卡片、地图地点、时间轴、清单等原生组件，支持一键复制或跳转系统应用。
+- **内联交互图解**：在对话内直接渲染可拖动、可调节参数的 HTML / SVG 交互图解，辅助理解复杂概念与数据。
+- **即时小应用**：按需生成可离线运行、自带独立本地存储的个人小应用（如读书摘录、分账工具、计时器、3D 演示），可随时从对话或作品库重新打开。
 
-### 手头有什么直接发，不用费劲整理成“标准提示词”
-随手拍张纸质账单或书页、丢进几十页 PDF 或演示文稿、录一段口述想法、发一段视频，直接说出你的目的就好。它会帮你读懂材料、上网核实信息，把最终结果整理导出成顺手的文档，或参考你给的图片继续微调出图。
+### 2. 多模态输入与文档处理
+- **全场景输入**：直接支持 **拍照 / 图片、PDF（含 Android / iOS 本机扫描 OCR）、Word / PPTX / 表格、语音转写与视频**。
+- **查证与交付**：支持联网检索并附带来源引用、将结果整理导出为本地文档，以及基于参考图进行图片生成与编辑。
 
-### 把耗时的事交代出去，你该忙什么就忙什么
-回答写到一半有了新想法，随时插话补充，或者从某一步另开一条分支，不必推倒重来。有几件需要慢慢查的麻烦事，直接交给内置助手「小伴」在后台帮着跟进，有了进展或需要你拍板时再提醒你回来看。
+### 3. Personal Agent「小伴」与多任务协作
+- **Personal Agent「小伴」**：内置可自定义名称、性格与模型的个人助手，可在后台帮你持续推进资料调研与多步任务，随时接收补充要求，并在产生结果或需要确认时通知你。
+- **灵活协作**：回答生成中支持排队与立即纠偏、从历史节点新建分支、同轮并行查证；Android Standard 支持直接安排一次性后台定时文本任务。
 
-### 用什么模型、留什么数据、给什么权限，始终由你说了算
-填入自己的 API Key，就能按场景自由切换 OpenAI、Claude、Gemini、DeepSeek 等主流模型。聊天记录、文件和可选的长期记忆默认保存在你的设备本地；需要借助 Skill、MCP 服务或手机系统能力时，凡是有实际影响的操作都会先清清楚楚问过你再执行。
+### 4. Skill、MCP 与设备能力扩展
+- **Skill 工作流**：支持安装精选或 GitHub Skill、在对话中通过 `/skill-creator` 将常用方法沉淀为 Skill，并用 `/名称` 快速调用。
+- **MCP 与本机能力**：支持接入自定义远程 MCP 服务及地图、DeepWiki 等预设，按需联动定位、日历、提醒事项、离线视觉与系统分享等系统能力。
 
----
-
-## 3 分钟上手
-
-1. **安装应用**：Android 用户可直接从 [Releases](https://github.com/skka-hah/FlutterAIChat/releases) 下载正式包，或从 [Actions](https://github.com/skka-hah/FlutterAIChat/actions?query=workflow%3A%22Regression+checks%22+branch%3Amain) 下载带 `preview` 标记的最新预览包；iOS、macOS 与 Web 可按下方命令本地运行。
-2. **接入你的模型**：打开「设置 → 模型与运行时」，选择常用预设或填写自定义端点与 API Key，也可让 AI 按用途帮你快速筛选推荐模型。
-3. **像平时一样开口试试**：
-   - *「帮我规划一个两天的周末城市漫步路线，把地点和节奏理清楚」*
-   - *「画一张能拖动月亮的互动图，让我一眼看懂月相为什么会变化」*
-   - *「给我做一个可以拍书页记摘录的小应用，平时读书随手就能打开用」*
-
-> **平台与版本说明**：支持 **Android、iOS、macOS 与 Web**（移动端体验最完整）。Android 提供两个可同时安装的独立版本：**Standard** 面向日常稳定使用；**Labs** 额外隔离提供外部后端（DSH）与实验性跨应用协助，数据与权限互不干扰。
+### 5. 安全与隐私可控
+- **本地优先存储**：聊天记录、附件、小应用数据与可选长期记忆默认保存在本机设备。
+- **API Key 直连**：自带密钥（BYOK）直接连接 OpenAI、Claude、Gemini、DeepSeek 等模型服务商，不经过第三方服务器中转。
+- **高风险操作显式确认**：文件删除、外部服务调用、设备权限与小应用能力均在执行前明确弹窗授权，浏览与生成不会静默触发任何操作。
 
 ---
 
-## 本地构建与参与贡献
+## 快速开始
+
+支持 **Android、iOS、macOS 与 Web**（移动端体验最完整）。
+
+1. **安装**：Android 用户可在 [Releases](https://github.com/skka-hah/FlutterAIChat/releases) 下载正式版，或在 [Actions](https://github.com/skka-hah/FlutterAIChat/actions?query=workflow%3A%22Regression+checks%22+branch%3Amain) 下载带 `preview` 标记的预览包；其他平台按下方命令本地构建。
+2. **配置模型**：打开「设置 → 模型与运行时」，选择常用服务商预设或自定义端点填入 API Key，也支持按用途由 AI 自动推荐模型。
+3. **版本说明**：Android 提供两个可同时安装的独立版本——**Standard** 面向日常稳定使用；**Labs** 独立提供外部后端（DSH）与实验性跨应用协助，数据与权限互不干扰。
+
+---
+
+## 本地构建与验证
 
 环境要求：Flutter `3.35.7`（固定于 [`.fvmrc`](.fvmrc)，推荐使用 [FVM](https://fvm.app/)）。
 

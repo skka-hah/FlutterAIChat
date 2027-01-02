@@ -4,7 +4,9 @@
 
 # Flutter AI Chat
 
-**Bring your favorite AI models into one private, personal space—ask once, and get interactive answers, visual explanations, and reusable mini-apps you can actually use.**
+**Cross-Platform Personal AI Assistant & Personal Agent Client**
+
+Combines multimodal understanding, interactive answers, on-demand mini-apps, and background task collaboration—helping you turn questions into real outcomes with local-first security and privacy.
 
 [中文](README.md) | English
 
@@ -12,42 +14,50 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Flutter 3.35.7](https://img.shields.io/badge/Flutter-3.35.7-02569B?logo=flutter&logoColor=white)](.fvmrc)
 
-[Download Android Releases](https://github.com/skka-hah/FlutterAIChat/releases) · [Preview Builds (Actions)](https://github.com/skka-hah/FlutterAIChat/actions?query=workflow%3A%22Regression+checks%22+branch%3Amain) · [Get Started](#get-started-in-3-minutes) · [Docs](docs/README.md)
+[Download Android Releases](https://github.com/skka-hah/FlutterAIChat/releases) · [Preview Builds (Actions)](https://github.com/skka-hah/FlutterAIChat/actions?query=workflow%3A%22Regression+checks%22+branch%3Amain) · [Quick Start](#quick-start) · [Docs](docs/README.md)
 
 </div>
 
 ---
 
-## Built for What You Actually Want AI to Help With
+## Key Capabilities
 
-### Get results you can use right away—not just walls of text to copy by hand
-Plan a weekend trip and get structured cards and places ready to open in maps or save to your calendar. Explore a tricky concept with an interactive diagram right inside the chat. Need a quick reading-notes log, bill splitter, or interval timer? Ask once and turn it into an offline mini-app saved on your phone whenever you need it again.
+### 1. Interactive Answers & Personal Mini-Apps
+Present answers in interfaces suited to the task rather than static plain text alone:
+- **Native Rich Components**: Render structured cards, place/map views, timelines, and checklists directly inside answers with one-tap copy or system handoff actions.
+- **Inline Interactive Visualizations**: Embed live, manipulable HTML/SVG diagrams right inside the chat to explore complex concepts and data.
+- **On-Demand Mini-Apps**: Generate offline personal mini-apps with isolated local storage (reading notes, bill splitters, timers, 3D demos) that you can reopen anytime from chat or the artifact library.
 
-### Drop in whatever you have on hand—no carefully crafted prompts required
-Snap a photo of a printed page, drop in a 40-page PDF or slide deck, record a voice note, or attach a video, and just say what you need. It reads your materials, verifies facts on the web, exports finished documents, or iterates on images using your references.
+### 2. Multimodal Input & Document Workflows
+- **Broad Input Support**: Directly accepts **camera/photos, PDFs (including on-device scanned OCR on Android & iOS), Word / PPTX / spreadsheets, voice transcription, and video**.
+- **Grounding & Export**: Supports web research with source citations, exporting structured results to local documents, and image generation/editing from reference images.
 
-### Hand off the slow stuff and get on with your day
-Thought of a tweak mid-answer? Steer the conversation or branch a new path without starting over. For research that takes time, delegate it to the built-in personal assistant to work through in the background and ping you when results are ready or a decision needs your call.
+### 3. Personal Agent ("Xiaoban") & Multi-Task Collaboration
+- **Personal Agent**: A built-in assistant with customizable name, persona, and model that works through research and multi-step tasks in the background, accepts follow-ups anytime, and notifies you when results arrive or approval is needed.
+- **Flexible Workflows**: Queue or steer follow-ups mid-turn, branch conversations from completed turns, and run parallel research within a turn; Android Standard also supports scheduling one-shot background text tasks.
 
-### Your models, your data, your call—always
-Plug in your own API keys and switch freely across OpenAI, Claude, Gemini, DeepSeek, and compatible providers whenever a task calls for it. Conversations, files, and opt-in long-term memory stay on your device by default; whenever Skills, MCP servers, or device capabilities touch anything meaningful, it asks clearly before acting.
+### 4. Skills, MCP & Device Extensions
+- **Reusable Skills**: Install curated or GitHub-hosted Skills, author custom workflows in chat via `/skill-creator`, and invoke them with `/name`.
+- **Remote MCP & Host Capabilities**: Connect custom remote MCP servers as well as curated presets (maps, DeepWiki), and opt into native capabilities including location, calendar, reminders, offline vision, and system sharing.
 
----
-
-## Get Started in 3 Minutes
-
-1. **Install the app**: Grab a signed Android APK from [Releases](https://github.com/skka-hah/FlutterAIChat/releases) or a branch `preview` build from [Actions](https://github.com/skka-hah/FlutterAIChat/actions?query=workflow%3A%22Regression+checks%22+branch%3Amain), or run locally on iOS, macOS, or Web below.
-2. **Add your API key**: Open **Settings → Models & Runtime**, pick a preset or enter a custom endpoint, and optionally let AI recommend models matched to how you work.
-3. **Try asking naturally**:
-   - *"Plan a relaxed two-day walking weekend in Kyoto with clear stops and timing."*
-   - *"Draw an interactive moon-phase diagram where I can drag the moon and see how it looks from Earth."*
-   - *"Build me a simple reading-notes mini-app where I can photograph book pages and keep excerpts."*
-
-> **Platforms & Editions**: Runs on **Android, iOS, macOS, and Web** (mobile offers the most complete native experience). On Android, **Standard** is the daily-driver edition while **Labs** installs side by side with isolated storage and permissions for external DSH backends and experimental cross-app assistance.
+### 5. Security & Privacy Controls
+- **Local-First Storage**: Chat history, attachments, mini-app data, and opt-in long-term memory stay on your device by default.
+- **Direct BYOK Connections**: Connect directly to OpenAI, Claude, Gemini, DeepSeek, and compatible providers with your own API keys—no third-party relay server in between.
+- **Explicit Approval for Sensitive Actions**: File deletion, external service calls, device permissions, and mini-app capabilities always prompt for clear confirmation; browsing and generation never trigger side effects silently.
 
 ---
 
-## Local Development & Contributing
+## Quick Start
+
+Available on **Android, iOS, macOS, and Web** (mobile provides the most complete experience).
+
+1. **Install**: Download signed Android packages from [Releases](https://github.com/skka-hah/FlutterAIChat/releases) or branch `preview` builds from [Actions](https://github.com/skka-hah/FlutterAIChat/actions?query=workflow%3A%22Regression+checks%22+branch%3Amain), or build locally for other platforms below.
+2. **Configure Models**: Open **Settings → Models & Runtime**, choose a provider preset or custom endpoint with your API key, and optionally use AI model recommendations tailored to your use case.
+3. **Android Editions**: **Standard** and **Labs** install side by side with separate data and permissions—**Standard** targets everyday use, while **Labs** isolates external DSH backends and experimental cross-app assistance.
+
+---
+
+## Local Development & Verification
 
 Requires Flutter `3.35.7` (pinned in [`.fvmrc`](.fvmrc); [FVM](https://fvm.app/) recommended).
 
