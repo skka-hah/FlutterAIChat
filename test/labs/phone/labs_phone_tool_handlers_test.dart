@@ -696,5 +696,69 @@ void main() {
       expect((chatTextOnlyPayload['messages'] as List).last['role'], 'tool');
       expect(chatTextOnlyPayload.toString(), isNot(contains('IMG_2')));
     });
+
+    test(
+        'phone_guide tolerates strict-schema zero/empty sentinel optional fields',
+        () async {
+      final channel = _FakeLabsPhoneChannel();
+      addTearDown(channel.dispose);
+      final handlers = buildLabsPhoneToolHandlers(
+        channel: channel,
+        sessionId: 's1',
+        runId: 'r1',
+        ownerActive: () => true,
+        ownerCancellation: Completer<void>().future,
+      );
+      final guide =
+          handlers.firstWhere((h) => h.definition.name == 'phone_guide');
+      final res = await guide.normalizeArguments(
+        rawArguments: {
+          'screen': 's5',
+          'id': 0,
+          'target_id': 0,
+          'on': <String, dynamic>{},
+          'style': 'spotlight',
+          'instruction': '请点击领航长页',
+          'scroll_hint': '',
+          'wait_for_user': false,
+          'timeout_ms': 0,
+          'annotations': [
+            {
+              'kind': 'rect',
+              'element_id': 15,
+              'bounds': <num>[],
+              'from': <num>[],
+              'to': <num>[],
+              'center': <num>[],
+              'anchor': <num>[],
+              'points': <List<num>>[],
+              'radius': 0,
+              'direction': '',
+              'brush': 'pen',
+              'color': 'primary',
+              'typography': '',
+              'spotlight': true,
+              'ttl_ms': 0,
+              'label': '领航长页',
+            },
+          ],
+        },
+        userMessage: '指引我点击领航长页',
+        history: const [],
+        now: DateTime(2027, 1, 2),
+      );
+      expect(res.isValid, isTrue, reason: res.errorSummary);
+      expect(res.normalizedArguments['timeout_ms'], isNull);
+      expect(res.normalizedArguments['id'], isNull);
+      expect(res.normalizedArguments['on'], isNull);
+      final anns = res.normalizedArguments['annotations'] as List;
+      expect(anns, hasLength(1));
+      final ann = anns.single as Map<String, dynamic>;
+      expect(ann['kind'], 'rect');
+      expect(ann['element_id'], 15);
+      expect(ann.containsKey('radius'), isFalse);
+      expect(ann.containsKey('ttl_ms'), isFalse);
+      expect(ann.containsKey('bounds'), isFalse);
+    });
   });
 }

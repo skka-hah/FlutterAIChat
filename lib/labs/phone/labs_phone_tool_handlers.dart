@@ -1724,7 +1724,8 @@ final List<_PhoneToolSpec> _phoneToolSpecs = <_PhoneToolSpec>[
       final normalized = <String, dynamic>{};
       final screen =
           _trimmedString(raw['screen']) ?? _trimmedString(raw['screenId']);
-      final id = _parseInt(raw['id']);
+      final rawId = _parseInt(raw['id']);
+      final id = (rawId != null && rawId > 0) ? rawId : null;
       if (id != null && screen == null) {
         return ToolArgumentResolution.invalid(
           errorCode: 'incomplete_screen_target',
@@ -1739,31 +1740,39 @@ final List<_PhoneToolSpec> _phoneToolSpecs = <_PhoneToolSpec>[
       final rawTargetId = raw['target_id'] ?? raw['targetId'];
       if (rawTargetId != null) {
         final targetId = _parseInt(rawTargetId);
-        if (targetId == null) {
+        if (targetId == null || targetId < 0) {
           return ToolArgumentResolution.invalid(
             errorCode: 'invalid_target_id',
             errorSummary: 'target_id 必须是整数',
-            errorContextText: 'phone_guide target_id must be an integer.',
+            errorContextText: 'phone_guide target_id must be a positive integer.',
           );
         }
-        normalized['target_id'] = targetId;
+        if (targetId > 0) {
+          normalized['target_id'] = targetId;
+        }
       }
 
       final rawOn = raw['on'];
       if (rawOn != null) {
-        if (rawOn is! Map || rawOn.isEmpty) {
+        if (rawOn is! Map) {
           return ToolArgumentResolution.invalid(
             errorCode: 'invalid_selector',
-            errorSummary: 'on 选择器必须是非空对象',
-            errorContextText: 'phone_guide on selector must be a non-empty object.',
+            errorSummary: 'on 选择器必须是对象',
+            errorContextText: 'phone_guide on selector must be an object.',
           );
         }
-        normalized['on'] = normalizeStringKeyMap(rawOn);
+        final onMap = normalizeStringKeyMap(rawOn)
+          ..removeWhere(
+            (_, v) => v == null || (v is String && v.trim().isEmpty),
+          );
+        if (onMap.isNotEmpty) {
+          normalized['on'] = onMap;
+        }
       }
 
       final rawStyle = _trimmedString(raw['style'])?.toLowerCase();
-      if (raw['style'] != null) {
-        if (rawStyle == null || !_guideStyles.contains(rawStyle)) {
+      if (rawStyle != null) {
+        if (!_guideStyles.contains(rawStyle)) {
           return ToolArgumentResolution.invalid(
             errorCode: 'invalid_guide_style',
             errorSummary: 'style 必须是 highlight 或 spotlight',
@@ -1785,15 +1794,17 @@ final List<_PhoneToolSpec> _phoneToolSpecs = <_PhoneToolSpec>[
       final rawScrollHint = raw['scroll_hint'] ?? raw['scrollHint'];
       if (rawScrollHint != null) {
         final scrollHint = _trimmedString(rawScrollHint)?.toLowerCase();
-        if (scrollHint == null || !_scrollDirections.contains(scrollHint)) {
-          return ToolArgumentResolution.invalid(
-            errorCode: 'invalid_scroll_hint',
-            errorSummary: 'scroll_hint 必须是 up、down、left 或 right',
-            errorContextText:
-                'phone_guide scroll_hint must be one of: up, down, left, right.',
-          );
+        if (scrollHint != null) {
+          if (!_scrollDirections.contains(scrollHint)) {
+            return ToolArgumentResolution.invalid(
+              errorCode: 'invalid_scroll_hint',
+              errorSummary: 'scroll_hint 必须是 up、down、left 或 right',
+              errorContextText:
+                  'phone_guide scroll_hint must be one of: up, down, left, right.',
+            );
+          }
+          normalized['scroll_hint'] = scrollHint;
         }
-        normalized['scroll_hint'] = scrollHint;
       }
 
       final rawKeywords =
@@ -1835,7 +1846,7 @@ final List<_PhoneToolSpec> _phoneToolSpecs = <_PhoneToolSpec>[
       final rawTimeout = raw['timeout_ms'] ?? raw['timeoutMs'];
       if (rawTimeout != null) {
         final timeoutMs = _parseInt(rawTimeout);
-        if (timeoutMs == null || timeoutMs < 1000 || timeoutMs > 120000) {
+        if (timeoutMs == null || timeoutMs < 0) {
           return ToolArgumentResolution.invalid(
             errorCode: 'invalid_timeout_ms',
             errorSummary: 'timeout_ms 必须是 1000 到 120000 之间的整数',
@@ -1843,19 +1854,29 @@ final List<_PhoneToolSpec> _phoneToolSpecs = <_PhoneToolSpec>[
                 'phone_guide timeout_ms must be an integer between 1000 and 120000.',
           );
         }
-        normalized['timeout_ms'] = timeoutMs;
+        // Strict tool schemas may populate optional integer fields with 0;
+        // treat 0 as omitted (default timeout) and ignore when wait_for_user=false.
+        if (timeoutMs > 0 && normalized['wait_for_user'] != false) {
+          if (timeoutMs < 1000 || timeoutMs > 120000) {
+            return ToolArgumentResolution.invalid(
+              errorCode: 'invalid_timeout_ms',
+              errorSummary: 'timeout_ms 必须是 1000 到 120000 之间的整数',
+              errorContextText:
+                  'phone_guide timeout_ms must be an integer between 1000 and 120000.',
+            );
+          }
+          normalized['timeout_ms'] = timeoutMs;
+        }
       }
 
       final rawAnnotations = raw['annotations'];
       if (rawAnnotations != null) {
-        if (rawAnnotations is! List ||
-            rawAnnotations.isEmpty ||
-            rawAnnotations.length > 24) {
+        if (rawAnnotations is! List || rawAnnotations.length > 24) {
           return ToolArgumentResolution.invalid(
             errorCode: 'invalid_annotations',
-            errorSummary: 'annotations 必须是包含 1 到 24 项的非空列表',
+            errorSummary: 'annotations 必须是包含 1 到 24 项的列表',
             errorContextText:
-                'phone_guide annotations must be an array with 1 to 24 annotation objects.',
+                'phone_guide annotations must be an array with up to 24 annotation objects.',
           );
         }
         final normalizedAnnotations = <Map<String, dynamic>>[];
@@ -1881,26 +1902,43 @@ final List<_PhoneToolSpec> _phoneToolSpecs = <_PhoneToolSpec>[
           final out = <String, dynamic>{'kind': kind};
 
           final elementId = _parseInt(map['element_id'] ?? map['elementId']);
-          if (elementId != null) out['element_id'] = elementId;
+          if (elementId != null && elementId > 0) {
+            out['element_id'] = elementId;
+          }
 
-          if (map['bounds'] != null) {
-            final bounds = _normalizeBounds(map['bounds']);
+          final rawBounds = map['bounds'];
+          if (rawBounds != null &&
+              !(rawBounds is List && rawBounds.isEmpty) &&
+              !(rawBounds is Map && rawBounds.isEmpty)) {
+            final bounds = _normalizeBounds(rawBounds);
             if (bounds == null) {
-              return ToolArgumentResolution.invalid(
-                errorCode: 'invalid_annotation_geometry',
-                errorSummary: '第 ${i + 1} 条标注的 bounds 必须是 [l, t, r, b] 数组',
-                errorContextText:
-                    'Annotation ${i + 1} bounds must be [left, top, right, bottom].',
-              );
+              if (kind == 'rect') {
+                return ToolArgumentResolution.invalid(
+                  errorCode: 'invalid_annotation_geometry',
+                  errorSummary: '第 ${i + 1} 条标注的 bounds 必须是 [l, t, r, b] 数组',
+                  errorContextText:
+                      'Annotation ${i + 1} bounds must be [left, top, right, bottom].',
+                );
+              }
+            } else if (kind == 'rect' ||
+                bounds.any((v) => v != 0)) {
+              out['bounds'] = bounds;
             }
-            out['bounds'] = bounds;
           }
 
           for (final pointKey in const ['from', 'to', 'center']) {
             final value = map[pointKey];
-            if (value != null) {
-              final pt = _normalizePoint(value);
-              if (pt == null) {
+            if (value == null ||
+                (value is List && value.isEmpty) ||
+                (value is Map && value.isEmpty)) {
+              continue;
+            }
+            final relevant = (pointKey == 'center' && kind == 'circle') ||
+                ((pointKey == 'from' || pointKey == 'to') &&
+                    (kind == 'arrow' || kind == 'swipe'));
+            final pt = _normalizePoint(value);
+            if (pt == null) {
+              if (relevant) {
                 return ToolArgumentResolution.invalid(
                   errorCode: 'invalid_annotation_geometry',
                   errorSummary: '第 ${i + 1} 条标注的 $pointKey 必须是 [x, y] 坐标',
@@ -1908,38 +1946,48 @@ final List<_PhoneToolSpec> _phoneToolSpecs = <_PhoneToolSpec>[
                       'Annotation ${i + 1} $pointKey must be [x, y].',
                 );
               }
+            } else if (relevant) {
               out[pointKey] = pt;
             }
           }
 
           final rawAnchor = map['anchor'] ?? map['at'] ?? map['point'];
-          if (rawAnchor != null) {
+          if (rawAnchor != null &&
+              !(rawAnchor is List && rawAnchor.isEmpty) &&
+              !(rawAnchor is Map && rawAnchor.isEmpty)) {
             final anchor = _normalizePoint(rawAnchor);
             if (anchor == null) {
-              return ToolArgumentResolution.invalid(
-                errorCode: 'invalid_annotation_geometry',
-                errorSummary: '第 ${i + 1} 条标注的 anchor 必须是 [x, y] 坐标',
-                errorContextText:
-                    'Annotation ${i + 1} anchor must be [x, y].',
-              );
+              if (kind == 'label') {
+                return ToolArgumentResolution.invalid(
+                  errorCode: 'invalid_annotation_geometry',
+                  errorSummary: '第 ${i + 1} 条标注的 anchor 必须是 [x, y] 坐标',
+                  errorContextText:
+                      'Annotation ${i + 1} anchor must be [x, y].',
+                );
+              }
+            } else if (kind == 'label') {
+              out['anchor'] = anchor;
             }
-            out['anchor'] = anchor;
           }
 
-          if (map['points'] != null) {
-            final pts = _normalizePoints(map['points']);
+          final rawPoints = map['points'];
+          if (rawPoints != null && !(rawPoints is List && rawPoints.isEmpty)) {
+            final pts = _normalizePoints(rawPoints);
             if (pts == null) {
-              return ToolArgumentResolution.invalid(
-                errorCode: 'invalid_annotation_points',
-                errorSummary: '第 ${i + 1} 条标注的 points 必须包含至少 2 个 [x, y] 坐标点',
-                errorContextText:
-                    'Annotation ${i + 1} points must be an array of at least 2 [x, y] points.',
-              );
+              if (kind == 'polyline') {
+                return ToolArgumentResolution.invalid(
+                  errorCode: 'invalid_annotation_points',
+                  errorSummary: '第 ${i + 1} 条标注的 points 必须包含至少 2 个 [x, y] 坐标点',
+                  errorContextText:
+                      'Annotation ${i + 1} points must be an array of at least 2 [x, y] points.',
+                );
+              }
+            } else if (kind == 'polyline') {
+              out['points'] = pts;
             }
-            out['points'] = pts;
           }
 
-          if (map['closed'] != null) {
+          if (map['closed'] != null && kind == 'polyline') {
             final closed = _parseBool(map['closed']);
             if (closed == null) {
               return ToolArgumentResolution.invalid(
@@ -1953,17 +2001,20 @@ final List<_PhoneToolSpec> _phoneToolSpecs = <_PhoneToolSpec>[
           }
 
           final rawDir = map['direction'] ?? map['dir'];
-          if (rawDir != null) {
+          if (rawDir != null && kind == 'swipe') {
             final dir = _trimmedString(rawDir)?.toLowerCase();
-            if (dir == null || !_scrollDirections.contains(dir)) {
-              return ToolArgumentResolution.invalid(
-                errorCode: 'invalid_annotation_direction',
-                errorSummary: '第 ${i + 1} 条标注的 direction 必须是 up、down、left 或 right',
-                errorContextText:
-                    'Annotation ${i + 1} direction must be one of: up, down, left, right.',
-              );
+            if (dir != null) {
+              if (!_scrollDirections.contains(dir)) {
+                return ToolArgumentResolution.invalid(
+                  errorCode: 'invalid_annotation_direction',
+                  errorSummary:
+                      '第 ${i + 1} 条标注的 direction 必须是 up、down、left 或 right',
+                  errorContextText:
+                      'Annotation ${i + 1} direction must be one of: up, down, left, right.',
+                );
+              }
+              out['direction'] = dir;
             }
-            out['direction'] = dir;
           }
 
           final rawAnnKeywords =
@@ -1990,8 +2041,8 @@ final List<_PhoneToolSpec> _phoneToolSpecs = <_PhoneToolSpec>[
           }
 
           final radius = map['radius'];
-          if (radius != null) {
-            if (radius is! num || !radius.isFinite || radius <= 0) {
+          if (radius != null && kind == 'circle') {
+            if (radius is! num || !radius.isFinite || radius < 0) {
               return ToolArgumentResolution.invalid(
                 errorCode: 'invalid_annotation_radius',
                 errorSummary: '第 ${i + 1} 条标注的 radius 必须是正数',
@@ -1999,7 +2050,9 @@ final List<_PhoneToolSpec> _phoneToolSpecs = <_PhoneToolSpec>[
                     'Annotation ${i + 1} radius must be a positive number.',
               );
             }
-            out['radius'] = radius;
+            if (radius > 0) {
+              out['radius'] = radius;
+            }
           }
 
           for (final textKey in const ['text', 'label', 'badge']) {
@@ -2009,42 +2062,47 @@ final List<_PhoneToolSpec> _phoneToolSpecs = <_PhoneToolSpec>[
 
           if (map['brush'] != null) {
             final brush = _trimmedString(map['brush'])?.toLowerCase();
-            if (brush == null || !_annotationBrushes.contains(brush)) {
-              return ToolArgumentResolution.invalid(
-                errorCode: 'invalid_annotation_brush',
-                errorSummary: '第 ${i + 1} 条标注的 brush 不受支持',
-                errorContextText:
-                    'Annotation ${i + 1} brush must be one of: ${_annotationBrushes.join(', ')}.',
-              );
+            if (brush != null) {
+              if (!_annotationBrushes.contains(brush)) {
+                return ToolArgumentResolution.invalid(
+                  errorCode: 'invalid_annotation_brush',
+                  errorSummary: '第 ${i + 1} 条标注的 brush 不受支持',
+                  errorContextText:
+                      'Annotation ${i + 1} brush must be one of: ${_annotationBrushes.join(', ')}.',
+                );
+              }
+              out['brush'] = brush;
             }
-            out['brush'] = brush;
           }
 
           if (map['color'] != null) {
             final color = _trimmedString(map['color'])?.toLowerCase();
-            if (color == null || !_annotationColors.contains(color)) {
-              return ToolArgumentResolution.invalid(
-                errorCode: 'invalid_annotation_color',
-                errorSummary: '第 ${i + 1} 条标注的 color 不受支持',
-                errorContextText:
-                    'Annotation ${i + 1} color must be one of: ${_annotationColors.join(', ')}.',
-              );
+            if (color != null) {
+              if (!_annotationColors.contains(color)) {
+                return ToolArgumentResolution.invalid(
+                  errorCode: 'invalid_annotation_color',
+                  errorSummary: '第 ${i + 1} 条标注的 color 不受支持',
+                  errorContextText:
+                      'Annotation ${i + 1} color must be one of: ${_annotationColors.join(', ')}.',
+                );
+              }
+              out['color'] = color;
             }
-            out['color'] = color;
           }
 
           if (map['typography'] != null) {
             final typography = _trimmedString(map['typography'])?.toLowerCase();
-            if (typography == null ||
-                !_annotationTypographies.contains(typography)) {
-              return ToolArgumentResolution.invalid(
-                errorCode: 'invalid_annotation_typography',
-                errorSummary: '第 ${i + 1} 条标注的 typography 不受支持',
-                errorContextText:
-                    'Annotation ${i + 1} typography must be one of: ${_annotationTypographies.join(', ')}.',
-              );
+            if (typography != null) {
+              if (!_annotationTypographies.contains(typography)) {
+                return ToolArgumentResolution.invalid(
+                  errorCode: 'invalid_annotation_typography',
+                  errorSummary: '第 ${i + 1} 条标注的 typography 不受支持',
+                  errorContextText:
+                      'Annotation ${i + 1} typography must be one of: ${_annotationTypographies.join(', ')}.',
+                );
+              }
+              out['typography'] = typography;
             }
-            out['typography'] = typography;
           }
 
           if (map['spotlight'] != null) {
@@ -2063,7 +2121,7 @@ final List<_PhoneToolSpec> _phoneToolSpecs = <_PhoneToolSpec>[
           final rawTtl = map['ttl_ms'] ?? map['ttlMs'];
           if (rawTtl != null) {
             final ttlMs = _parseInt(rawTtl);
-            if (ttlMs == null || ttlMs <= 0) {
+            if (ttlMs == null || ttlMs < 0) {
               return ToolArgumentResolution.invalid(
                 errorCode: 'invalid_annotation_ttl',
                 errorSummary: '第 ${i + 1} 条标注的 ttl_ms 必须是正整数',
@@ -2071,12 +2129,17 @@ final List<_PhoneToolSpec> _phoneToolSpecs = <_PhoneToolSpec>[
                     'Annotation ${i + 1} ttl_ms must be a positive integer.',
               );
             }
-            out['ttl_ms'] = ttlMs;
+            // Strict schemas may populate optional ttl_ms with 0 to mean no auto-fade.
+            if (ttlMs > 0) {
+              out['ttl_ms'] = ttlMs;
+            }
           }
 
           normalizedAnnotations.add(out);
         }
-        normalized['annotations'] = normalizedAnnotations;
+        if (normalizedAnnotations.isNotEmpty) {
+          normalized['annotations'] = normalizedAnnotations;
+        }
       }
 
       final hasContent = (screen != null && id != null) ||

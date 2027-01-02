@@ -28,6 +28,13 @@ Future<void> ensurePlatformNetworkAvailable(Uri uri) async {
       host == '0.0.0.0') {
     return;
   }
+  // Android 11+ (API 30+) restricts NETLINK_ROUTE queries in app sandboxes,
+  // so NetworkInterface.list() can return empty even when Wi-Fi/cellular is
+  // active. Similarly, custom HttpOverrides may tunnel through a local proxy.
+  // Fail open here and let the real socket/DNS connect report true offline errors.
+  if (Platform.isAndroid || HttpOverrides.current != null) {
+    return;
+  }
   try {
     final interfaces = await NetworkInterface.list(
       includeLoopback: false,
