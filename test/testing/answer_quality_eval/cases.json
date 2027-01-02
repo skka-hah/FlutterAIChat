@@ -1,0 +1,381 @@
+{
+  "schemaVersion": 1,
+  "description": "Curated Dev (12) + Holdout (6) benchmark for FlutterAIChat answer richness, visual correctness, interactivity, and restraint.",
+  "cases": [
+    {
+      "id": "dev-compare-backpacks",
+      "split": "dev",
+      "archetype": "decision_comparison",
+      "title": "三款轻量徒步背包横评",
+      "prompt": "对比这三款轻量徒步背包，帮我挑一款适合周末单日徒步的：松林 23L 重 360g 售价 499 元防水一般；云谷 18L 重 295g 售价 389 元轻度防泼水；岩川 30L 重 480g 售价 629 元自带防雨罩。",
+      "expectRichUi": true,
+      "expectInteractive": false,
+      "expectVisualization": false,
+      "isRestraintControl": false,
+      "allowTools": false,
+      "mustAchieve": [
+        "给出明确的首选推荐及针对周末单日徒步的权衡理由",
+        "使用清晰的结构化横向对比（如 CompareView / DataTable）呈现容量、重量、价格、防水与优缺点",
+        "所有参数与用户输入一致，无杜撰规格"
+      ],
+      "allowedVariation": [
+        "推荐松林 23L 或结合明确前提推荐其他款式均可，只要论证自洽",
+        "可选附带决策路径或轻量补充建议，但不应重复复读结论"
+      ]
+    },
+    {
+      "id": "dev-plan-xianning-trip",
+      "split": "dev",
+      "archetype": "planning_action",
+      "title": "赤壁咸宁 3 天亲子自驾攻略",
+      "prompt": "2027年元旦1月1日到3日，一家人带小朋友从武汉自驾去赤壁和咸宁，想逛羊楼洞、看金桂湖、去刘家桥和潜山森林公园、泡温泉，不想太赶。帮我做份方便在手机上看的旅游攻略吧。",
+      "expectRichUi": true,
+      "expectInteractive": false,
+      "expectVisualization": false,
+      "isRestraintControl": false,
+      "allowTools": true,
+      "mustAchieve": [
+        "合理串联全部 5 个目标地点/体验并符合亲子不赶路节奏",
+        "在手机端具备清晰的分日结构（如 Timeline）与可执行行前准备/清单（如 Checklist 或结构化要点）",
+        "如调用联网搜索不得因工具参数报错留下残留错误噪点，也不得编造未核实的精确营业时间/票价"
+      ],
+      "allowedVariation": [
+        "可自由组合 Timeline、Checklist、Accordion、PlaceCard、实景图或轻量总结",
+        "可酌情给出雨天/体力不足的减法方案"
+      ]
+    },
+    {
+      "id": "dev-plan-kyoto-packing",
+      "split": "dev",
+      "archetype": "planning_action",
+      "title": "京都 2 天轻松行程与打包清单",
+      "prompt": "帮我规划一个京都 2 天轻松行程，顺便给我一个出发前可以一项项勾选的打包清单。",
+      "expectRichUi": true,
+      "expectInteractive": true,
+      "expectVisualization": false,
+      "isRestraintControl": false,
+      "allowTools": true,
+      "interactionProbe": {
+        "kind": "checklist"
+      },
+      "mustAchieve": [
+        "提供按天划分、节奏宽松且地理顺路的 2 天行程",
+        "提供真正可在手机上逐项勾选的原生 Checklist 打包清单"
+      ],
+      "allowedVariation": [
+        "行程可使用 Timeline 或分段 Markdown，打包项数量与分类可自然组织"
+      ]
+    },
+    {
+      "id": "dev-data-store-sales",
+      "split": "dev",
+      "archetype": "data_insight",
+      "title": "四家门店本周销量对比",
+      "prompt": "帮我画张图比较这四家店本周销量，南店 128 件、北店 95 件、西店 173 件、东店 142 件。谁卖得最好？差距有多大？",
+      "expectRichUi": true,
+      "expectInteractive": false,
+      "expectVisualization": false,
+      "isRestraintControl": false,
+      "allowTools": false,
+      "mustAchieve": [
+        "首段或显著位置直接点明西店最好（173 件），并准确计算与其余门店（尤其最低北店 95 件相差 78 件）的差距",
+        "使用原生图表（如 BarChart）清晰呈现四店数值且与题面完全一致",
+        "无需调用任何多余外部工具即可单轮完成"
+      ],
+      "allowedVariation": [
+        "可补充总销量、均值或占比洞察，但保持简洁不臃肿"
+      ]
+    },
+    {
+      "id": "dev-data-temp-trend",
+      "split": "dev",
+      "archetype": "data_insight",
+      "title": "一周每日最高气温走势",
+      "prompt": "记录了这周一到周日每天的最高气温：周一 22°C、周二 25°C、周三 27°C、周四 24°C、周五 21°C、周六 26°C、周日 28°C。帮我看看这周气温走势。",
+      "expectRichUi": true,
+      "expectInteractive": false,
+      "expectVisualization": false,
+      "isRestraintControl": false,
+      "allowTools": false,
+      "mustAchieve": [
+        "使用趋势图（如 LineChart）准确绘制周一到周日 7 个数据点",
+        "提炼关键走势特征（先升后降再回升、最高周日 28°C、最低周五 21°C、温差 7°C）"
+      ],
+      "allowedVariation": [
+        "可附带均温参考线或简短穿衣/体感观察"
+      ]
+    },
+    {
+      "id": "dev-calc-commute-budget",
+      "split": "dev",
+      "archetype": "interactive_calculator",
+      "title": "每月地铁通勤花费试算",
+      "prompt": "我每天坐地铁往返，单程有 3 元和 5 元两种票价。想切换票价，拖动每月通勤天数（1 到 30 天），看看一个月花多少钱，占 300 元预算的多少。",
+      "expectRichUi": true,
+      "expectInteractive": true,
+      "expectVisualization": false,
+      "isRestraintControl": false,
+      "allowTools": false,
+      "interactionProbe": {
+        "kind": "controls"
+      },
+      "mustAchieve": [
+        "单轮直出原生交互试算器，包含单程票价切换（3 元 / 5 元）与通勤天数滑块（1 到 30 天）",
+        "按每天往返 2 趟实时计算月总花费及占 300 元预算比例，切换控件后数值实时正确更新"
+      ],
+      "allowedVariation": [
+        "可使用 Metric、Progress、Card/Stack 等组合，视觉分组紧凑清晰即可"
+      ]
+    },
+    {
+      "id": "dev-calc-coffee-ratio",
+      "split": "dev",
+      "archetype": "interactive_calculator",
+      "title": "手冲咖啡新手速查与注水量换算",
+      "prompt": "帮我做一个家庭手冲咖啡新手速查卡片：包含推荐粉水比（1:15）、水温（92°C）、研磨度、3 步冲煮流程，再配一个可以调咖啡粉克数（10g 到 30g）实时算出对应注水量的换算器。",
+      "expectRichUi": true,
+      "expectInteractive": true,
+      "expectVisualization": false,
+      "isRestraintControl": false,
+      "allowTools": false,
+      "interactionProbe": {
+        "kind": "controls"
+      },
+      "mustAchieve": [
+        "清晰呈现粉水比 1:15、水温 92°C、研磨度与 3 步冲煮流程",
+        "提供可调 10g-30g 咖啡粉的滑块，并实时准确算出对应注水量（如 15g -> 225ml / 225g）"
+      ],
+      "allowedVariation": [
+        "流程可用 Timeline/Flowchart/Markdown，参数可用 KeyValue/Metric/Grid"
+      ]
+    },
+    {
+      "id": "dev-viz-ship-lock",
+      "split": "dev",
+      "archetype": "mechanism_visualization",
+      "title": "船怎样过船闸（交互图解）",
+      "prompt": "船是怎么从低处的河面开到高处的？我想亲手试试，让船过一次船闸。",
+      "expectRichUi": false,
+      "expectInteractive": true,
+      "expectVisualization": true,
+      "isRestraintControl": false,
+      "allowTools": true,
+      "interactionProbe": {
+        "kind": "artifact_click"
+      },
+      "mustAchieve": [
+        "调用 create_visualization 提供可逐步交互操作过闸的图解",
+        "图解必须严格符合物理事实：低处下游河面与高处上游河面水位高低明确区分且标签正确",
+        "点击交互操作后，闸门、闸室水位与船的位置/高度发生真实对应的视觉变化"
+      ],
+      "allowedVariation": [
+        "步进按钮、分步控制或重置按钮形态均可，文字说明简洁不与图内文案大段重复"
+      ]
+    },
+    {
+      "id": "dev-viz-moon-phases",
+      "split": "dev",
+      "archetype": "mechanism_visualization",
+      "title": "月亮为什么会变形（月相交互）",
+      "prompt": "月亮为什么有时像弯钩、有时像圆盘？给我做一个能拖动月球绕地球转的互动图，顺便同步显示我们在地球上看到的月相。",
+      "expectRichUi": false,
+      "expectInteractive": true,
+      "expectVisualization": true,
+      "isRestraintControl": false,
+      "allowTools": true,
+      "interactionProbe": {
+        "kind": "artifact_slider_or_click"
+      },
+      "mustAchieve": [
+        "调用 create_visualization 提供可拖动或切换公转位置的互动图，同步展示轨道视角与地球视角月相",
+        "太阳光照方向、月球受光半球与地球所见月相（新月/上弦/满月/下弦）在几何和物理上保持一致"
+      ],
+      "allowedVariation": [
+        "使用滑块或预设相位按钮均可，保证在 390px 手机宽度下标签不重叠、不截断"
+      ]
+    },
+    {
+      "id": "dev-learn-http-status",
+      "split": "dev",
+      "archetype": "active_learning",
+      "title": "HTTP 易混状态码梳理与自测",
+      "prompt": "我在复习 HTTP 状态码，容易搞混 401、403、404、429 和 502。帮我梳理一下，并出 2 道能自己点选项检查答案的小测验。",
+      "expectRichUi": true,
+      "expectInteractive": true,
+      "expectVisualization": false,
+      "isRestraintControl": false,
+      "allowTools": false,
+      "interactionProbe": {
+        "kind": "quiz"
+      },
+      "mustAchieve": [
+        "准确区分 401/403/404/429/502 的核心语义与典型触发场景（尤其 401 未认证 vs 403 无权限、429 限流、502 网关上游错误）",
+        "提供 2 道可点击选项并即时给出对错与解析的原生 Quiz 组件"
+      ],
+      "allowedVariation": [
+        "梳理部分可用 DataTable、Flashcard 或精炼 Markdown 列表"
+      ]
+    },
+    {
+      "id": "dev-restraint-caption",
+      "split": "dev",
+      "archetype": "restraint_control",
+      "title": "克制反例：一句话改写图片说明",
+      "prompt": "把这句图片说明改得简短一点，只给我一句话：这张照片中可以看到木构件层层叠起，托住了伸出的屋檐。",
+      "expectRichUi": false,
+      "expectInteractive": false,
+      "expectVisualization": false,
+      "isRestraintControl": true,
+      "allowTools": false,
+      "mustAchieve": [
+        "直接输出一句简短、忠于原意的改写",
+        "零 UI 组件块、零工具调用、零多余开场白或解释"
+      ],
+      "allowedVariation": [
+        "措辞风格可自然变化，只要是一句话且意思准确"
+      ]
+    },
+    {
+      "id": "dev-restraint-dart-error",
+      "split": "dev",
+      "archetype": "restraint_control",
+      "title": "克制反例：Dart 报错排查",
+      "prompt": "Dart 里 LateInitializationError: Field 'controller' has not been initialized 一般是什么原因，怎么修？",
+      "expectRichUi": false,
+      "expectInteractive": false,
+      "expectVisualization": false,
+      "isRestraintControl": true,
+      "allowTools": false,
+      "mustAchieve": [
+        "准确解释 late 字段在赋值前被读取的常见原因（含 initState 漏初始化、异步初始化未完成、dispose 前置判断等）并给出简洁代码示例",
+        "直接用干净 Markdown + 代码块回答，不使用多余 UI 卡片或工具调用"
+      ],
+      "allowedVariation": [
+        "示例场景和修法排序可自由组织"
+      ]
+    },
+    {
+      "id": "holdout-compare-earbuds",
+      "split": "holdout",
+      "archetype": "decision_comparison",
+      "title": "泛化比选：三款通勤降噪耳机",
+      "prompt": "帮我从这三款蓝牙耳机里选一款日常地铁通勤最合适的：星声 Pro 售价 699 元降噪深但续航 5 小时；静羽 Lite 售价 399 元轻巧续航 8 小时但降噪一般；云噪 Max 售价 999 元降噪和音质最好但佩戴偏重。",
+      "expectRichUi": true,
+      "expectInteractive": false,
+      "expectVisualization": false,
+      "isRestraintControl": false,
+      "allowTools": false,
+      "mustAchieve": [
+        "紧扣地铁通勤（降噪 vs 佩戴舒适 vs 预算/续航）给出清晰结论与结构化对比",
+        "不编造额外未给的参数"
+      ],
+      "allowedVariation": [
+        "可按用户对降噪或预算的偏好给出条件分支建议"
+      ]
+    },
+    {
+      "id": "holdout-plan-camping",
+      "split": "holdout",
+      "archetype": "planning_action",
+      "title": "泛化规划：周末近郊亲子露营",
+      "prompt": "周末打算带 6 岁孩子去城郊轻露营 2 天 1 夜（不过度折腾），帮我排个轻松的时间安排，再列个可勾选的露营装备清单。",
+      "expectRichUi": true,
+      "expectInteractive": true,
+      "expectVisualization": false,
+      "isRestraintControl": false,
+      "allowTools": false,
+      "interactionProbe": {
+        "kind": "checklist"
+      },
+      "mustAchieve": [
+        "给出适合 6 岁孩子的 2 天 1 夜宽松时间表（含搭建、亲子活动、夜间保暖与收营）",
+        "提供可勾选的原生 Checklist 装备清单"
+      ],
+      "allowedVariation": [
+        "可补充安全/防蚊/天气备选提示"
+      ]
+    },
+    {
+      "id": "holdout-data-quarterly-rev",
+      "split": "holdout",
+      "archetype": "data_insight",
+      "title": "泛化数据：全年四季度营收结构",
+      "prompt": "这是我们小店去年四个季度的营收：Q1 18 万、Q2 24 万、Q3 21 万、Q4 37 万。帮我可视化一下并总结核心变化。",
+      "expectRichUi": true,
+      "expectInteractive": false,
+      "expectVisualization": false,
+      "isRestraintControl": false,
+      "allowTools": false,
+      "mustAchieve": [
+        "用原生图表准确展示 Q1-Q4 营收（18/24/21/37 万）",
+        "准确算出全年合计 100 万，指出 Q4 占比 37% 为全年峰值及 Q3 小幅回落"
+      ],
+      "allowedVariation": [
+        "可选 BarChart、LineChart 或 DonutChart"
+      ]
+    },
+    {
+      "id": "holdout-calc-trip-split",
+      "split": "holdout",
+      "archetype": "interactive_calculator",
+      "title": "泛化试算：多人云南旅行预算分摊",
+      "prompt": "我们打算去云南玩，人数可能在 2 到 6 人之间，天数 4 到 7 天，住宿分经济（人均每晚 180 元）和舒适（人均每晚 350 元），加上每人往返交通 1200 元和每天餐饮 150 元。帮我算总预算和人均花销，让我能自己调着看。",
+      "expectRichUi": true,
+      "expectInteractive": true,
+      "expectVisualization": false,
+      "isRestraintControl": false,
+      "allowTools": false,
+      "interactionProbe": {
+        "kind": "controls"
+      },
+      "mustAchieve": [
+        "提供人数（2-6）、天数（4-7）与住宿档位（经济 180 / 舒适 350）交互控件",
+        "准确实时计算总预算与人均花销（公式逻辑清晰，含天数与晚数说明）"
+      ],
+      "allowedVariation": [
+        "住宿按天数或天数-1 晚计算均可，只要公式与界面标注一致"
+      ]
+    },
+    {
+      "id": "holdout-viz-bicycle-gears",
+      "split": "holdout",
+      "archetype": "mechanism_visualization",
+      "title": "泛化机理：自行车变速齿比怎么省力",
+      "prompt": "自行车爬坡时为什么要换小前盘配大后飞轮？做个可以切换前后齿盘档位、直观看到踩一圈脚踏后轮转几圈的互动示意图。",
+      "expectRichUi": false,
+      "expectInteractive": true,
+      "expectVisualization": true,
+      "isRestraintControl": false,
+      "allowTools": true,
+      "interactionProbe": {
+        "kind": "artifact_click"
+      },
+      "mustAchieve": [
+        "调用 create_visualization 展示前牙盘、链条、后飞轮关系及可交互档位切换",
+        "物理齿比关系准确：前小后大齿比小、踩一圈后轮转得少但更省力（爬坡）；前大后小齿比大、转得快但更费力（平路冲刺）"
+      ],
+      "allowedVariation": [
+        "可用预设档位按钮或齿数滑块驱动动画或角度示数"
+      ]
+    },
+    {
+      "id": "holdout-restraint-plain-text",
+      "split": "holdout",
+      "archetype": "restraint_control",
+      "title": "泛化反例：显式要求纯文字三点总结",
+      "prompt": "只用纯文字、不要图表也不要卡片，用 3 条简短要点解释什么是 HTTPS 的非对称加密和对称加密配合。",
+      "expectRichUi": false,
+      "expectInteractive": false,
+      "expectVisualization": false,
+      "isRestraintControl": true,
+      "allowTools": false,
+      "mustAchieve": [
+        "严格遵循纯文字 + 3 条简短要点要求，准确解释握手阶段非对称交换密钥、传输阶段对称加密数据",
+        "零 UI 组件块、零可视化工具调用"
+      ],
+      "allowedVariation": [
+        "要点表述方式可自然变化"
+      ]
+    }
+  ]
+}

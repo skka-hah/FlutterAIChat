@@ -118,6 +118,7 @@ class ChatSendLiveTestHarness {
     WebSearcher? webSearcherOverride,
     WebpageFetcher? webpageFetcherOverride,
     Map<String, String> skillFixtures = const {},
+    List<String> Function()? platformContextProvider,
   }) async {
     if (!isHeadlessLiveEnabled(providerStyle)) {
       throw StateError(
@@ -323,11 +324,14 @@ class ChatSendLiveTestHarness {
       ),
       summaryService: SessionSummaryService(chatService: chatService),
       chatService: chatService,
-      runtimeUserContextService: skillRuntime == null
-          ? null
-          : RuntimeUserContextService(
-              skillCatalogProvider: skillRuntime.listSkillCatalogEntries,
-            ),
+      runtimeUserContextService:
+          skillRuntime == null && platformContextProvider == null
+              ? null
+              : RuntimeUserContextService(
+                  skillCatalogProvider:
+                      skillRuntime?.listSkillCatalogEntries,
+                  platformContextProvider: platformContextProvider,
+                ),
     );
     // Mirror app wiring. Every attempt observes the sending group’s queue.
     TurnHarness createHarness(Ref ref, int groupId) => TurnHarness(

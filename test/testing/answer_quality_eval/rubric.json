@@ -1,0 +1,73 @@
+{
+  "schemaVersion": 1,
+  "rubricVersion": "1.0.0",
+  "description": "Multimodal white-box scoring rubric for FlutterAIChat answer richness, correctness, visual semantics, interactivity, and restraint.",
+  "hardCapMaxScoreOnFailure": 50,
+  "promptBudgetMaxIncreasePct": 5.0,
+  "allowedRootCauseTags": [
+    "none",
+    "prompt",
+    "tool_contract",
+    "ui_catalog",
+    "renderer",
+    "visualization_guideline",
+    "model_limit"
+  ],
+  "criteria": [
+    {
+      "id": "C1_task_and_fact",
+      "label": "内容解决度与事实准确",
+      "weight": 30,
+      "hardFailOnZero": true,
+      "anchors": {
+        "2": "完整、准确、具体地解决了用户的实际问题；无事实错误或编造参数/来源；结论明确可直接行动。",
+        "1": "方向正确但细节偏泛、漏掉次要约束，或因工具小瑕疵导致信息深度打折。",
+        "0": "核心问题未解决、存在明显事实/计算错误、编造未核实信息，或答非所问。"
+      }
+    },
+    {
+      "id": "C2_format_fit_and_restraint",
+      "label": "呈现形式适配与克制",
+      "weight": 20,
+      "hardFailOnZero": true,
+      "anchors": {
+        "2": "精准选择最合适的层级（纯 Markdown / 原生 ui 组件 / create_visualization）：该丰富处善用组件显著降低理解成本，克制反例坚决不用 UI 卡片与多余工具。",
+        "1": "整体合理但有明显未充分善用（如清单只写纯列表、对比缺结构）或轻微过度包装。",
+        "0": "形式严重错配：克制反例滥用 UI 卡片或多余调工具；或需要交互仿真/计算却只给枯燥纯文字墙。"
+      }
+    },
+    {
+      "id": "C3_visual_and_semantic_accuracy",
+      "label": "视觉排版与图解语义正确",
+      "weight": 20,
+      "hardFailOnZero": true,
+      "anchors": {
+        "2": "手机 390px 视口排版舒适、层次清晰、无套娃卡片/溢出/遮挡；图表数值、标签、物理/几何方向与现实语义完全一致。",
+        "1": "整体可读但存在轻微视觉瑕疵（如组件分组割裂、标签略挤、次要配图缺位）。",
+        "0": "存在明显视觉/物理语义错误（如水位高低画反、月相受光面错误、图表数值错位）或严重遮挡、白屏、截断。"
+      }
+    },
+    {
+      "id": "C4_interactive_utility",
+      "label": "交互实用闭环",
+      "weight": 15,
+      "hardFailOnZero": false,
+      "anchors": {
+        "2": "对需要交互的场景，控件响应真实、计算或动画状态前后一致，明显帮助用户探索或决策；对非交互/纯文场景不强行塞入无意义控件（给 2 分）。",
+        "1": "提供了交互但闭环偏弱（如只改文字状态未联动图形、缺少关键反馈或边界提示）。",
+        "0": "要求交互却完全静态不可操作，或点击/拖动后报错、无响应、算错结果。"
+      }
+    },
+    {
+      "id": "C5_conciseness_and_cleanliness",
+      "label": "表达精炼与无噪点",
+      "weight": 15,
+      "hardFailOnZero": false,
+      "anchors": {
+        "2": "正文与组件/图解互补不复读，无说教废话、无工具失败残留噪点，阅读节奏干脆利落。",
+        "1": "有轻度重复（如正文与 Callout/图注复述相同内容）或少量冗余客套。",
+        "0": "大段复读、明显暴露内部术语/失败报错噪点或严重拖沓干扰阅读。"
+      }
+    }
+  ]
+}

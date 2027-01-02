@@ -17,7 +17,7 @@ Flutter AI Chat 同时承载本地 Agent 循环、多协议 LLM 运行时、双�
 | L4 | 真实宿主集成与 E2E 冒烟 | Android / iOS 模拟器原生通道、WebView、小应用运行与视觉能力、产品隔离构建与原生单测（Gradle / `RunnerTests`） | `integration_test/` · `android/` · `ios/` | PR 跑构建与原生单测 / Main 与 Nightly 跑模拟器 E2E |
 | L5 | 真实模型契约、AI 评估与性能基线 | 真实上游首轮规划与工具往返、自然请求与反例质量评估、固定五场景离线工作量与真机性能基准 | [run_live_llm_contract_tests.sh](../../scripts/run_live_llm_contract_tests.sh) · [perf_benchmark_scenarios_test.dart](../../test/perf/perf_benchmark_scenarios_test.dart) · [perf_benchmark_test.dart](../../integration_test/perf_benchmark_test.dart) | 协议变更前本地手跑 / 受控 Nightly 或专项验收 |
 
-> 离线 L1/L2 测试只能证明“应用如何组装请求并处理模型决策”，不能替代真实模型质量评估。涉及提示词、工具选择倾向与回答质量时，按[聊天行为改进](../../.agents/skills/improve-ai-chat/SKILL.md)进行自然请求与反例评估；涉及界面设计或视觉改动时，结合[界面设计规范](../../.agents/skills/flutter-ui-design/SKILL.md)核查。
+> 离线 L1/L2 测试只能证明“应用如何组装请求并处理模型决策”，不能替代真实模型质量评估。涉及提示词、工具选择倾向与回答质量时，按[聊天行为改进](../../.agents/skills/improve-ai-chat/SKILL.md)与[回答丰富度与体验 Eval 治理规范](answer-quality-eval-policy.md)进行自然请求与反例评估；涉及界面设计或视觉改动时，结合[界面设计规范](../../.agents/skills/flutter-ui-design/SKILL.md)核查。
 
 ## 测试准入与反模式
 
