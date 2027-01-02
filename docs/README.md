@@ -29,7 +29,7 @@
 
 ## 如何维护
 
-架构变动时同步更新对应专题和[总览](architecture/project-architecture-overview.md)。运行 `flutter test test/scripts/documentation_test.dart` 可检查文档、仓库协作规则和技能内的相对链接、章节引用及总览入口。此检查已包含在离线回归中。修改历史断言还需遵循[回归清单的维护规则](ci/README.md#更新清单)。
+架构变动时同步更新对应专题和[总览](architecture/project-architecture-overview.md)。运行 `flutter test test/scripts/documentation_test.dart test/scripts/harness_health_test.dart` 可检查文档、仓库协作规则和技能内的相对链接、章节引用、总览入口，以及 `AGENTS.md` 体积预算、技能契约与路径有效性。这些检查已包含在离线回归中。修改历史断言还需遵循[回归清单的维护规则](ci/README.md#更新清单)。
 
 ## 历史资料怎么读
 

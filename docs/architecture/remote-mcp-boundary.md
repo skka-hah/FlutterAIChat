@@ -90,6 +90,7 @@ RemoteMcpManager ──► AppSettingsRepository (`mcp.remote_servers_json`)
 - 不得把 `RemoteMcpServerConfig` 或其认证头合入 `LLMConfig`、`additionalConfig`、日志输出或 `ToolResult.data`。
 - 不得在未确认状态下自动执行未标注为只读的远程工具，不得允许 `readOnlyHint: true` 覆盖 `destructiveHint: true`。
 - 不得通过跟随 HTTP 重定向将认证头或查询参数密钥转发至第三方源站。
+- 远程 MCP 连接的新增、编辑、启停与删除仅允许在设置页内完成，不得通过聊天工具或外部回调静默变更连接配置。
 - 精选预设目录不得硬编码任何真实 API Key 或私有凭据。
 
 ## 验证要求

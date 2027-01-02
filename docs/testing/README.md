@@ -10,7 +10,7 @@ Flutter AI Chat 同时承载本地 Agent 循环、多协议 LLM 运行时、双�
 
 | 层级 | 名称 | 核心验证目标 | 典型位置与入口 | 默认运行频率 |
 | --- | --- | --- | --- | --- |
-| L0 | 静态与架构门禁 | 私有路径、锁文件、类型与 lint、Standard/Labs 导入边界、模型执行入口边界、文档链接与 CI 脚本单测 | [lint_private_paths.py](../../scripts/lint_private_paths.py) · [check_product_imports.dart](../../tool/check_product_imports.dart) · [model_execution_boundary_test.dart](../../test/scripts/model_execution_boundary_test.dart) · [documentation_test.dart](../../test/scripts/documentation_test.dart) | 每次提交 / PR 必跑 |
+| L0 | 静态与架构门禁 | 私有路径、锁文件、类型与 lint、Standard/Labs 导入边界、模型执行入口边界、文档链接、Harness 健康预算与 CI 脚本单测 | [lint_private_paths.py](../../scripts/lint_private_paths.py) · [check_product_imports.dart](../../tool/check_product_imports.dart) · [model_execution_boundary_test.dart](../../test/scripts/model_execution_boundary_test.dart) · [documentation_test.dart](../../test/scripts/documentation_test.dart) · [harness_health_test.dart](../../test/scripts/harness_health_test.dart) | 每次提交 / PR 必跑 |
 | L1 | 领域单测与协议契约 | Agent 循环、上下文窗口、工具策略、存储/仓库不变量，以及三种 API style（`chat-completions` / `anthropic` / `responses`）的离线请求与流式解析契约 | `test/services/` · `test/models/` · `test/repositories/` · [configurable_http_llm_test.dart](../../test/models/llm/configurable_http_llm_test.dart) | 每次提交 / PR 必跑 |
 | L2 | 功能级 Widget 与模拟集成 | Riverpod 装配、流式投影到 UI 时间线、工具确认/追问交互、会话切换与页面关键路径 | `test/widgets/` · `test/pages/` · `test/controllers/` · `test/providers/` | 每次提交 / PR 必跑 |
 | L3 | 视觉回归（Golden） | 高复用 UI 组件的亮/暗主题、关键状态与排版像素基线 | `test/golden/` · [golden_test_harness.dart](../../test/golden/golden_test_harness.dart) | PR 按需 / Nightly macOS 必跑 |

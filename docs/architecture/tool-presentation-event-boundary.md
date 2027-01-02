@@ -39,6 +39,8 @@
 
 两类工具按交付目标区分，共用[源码发布流程](../../lib/tools/handlers/artifact_source_publisher.dart)与[工作区文件存储](file-sandbox-architecture.md)。规范调用只显示准备状态，不能把模型使用的规范正文当作用户交付物。可视化的流式与保存版本必须使用本轮成功工具返回的同一组受限照片引用。
 
+作品创作规则与 WebView 行为必须通过共享默认值、显式 HTML 语义和实测布局保持对齐。源码编辑基于解析后的标记结构，脚本诊断使用 JavaScript 引擎。不得根据题材、元素名、形状、颜色、兄弟节点数量或位置推断意图；场景示例保留在测试中，通用创作指南不绑定具体控件类型；评审时需核对初始构图以及每项交互是否服务用户需求。
+
 [ApplicationPage](../../lib/pages/application_page.dart) 在用户主动打开后核验所属会话、已保存的创建结果、实例、源文件与声明模块。[ApplicationSession](../../lib/services/application/application_session.dart) 核对当前前台页面、请求身份和能力策略，按操作要求获取用户确认。失效回调不得继续操作。重新创建同名应用拥有独立实例，编辑既有源文件保留原实例。
 
 [ApplicationLifecycle](../../lib/services/application/application_lifecycle.dart) 从所属会话的成功结果恢复应用身份。对原路径的成功 Edit 或 Write 在当前回复显示入口，同一轮多次修改合并为最后一项。较早入口收为历史记录，打开时读取当前源码。删除源文件后入口显示不可用，重建同一路径不得恢复原身份。
