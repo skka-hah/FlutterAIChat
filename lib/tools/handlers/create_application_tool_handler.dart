@@ -349,7 +349,7 @@ const _source =
     'Inner HTML of #artifact-root for html or three, or entry JSX for react or react-three (which may import relative modules from files). Use the guide’s theme and controls.';
 
 const _english = '''
-Create a standalone application the user can open full screen and return to, even when it needs no device access. Keep explanations and interactive illustrations in the reply.
+Create a standalone application the user opens full screen and returns to repeatedly (such as persistent trackers, multi-view workbenches, games, or full-bleed tools), even when it needs no device access. Keep explanations, interactive illustrations, and lightweight in-chat calculators, converters, checklists, quizzes, or quick-reference cards in the reply (native `ui` fences or `create_visualization`) instead of creating a standalone app.
 
 <authoring_protocol>
 - Read create_application__guideline before the first version. Apply its mobile design, runtime, and SDK contract to the initial screen and subsequent states. Declare only needed modules.
@@ -368,7 +368,7 @@ For changes to an existing app, Read and Edit its sourcePath (or companion modul
 ''';
 
 const _chinese = '''
-创建用户可以全屏打开、反复使用的独立应用。应用也可以完全不需要设备能力。讲解和交互图示留在回复中。
+创建需要全屏打开、反复使用或跨次留存状态的独立应用（如持续记录器、多视图工作台、游戏或全屏工具），即使不需要设备能力也适用。讲解、交互图示，以及在对话内就能直接完成的轻量试算、换算、清单、测验和速查卡应留在回复中（优先用原生 `ui` 围栏，或用 `create_visualization`），不要为此创建独立应用。
 
 <authoring_protocol>
 - 首次创建前先读取 create_application__guideline。首屏和后续状态都遵循其中的手机设计规范、运行时能力与 SDK 约定。仅声明所需模块。
