@@ -7,40 +7,55 @@
 
 [中文](README.md) | English
 
-A cross-platform, BYOK (bring-your-own-key) AI chat and local agent workspace built with Flutter. Start conversations with voice, photos, documents, or video, connect real-world services via Skills and MCP, and turn answers into native interactive components, inline visualizations, or reusable mini-applications.
+**Beyond text replies—turning AI conversations into usable deliverables and real-world actions.**
+
+Flutter AI Chat is a local-first, BYOK (bring-your-own-key) personal AI workspace across mobile and desktop. Most chat apps stop at streaming plain text inside a single vendor's ecosystem, leaving the user to copy, verify, and act on everything manually. This project is designed around a single goal: **helping you finish real tasks with the models you choose, while keeping your data, tools, and approvals under your control.**
 
 [Android Preview Builds (Actions)](https://github.com/skka-hah/FlutterAIChat/actions?query=workflow%3A%22Regression+checks%22+branch%3Amain) · [Releases](https://github.com/skka-hah/FlutterAIChat/releases) · [Changelog](CHANGELOG.md) · [Security Policy](SECURITY.md)
 
 ## Preview
 
+From a natural conversation, to an interactive explanation inline, to a reusable mini-app on your phone:
+
 | Start a conversation | Interactive lunar phases | Book excerpt mini-app |
 | --- | --- | --- |
 | ![Chat home with model picker, composer, and voice input](assets/readme/chat-home.png) | ![Interactive moon phase diagram with draggable orbit](assets/readme/interactive-answer.png) | ![Reading notes mini-app with page capture and draft handoff](assets/readme/reading-notes.png) |
 
-## Key Capabilities
+## Core Philosophy
 
-- **Multi-protocol BYOK model runtime**: Supports OpenAI Responses, OpenAI Chat Completions, Anthropic Messages, and Google Gemini (plus compatible endpoints) with streaming previews, per-chat reasoning effort controls, dedicated image generation and reference-image editing, and AI-assisted model recommendations.
-- **Native Answer UI, interactive visualizations & mini-applications**:
-  - **Answer UI**: Native interactive components (timelines, checklists, flowcharts, place cards, and maps) rendered inline inside answers with explicit one-tap host actions (copy, draft handoff, system links).
-  - **Inline visualizations & reusable mini-apps**: Live HTML/SVG visualizations and offline React/Three.js mini-apps with explicit capability approvals, isolated per-app storage, and a cross-chat artifact library.
-- **Multimodal files, document export & web grounding**: Attach photos, PDFs, spreadsheets, Word, and PPTX files with local extraction, pure-Dart office export, on-device scanned PDF OCR on both Android and iOS, page-level document/video inspection, web search citations, and reusable web evidence.
-- **Personal assistant & concurrent workflows**: Delegate research through the built-in personal assistant (customizable name, persona, and model), queue or steer follow-ups mid-turn, branch conversations from completed turns, run read-only parallel subagents, receive cross-chat notifications, and schedule one-shot background text tasks on Android Standard.
-- **Skills, remote MCP & shared host capabilities**: Install curated or GitHub-hosted Skills, author custom Skills via `/skill-creator`, invoke Skills with `/name`, connect Streamable HTTP remote MCP servers (including DeepWiki and curated map presets with per-tool toggles and risk-based approvals), use opt-in host capabilities (location, calendar, reminders, offline vision, sharing), voice transcription/TTS, and opt-in local long-term memory.
+Rather than assembling a grab-bag of features, Flutter AI Chat is organized around four core principles:
 
-## Standard vs. Labs (Android)
+### 1. Deliver Usable Artifacts, Not Just Walls of Text
+Different problems call for different outputs. The assistant chooses the right surface for the deliverable instead of flattening everything into prose:
+- **Act directly inside an answer**: Native interactive components (timelines, checklists, flowcharts, place cards, and maps) pair structured answers with one-tap host actions.
+- **Explore visually inline**: Interactive visualizations let you manipulate parameters directly in the chat stream alongside grounded photos.
+- **Keep tools that outlive a chat**: For recurring workflows (reading notes, bill splitters, timers, 3D demos), generate offline mini-apps with isolated local storage that you can reopen anytime from chat or the artifact library.
 
-- **Standard**: Daily-driver release with local agent chat, multimodal documents, Answer UI, visualizations, mini-apps, Skills, remote MCP, personal assistant, and shared host capabilities.
-- **Labs**: Experimental track including everything in Standard plus remote/embedded DSH session backends and experimental Android OS Co-Pilot assistance. Both flavors use separate Android application IDs, data directories, and permissions so they can be installed side by side.
+### 2. Grounded in Your Files and the Real World—With Explicit Boundaries
+A personal assistant should understand your real context without acting behind your back:
+- **Work with real materials**: Bring voice, photos, PDFs (including on-device scanned OCR on Android and iOS), office documents, and video into a task; verify facts on the web; export finished documents or edit with reference images.
+- **Open extensibility**: Capture repeatable workflows as **Skills**, connect open **remote MCP** servers, and bridge into shared device capabilities (location, calendar, reminders, offline vision, sharing).
+- **Explicit consent first**: Browsing or generating never triggers side effects; writes, deletions, device access, and external actions require clear user approval.
+
+### 3. Asynchronous, Multi-Threaded Collaboration Instead of Waiting
+Real tasks rarely finish in one linear exchange:
+- **Steer without starting over**: Queue follow-ups or redirect mid-turn, branch new topics from completed turns, and delegate parallel read-only research within a turn.
+- **Delegate and move on**: Hand ongoing research to the built-in personal assistant (with customizable name, persona, and model), while cross-chat notifications and pending views surface results and approvals whenever you're ready.
+
+### 4. Model Freedom, Local Ownership, and Clear Separation
+- **BYOK across protocols**: Bring OpenAI, Anthropic, Gemini, or compatible endpoints, and adjust models or reasoning effort per conversation without vendor lock-in.
+- **Local-first by default**: Conversations, attachments, mini-app data, and opt-in long-term memory stay on your device; requests only go to the providers and MCP servers you explicitly configure.
+- **Disciplined product tracks**: Android splits **Standard** (daily-driver in-app workspace) and **Labs** (isolated experimental track for remote/embedded DSH backends and experimental Android OS Co-Pilot), with separate application IDs, storage, and permissions so both can live side by side.
 
 ## Platform Support
 
-| Capability | Android (Standard) | iOS | macOS | Web |
+| Capability Area | Android (Standard) | iOS | macOS | Web |
 | --- | :---: | :---: | :---: | :---: |
-| Multi-protocol LLM runtime (Responses / Chat Completions / Anthropic / Gemini) | Yes | Yes | Yes | Yes |
-| Photos, local document/PPTX extraction & export, web research & branching | Yes (with offline OCR) | Yes (with offline OCR) | Yes | Yes (no offline OCR) |
-| Native Answer UI, interactive visualizations, mini-apps & artifact library | Yes | Yes | Preview | Basic preview |
-| Personal assistant delegation, parallel subagents & cross-chat notices | Yes | Yes | Yes | Yes |
-| Skills, remote Streamable HTTP MCP & host capabilities | Yes | Yes | Partial host | Limited |
+| Multi-protocol BYOK models (OpenAI / Anthropic / Gemini & compatible) | Yes | Yes | Yes | Yes |
+| Multimodal files (photos, document/PPTX extraction & export, web grounding) | Yes (on-device OCR) | Yes (on-device OCR) | Yes | Yes (no offline OCR) |
+| Native interactive answers, inline visualizations, mini-apps & library | Yes | Yes | Preview | Basic preview |
+| Personal assistant delegation, parallel research, branching & notices | Yes | Yes | Yes | Yes |
+| Skills, remote MCP & shared host capabilities | Yes | Yes | Partial host | Sandbox-limited |
 | Scheduled one-shot background text tasks | Yes | — | — | — |
 
 ## Quick Start
