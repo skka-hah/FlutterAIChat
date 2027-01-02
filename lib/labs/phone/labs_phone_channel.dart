@@ -16,7 +16,16 @@ abstract class LabsPhoneChannel {
   Future<LabsPhoneStatus> setGuidePreferences({
     LabsGuideStyle? guideStyle,
     bool? ttsEnabled,
+    bool? autoReturnAfterQuery,
   });
+
+  Future<LabsPhoneStatus> updateSettings({
+    LabsGuideStyle? guideStyle,
+    bool? ttsEnabled,
+    bool? autoReturnAfterQuery,
+  });
+
+  Future<List<LabsInstalledApp>> listInstalledApps({String? query});
 
   Future<bool> clearGuide();
 
@@ -37,6 +46,7 @@ abstract class LabsPhoneChannel {
   Future<bool> endRun({
     required String sessionId,
     required String runId,
+    bool cancelled = false,
   });
 
   Future<bool> stopActiveTask();
@@ -131,17 +141,21 @@ class MethodChannelLabsPhoneChannel implements LabsPhoneChannel {
   Future<LabsPhoneStatus> setGuidePreferences({
     LabsGuideStyle? guideStyle,
     bool? ttsEnabled,
+    bool? autoReturnAfterQuery,
   }) async {
     if (!_isSupportedPlatform) {
       return const LabsPhoneStatus.unsupported();
     }
+    final payload = <String, Object?>{
+      if (guideStyle != null) 'guideStyle': guideStyle.toWire(),
+      if (ttsEnabled != null) 'ttsEnabled': ttsEnabled,
+      if (autoReturnAfterQuery != null)
+        'autoReturnAfterQuery': autoReturnAfterQuery,
+    };
     try {
       final raw = await _methodChannel.invokeMethod<Object?>(
         'setGuidePreferences',
-        {
-          if (guideStyle != null) 'guideStyle': guideStyle.toWire(),
-          if (ttsEnabled != null) 'ttsEnabled': ttsEnabled,
-        },
+        payload,
       );
       if (raw is Map<Object?, Object?>) {
         return LabsPhoneStatus.fromMap(raw);
@@ -149,6 +163,76 @@ class MethodChannelLabsPhoneChannel implements LabsPhoneChannel {
       return const LabsPhoneStatus.unsupported();
     } on MissingPluginException {
       return const LabsPhoneStatus.unsupported();
+    }
+  }
+
+  @override
+  Future<LabsPhoneStatus> updateSettings({
+    LabsGuideStyle? guideStyle,
+    bool? ttsEnabled,
+    bool? autoReturnAfterQuery,
+  }) async {
+    if (!_isSupportedPlatform) {
+      return const LabsPhoneStatus.unsupported();
+    }
+    final payload = <String, Object?>{
+      if (guideStyle != null) 'guideStyle': guideStyle.toWire(),
+      if (ttsEnabled != null) 'ttsEnabled': ttsEnabled,
+      if (autoReturnAfterQuery != null)
+        'autoReturnAfterQuery': autoReturnAfterQuery,
+    };
+    try {
+      final raw = await _methodChannel.invokeMethod<Object?>(
+        'updateSettings',
+        payload,
+      );
+      if (raw is Map<Object?, Object?>) {
+        return LabsPhoneStatus.fromMap(raw);
+      }
+      return const LabsPhoneStatus.unsupported();
+    } on MissingPluginException {
+      return setGuidePreferences(
+        guideStyle: guideStyle,
+        ttsEnabled: ttsEnabled,
+        autoReturnAfterQuery: autoReturnAfterQuery,
+      );
+    }
+  }
+
+  @override
+  Future<List<LabsInstalledApp>> listInstalledApps({String? query}) async {
+    if (!_isSupportedPlatform) {
+      return const <LabsInstalledApp>[];
+    }
+    try {
+      final raw = await _methodChannel.invokeMethod<Object?>(
+        'listInstalledApps',
+        {
+          if (query != null && query.trim().isNotEmpty) 'query': query.trim(),
+        },
+      );
+      if (raw is List) {
+        return raw
+            .whereType<Map<Object?, Object?>>()
+            .map(LabsInstalledApp.fromMap)
+            .where((app) => app.packageName.isNotEmpty)
+            .toList(growable: false);
+      }
+      if (raw is Map<Object?, Object?>) {
+        final nested = raw['apps'];
+        if (nested is List) {
+          return nested
+              .whereType<Map<Object?, Object?>>()
+              .map(LabsInstalledApp.fromMap)
+              .where((app) => app.packageName.isNotEmpty)
+              .toList(growable: false);
+        }
+      }
+      return const <LabsInstalledApp>[];
+    } on MissingPluginException {
+      return const <LabsInstalledApp>[];
+    } on PlatformException {
+      return const <LabsInstalledApp>[];
     }
   }
 
@@ -318,6 +402,7 @@ class MethodChannelLabsPhoneChannel implements LabsPhoneChannel {
   Future<bool> endRun({
     required String sessionId,
     required String runId,
+    bool cancelled = false,
   }) async {
     if (!_isSupportedPlatform) {
       return false;
@@ -328,6 +413,7 @@ class MethodChannelLabsPhoneChannel implements LabsPhoneChannel {
         {
           'sessionId': sessionId,
           'runId': runId,
+          'cancelled': cancelled,
         },
       );
       return result ?? false;

@@ -48,8 +48,22 @@ List<Override> labsOverrides() => [
         return ({
           required String sessionId,
           required String runId,
+          bool cancelled = false,
         }) async {
-          await channel.endRun(sessionId: sessionId, runId: runId);
+          await channel.endRun(
+            sessionId: sessionId,
+            runId: runId,
+            cancelled: cancelled,
+          );
+        };
+      }),
+      productRuntimeContextProvider.overrideWith((ref) {
+        return (int? groupId) async {
+          final status = ref.read(labsPhoneStatusProvider).status;
+          if (!status.supported || !status.enabled) {
+            return const <String>[];
+          }
+          return <String>[buildLabsPhoneRuntimeContextSection(status)];
         };
       }),
       additionalBackendIdsProvider.overrideWithValue(const {dshBackendId}),

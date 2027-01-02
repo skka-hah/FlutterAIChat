@@ -38,6 +38,8 @@ data class PhonePolicies(
     val alwaysAllowPackages: List<String> = emptyList(),
     val autoDismissEnabled: Boolean = true,
     val unlocks: PhoneUnlocks = PhoneUnlocks(),
+    val autoReturnAfterQuery: Boolean = false,
+    val autoDegradeOnHighRisk: Boolean = false,
 ) {
     fun toMap(): Map<String, Any> = mapOf(
         "denyPackages" to denyPackages,
@@ -46,6 +48,8 @@ data class PhonePolicies(
         "alwaysAllowPackages" to alwaysAllowPackages,
         "autoDismissEnabled" to autoDismissEnabled,
         "unlocks" to unlocks.toMap(),
+        "autoReturnAfterQuery" to autoReturnAfterQuery,
+        "autoDegradeOnHighRisk" to autoDegradeOnHighRisk,
     )
 
     companion object {
@@ -62,6 +66,8 @@ data class PhonePolicies(
                 alwaysAllowPackages = parsePackageList(map["alwaysAllowPackages"]) ?: emptyList(),
                 autoDismissEnabled = map["autoDismissEnabled"] as? Boolean ?: true,
                 unlocks = PhoneUnlocks.fromMap(map["unlocks"] as? Map<*, *>),
+                autoReturnAfterQuery = map["autoReturnAfterQuery"] as? Boolean ?: false,
+                autoDegradeOnHighRisk = map["autoDegradeOnHighRisk"] as? Boolean ?: false,
             )
         }
 
@@ -117,6 +123,16 @@ data class PhonePolicies(
                     base.autoDismissEnabled
                 },
                 unlocks = nextUnlocks,
+                autoReturnAfterQuery = if (map.containsKey("autoReturnAfterQuery")) {
+                    (map["autoReturnAfterQuery"] as? Boolean) ?: base.autoReturnAfterQuery
+                } else {
+                    base.autoReturnAfterQuery
+                },
+                autoDegradeOnHighRisk = if (map.containsKey("autoDegradeOnHighRisk")) {
+                    (map["autoDegradeOnHighRisk"] as? Boolean) ?: base.autoDegradeOnHighRisk
+                } else {
+                    base.autoDegradeOnHighRisk
+                },
             )
         }
 
@@ -420,7 +436,7 @@ class PhoneSafetyGate {
             val sensitiveKeyword = matchedSensitiveKeyword(targetElement)
             if (sensitiveKeyword != null) {
                 return SafetyVerdict.NEED_CONFIRMATION(
-                    reason = "Sensitive action ('$sensitiveKeyword') in ${frame.packageName} requires user confirmation.",
+                    reason = "检测到高风险操作「$sensitiveKeyword」，请确认是否继续执行。",
                 )
             }
         }
@@ -428,17 +444,10 @@ class PhoneSafetyGate {
         val isAlwaysAllowed = policies.alwaysAllowEnabled &&
             frame.packageName in policies.alwaysAllowPackages
 
-        // High-stakes apps require confirmation on every write unless explicitly always-allowed.
+        // High-stakes banking/wallet/payment/system apps require confirmation on every write unless explicitly always-allowed.
         if (frame.packageName in policies.confirmEveryWritePackages && !isAlwaysAllowed) {
             return SafetyVerdict.NEED_CONFIRMATION(
-                reason = "Write action in high-stakes app '${frame.packageName}' requires user confirmation.",
-            )
-        }
-
-        // First write in an app during this run requires confirmation unless always-allowed.
-        if (frame.packageName !in approvedAppsInRun && !isAlwaysAllowed) {
-            return SafetyVerdict.NEED_CONFIRMATION(
-                reason = "First write action in '${frame.packageName}' during this run requires user confirmation.",
+                reason = "当前处于高敏感金融或系统应用中，此次操作需要你确认后才能继续。",
             )
         }
 
@@ -506,38 +515,48 @@ class PhoneSafetyGate {
         )
 
         val DEFAULT_CONFIRM_EVERY_WRITE: List<String> = listOf(
-            "com.tencent.mm",
             "com.eg.android.AlipayGphone",
-            "com.taobao.taobao",
-            "com.sankuai.meituan",
-            "me.ele",
-            "com.jingdong.app.mall",
-            "com.xunmeng.pinduoduo",
-            "com.ss.android.ugc.aweme",
+            "com.unionpay",
+            "com.google.android.apps.walletnfcrel",
+            "com.icbc",
+            "com.chinamworld.main",
+            "com.chinamworld.bocmbci",
+            "com.android.bankabc",
+            "cmb.pb",
+            "com.bankcomm.Bankcomm",
+            "com.pingan.paces.ccms",
+            "com.android.settings",
         )
 
         val SENSITIVE_ACTION_KEYWORDS: List<String> = listOf(
             "支付",
             "付款",
             "确认支付",
+            "确认付款",
             "立即支付",
-            "结算",
+            "下单",
             "提交订单",
             "确认下单",
             "转账",
+            "确认转账",
             "发红包",
             "发送",
             "确认发送",
             "删除",
+            "确认删除",
             "清空",
             "注销",
             "卸载",
             "授权",
-            "允许",
             "确认授权",
             "Pay",
-            "Checkout",
             "Place order",
+            "Submit order",
+            "Confirm payment",
+            "Confirm order",
+            "Confirm delete",
+            "Purchase",
+            "Transfer",
             "Send",
             "Delete",
             "Uninstall",
@@ -564,8 +583,14 @@ class PhoneSafetyGate {
             "暂不更新",
             "稍后再说",
             "关闭广告",
+            "知道了",
+            "不用了",
+            "暂不登录",
             "Skip",
             "Not now",
+            "No thanks",
+            "Got it",
+            "Dismiss",
         )
 
         private val CAMEL_SPLIT_REGEX = Regex("([a-z])([A-Z])")

@@ -29,6 +29,11 @@ class PhoneCore(
     private var previousFrame: ScreenFrame? = null
     private var stopReason: String? = null
     private val guideTraces = ArrayDeque<GuideStepTrace>()
+    private var touchedPhone: Boolean = false
+    private var performedActionInApp: Boolean = false
+    private var endedWithHandoffOrBlock: Boolean = false
+    private var lastHandoffOrBlockReason: String? = null
+    private var lastUserFriendlySummary: String? = null
 
     fun dispatch(
         toolName: String,
@@ -49,6 +54,10 @@ class PhoneCore(
             ?: return withInterjections(
                 runRejectionOutput(caller),
             )
+
+        synchronized(stateLock) {
+            touchedPhone = true
+        }
 
         val collectedInterjections = mutableListOf<String>()
         try {
@@ -72,6 +81,7 @@ class PhoneCore(
                     errorCode = PhoneErrorCodes.UNKNOWN_TOOL,
                 )
             }
+            recordToolOutcomeForRun(toolName, output)
             return withInterjections(output, collectedInterjections)
         } finally {
             synchronized(stateLock) {
@@ -80,14 +90,37 @@ class PhoneCore(
         }
     }
 
-    fun endRun(sessionId: String, runId: String) {
+    fun endRun(
+        sessionId: String,
+        runId: String,
+        cancelled: Boolean = false,
+        summary: String? = null,
+        completionHint: String? = null,
+    ) {
         val key = "$sessionId::$runId"
-        val shouldCancelPrompts = synchronized(stateLock) {
+        var shouldCancelPrompts = false
+        var wasTouched = false
+        var didAction = false
+        var hadHandoffOrBlock = false
+        var blockReason: String? = null
+        var lastSummary: String? = null
+        var wasCancelled = cancelled
+        var savedStopReason: String? = null
+
+        synchronized(stateLock) {
             if (activeRunKey == key) {
                 val hadInFlight = inFlightCount > 0
+                wasTouched = touchedPhone
+                didAction = performedActionInApp
+                hadHandoffOrBlock = endedWithHandoffOrBlock
+                blockReason = lastHandoffOrBlockReason
+                lastSummary = lastUserFriendlySummary
+                wasCancelled = cancelled || (key in cancelledRuns) || hadInFlight
+                savedStopReason = stopReason
+
                 if (hadInFlight) {
                     rememberCancelledRun(key)
-                    stopReason = "Run ended"
+                    stopReason = "任务已结束"
                 } else {
                     stopReason = null
                 }
@@ -96,19 +129,63 @@ class PhoneCore(
                 approvedAppsInRun.clear()
                 previousFrame = null
                 ticketCache.invalidateAll()
-                true
-            } else {
-                false
+                resetRunTrackingLocked()
+                shouldCancelPrompts = true
             }
         }
+
         if (shouldCancelPrompts) {
             onCancelPrompts("run_ended")
             env.clearGuideOverlay()
         }
+
+        val trimmedSummary = summary?.trim()?.takeIf { it.isNotEmpty() }
+        val normalizedHint = completionHint?.trim()?.lowercase(Locale.ROOT)
+        val completion = when {
+            !wasTouched -> PhoneRunCompletion(
+                kind = PhoneRunCompletionKind.IDLE_NO_PHONE_USE,
+                title = "",
+                summary = "",
+                autoReturnRecommended = false,
+            )
+            wasCancelled -> PhoneRunCompletion(
+                kind = PhoneRunCompletionKind.CANCELLED,
+                title = "已停止操作",
+                summary = trimmedSummary
+                    ?: savedStopReason?.takeIf { it.isNotBlank() }
+                    ?: "本次手机操作已停止",
+                autoReturnRecommended = false,
+            )
+            hadHandoffOrBlock -> PhoneRunCompletion(
+                kind = PhoneRunCompletionKind.HANDOFF_OR_BLOCKED,
+                title = "需要你继续操作",
+                summary = trimmedSummary
+                    ?: blockReason?.takeIf { it.isNotBlank() }
+                    ?: "当前步骤需要你亲自完成",
+                autoReturnRecommended = false,
+            )
+            didAction && normalizedHint != "info_query" -> PhoneRunCompletion(
+                kind = PhoneRunCompletionKind.ACTION_IN_APP,
+                title = "已完成",
+                summary = trimmedSummary
+                    ?: lastSummary?.takeIf { it.isNotBlank() }
+                    ?: "已完成手机上的操作",
+                autoReturnRecommended = false,
+            )
+            else -> PhoneRunCompletion(
+                kind = PhoneRunCompletionKind.INFO_QUERY,
+                title = "已完成，点此查看结果",
+                summary = trimmedSummary
+                    ?: lastSummary?.takeIf { it.isNotBlank() }
+                    ?: "已完成信息查询，可点此返回查看结果",
+                autoReturnRecommended = env.autoReturnAfterQuery(),
+            )
+        }
+        env.showRunCompletion(completion)
     }
 
     fun stopActiveTask(
-        reason: String = "Stopped by user",
+        reason: String = "用户主动停止",
         interrupted: Boolean = true,
     ) {
         synchronized(stateLock) {
@@ -127,10 +204,112 @@ class PhoneCore(
         env.clearGuideOverlay()
         env.updateIslandStatus(
             appPackage = null,
-            headline = "Phone agent stopped",
+            headline = "已停止操控",
             detail = reason,
             stepSummary = null,
         )
+    }
+
+    private fun resetRunTrackingLocked() {
+        touchedPhone = false
+        performedActionInApp = false
+        endedWithHandoffOrBlock = false
+        lastHandoffOrBlockReason = null
+        lastUserFriendlySummary = null
+    }
+
+    private fun recordToolOutcomeForRun(toolName: String, output: PhoneToolOutput) {
+        synchronized(stateLock) {
+            if (output.errorCode == PhoneErrorCodes.RUN_CANCELLED) {
+                return
+            }
+            val guideStatus = output.data["guideStatus"] as? String
+            val guideNeedsUserContinuation = toolName == "phone_guide" &&
+                guideStatus in setOf(
+                    GuideWaitStatus.TIMEOUT.name,
+                    GuideWaitStatus.NEED_CLARIFICATION.name,
+                )
+            if (output.handoff ||
+                output.errorCode in HANDOFF_OR_BLOCK_ERROR_CODES ||
+                guideNeedsUserContinuation
+            ) {
+                endedWithHandoffOrBlock = true
+                lastHandoffOrBlockReason = buildFriendlyBlockReason(toolName, output)
+                return
+            }
+            if (output.ok) {
+                endedWithHandoffOrBlock = false
+                lastHandoffOrBlockReason = null
+                val performedAction = when (toolName) {
+                    "phone_open",
+                    "phone_intent",
+                    "phone_tap",
+                    "phone_type",
+                    "phone_scroll",
+                    "phone_key",
+                    "phone_guide",
+                    -> true
+                    "phone_run" -> output.data["performedAction"] as? Boolean ?: false
+                    else -> false
+                }
+                if (performedAction) {
+                    performedActionInApp = true
+                }
+                lastUserFriendlySummary = buildFriendlyToolSummary(toolName, output)
+            }
+        }
+    }
+
+    private fun buildFriendlyBlockReason(toolName: String, output: PhoneToolOutput): String {
+        val appName = output.foregroundPackage?.let { resolveFriendlyAppName(it) }
+        return when (output.errorCode) {
+            PhoneErrorCodes.SECURE_WINDOW_HANDOFF ->
+                if (appName != null) "「$appName」当前页面受隐私保护，请亲自操作" else "当前页面受隐私保护，请亲自操作"
+            PhoneErrorCodes.HANDOFF_DECLINED -> "等待你手动完成后再继续"
+            PhoneErrorCodes.CONFIRMATION_DENIED -> "你已取消该敏感操作，请按需手动处理"
+            PhoneErrorCodes.CONFIRMATION_TIMEOUT -> "等待操作确认超时，请亲自处理"
+            PhoneErrorCodes.CONFIRMATION_CANCELLED -> "操作确认已取消"
+            PhoneErrorCodes.SECRET_FIELD_BLOCKED -> "检测到密码或验证码输入框，请亲自填写"
+            PhoneErrorCodes.SYSTEM_PAGE_BLOCKED -> "系统安全设置页面受保护，请亲自操作"
+            PhoneErrorCodes.DENIED_PACKAGE -> "当前应用受安全策略保护，请亲自操作"
+            PhoneErrorCodes.OWN_APP_BLOCKED -> "当前页面为应用自身界面，请亲自操作"
+            PhoneErrorCodes.READONLY_MODE_BLOCKED -> "当前处于只读指引模式，请按指引亲自点击"
+            PhoneErrorCodes.GUIDE_MODE_REQUIRES_GUIDE_TOOL -> "当前处于领航指引模式，请跟随屏幕指引亲自操作"
+            PhoneErrorCodes.SCREEN_LOCKED -> "设备已锁屏，请解锁后继续"
+            PhoneErrorCodes.A11Y_DISABLED,
+            PhoneErrorCodes.A11Y_NOT_CONNECTED,
+            -> "无障碍服务未连接，请检查权限设置"
+            else -> {
+                if (toolName == "phone_handoff") {
+                    "当前步骤需要你亲自操作"
+                } else if (toolName == "phone_guide") {
+                    "请跟随屏幕指引继续完成操作"
+                } else {
+                    "当前步骤需要你亲自继续处理"
+                }
+            }
+        }
+    }
+
+    private fun buildFriendlyToolSummary(toolName: String, output: PhoneToolOutput): String {
+        val appName = output.foregroundPackage?.let { resolveFriendlyAppName(it) }
+        return when (toolName) {
+            "phone_open" -> if (appName != null) "已打开「$appName」" else "已打开目标应用"
+            "phone_intent" -> "已完成页面跳转"
+            "phone_tap" -> if (appName != null) "已在「$appName」中完成点击" else "已完成屏幕点击"
+            "phone_type" -> if (appName != null) "已在「$appName」中完成输入" else "已完成文字输入"
+            "phone_scroll" -> if (appName != null) "已在「$appName」中完成滑动" else "已完成页面滑动"
+            "phone_key" -> "已执行按键操作"
+            "phone_guide" -> "已完成屏幕领航指引"
+            "phone_run" -> if (appName != null) "已在「$appName」中完成多步操作" else "已完成多步操作"
+            "phone_collect" -> {
+                val count = output.data["count"] as? Int
+                if (count != null) "已采集 $count 条内容" else "已完成页面内容采集"
+            }
+            "phone_screen" -> if (appName != null) "已读取「$appName」屏幕信息" else "已读取当前屏幕信息"
+            "phone_apps" -> "已查询本机已安装应用"
+            else -> "已完成手机操作"
+        }
     }
 
     fun recentGuideTraces(): List<GuideStepTrace> = synchronized(stateLock) {
@@ -157,12 +336,14 @@ class PhoneCore(
                 approvedAppsInRun.clear()
                 previousFrame = null
                 ticketCache.invalidateAll()
+                resetRunTrackingLocked()
             }
             if (activeRunKey == null) {
                 activeToken += 1L
                 approvedAppsInRun.clear()
                 previousFrame = null
                 ticketCache.invalidateAll()
+                resetRunTrackingLocked()
             }
             activeRunKey = caller.runKey
             stopReason = null
@@ -278,8 +459,12 @@ class PhoneCore(
         token: Long,
     ): PhoneToolOutput {
         checkPreconditions(caller, token, requireUnlocked = true, requireA11y = false)?.let { return it }
-        val app = (args["app"] as? String)?.trim()?.takeIf { it.isNotEmpty() }
-        val url = (args["url"] as? String)?.trim()?.takeIf { it.isNotEmpty() }
+        val app = ((args["app"] ?: args["package"] ?: args["packageName"]) as? String)
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() }
+        val url = ((args["url"] ?: args["uri"]) as? String)
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() }
         if ((app == null) == (url == null)) {
             return PhoneToolOutput(
                 ok = false,
@@ -306,7 +491,7 @@ class PhoneCore(
                 errorCode = PhoneErrorCodes.INVALID_ARGUMENT,
             )
         }
-        val intentArgs: Map<String, Any?> = when (val nested = args["args"]) {
+        val intentArgs: Map<String, Any?> = when (val nested = args["args"] ?: args["params"]) {
             is Map<*, *> -> nested.entries
                 .filter { it.key is String }
                 .associate { (it.key as String) to it.value }
@@ -345,25 +530,35 @@ class PhoneCore(
         val requiresConfirmation = kind in CONFIRM_INTENT_KINDS ||
             (kind in URI_INTENT_KINDS && isConfirmableUriIntent(requestedAction, uriScheme))
 
+        val friendlyKind = friendlyIntentLabel(kind)
+        val friendlyTargetApp = targetPkg.takeIf { it.isNotEmpty() }?.let { resolveFriendlyAppName(it) }
+
         if (requiresConfirmation) {
-            val decision = env.requestConfirmation(
-                request = ConfirmationRequest(
-                    title = "Confirm intent '$kind'",
-                    summary = "Allow phone agent to launch intent '$kind'?",
-                    packageName = targetPkg.ifEmpty { "android.intent" },
-                    actionKind = "intent:$kind",
-                    detail = "kind=$kind args=${intentArgs.keys.sorted().joinToString(",")}",
-                ),
-                timeoutMs = confirmationTimeoutMs,
-            )
+            val decision = try {
+                env.highlightConfirmTarget(null, null)
+                env.requestConfirmation(
+                    request = ConfirmationRequest(
+                        title = "请确认打开「$friendlyKind」",
+                        summary = "即将拉起「$friendlyKind」功能，是否允许继续？",
+                        packageName = targetPkg.ifEmpty { "android.intent" },
+                        actionKind = "intent:$kind",
+                        detail = friendlyKind,
+                        targetBounds = null,
+                        targetAppName = friendlyTargetApp,
+                    ),
+                    timeoutMs = confirmationTimeoutMs,
+                )
+            } finally {
+                env.highlightConfirmTarget(null, null)
+            }
             checkPreconditions(caller, token, requireUnlocked = true, requireA11y = false)?.let { return it }
-            confirmationFailure(decision, "intent '$kind'")?.let { return it }
+            confirmationFailure(decision, "「$friendlyKind」")?.let { return it }
         }
 
         env.updateIslandStatus(
             appPackage = targetPkg.ifEmpty { null },
-            headline = "Launching intent",
-            detail = kind,
+            headline = "正在打开功能",
+            detail = friendlyTargetApp ?: friendlyKind,
             stepSummary = null,
         )
         val result = env.driver()!!.launchIntent(kind, intentArgs)
@@ -397,7 +592,7 @@ class PhoneCore(
     ): PhoneToolOutput {
         checkPreconditions(caller, token, requireUnlocked = true, requireA11y = true)?.let { return it }
         val allowOcr = args["ocr"] as? Boolean
-        val detail = args["detail"] as? Boolean ?: false
+        val detail = (args["detail"] as? Boolean) ?: (args["full"] as? Boolean) ?: false
         val diff = args["diff"] as? Boolean ?: false
         val includeImage = args["image"] as? Boolean ?: false
         val drawSom = args["som"] as? Boolean ?: true
@@ -421,10 +616,11 @@ class PhoneCore(
             ScreenFormatter.format(frame, detail)
         }
         synchronized(stateLock) { previousFrame = frame }
+        val friendlyApp = resolveFriendlyAppName(frame.packageName)
         env.updateIslandStatus(
             appPackage = frame.packageName,
-            headline = "Reading screen",
-            detail = "${frame.screenId} (${frame.elements.size} elements)",
+            headline = "正在查看屏幕",
+            detail = "$friendlyApp · 识别到 ${frame.elements.size} 个界面元素",
             stepSummary = null,
         )
 
@@ -474,6 +670,7 @@ class PhoneCore(
     ): PhoneToolOutput {
         checkPreconditions(caller, token, requireUnlocked = true, requireA11y = true)?.let { return it }
         checkReadOnlyBlocked("phone_tap")?.let { return it }
+        checkGuideModeMutationBlocked("phone_tap")?.let { return it }
         val longPress = (args["long"] as? Boolean)
             ?: (args["long_press"] as? Boolean)
             ?: (args["longPress"] as? Boolean)
@@ -533,10 +730,33 @@ class PhoneCore(
             }
         }
 
+        if (screenArg == null && idArg != null) {
+            val frameCap = resolveFrameForBareId(caller, token)
+            if (!frameCap.ok) return outcomeToToolOutput(frameCap, "")
+            val frame = frameCap.frame!!
+            val element = frame.elements.firstOrNull { it.id == idArg }
+                ?: return PhoneToolOutput(
+                    ok = false,
+                    text = "Element id=$idArg not found on screen '${frame.screenId}'.",
+                    errorCode = PhoneErrorCodes.ELEMENT_NOT_FOUND,
+                    screenId = frame.screenId,
+                    foregroundPackage = frame.packageName,
+                )
+            val outcome = performTapElement(
+                sourceFrame = frame,
+                element = element,
+                longPress = longPress,
+                consumeScreenId = frame.screenId,
+                caller = caller,
+                token = token,
+            )
+            return outcomeToToolOutput(outcome, successPrefix = outcome.detail ?: "Tapped")
+        }
+
         if (screenArg == null) {
             return PhoneToolOutput(
                 ok = false,
-                text = "phone_tap requires either {screen, id}, {screen, x, y}, or {on}.",
+                text = "phone_tap requires either {screen, id}, {id}, {screen, x, y}, or {on}.",
                 errorCode = PhoneErrorCodes.INVALID_ARGUMENT,
             )
         }
@@ -612,6 +832,7 @@ class PhoneCore(
     ): PhoneToolOutput {
         checkPreconditions(caller, token, requireUnlocked = true, requireA11y = true)?.let { return it }
         checkReadOnlyBlocked("phone_type")?.let { return it }
+        checkGuideModeMutationBlocked("phone_type")?.let { return it }
         val text = args["text"] as? String
             ?: return PhoneToolOutput(
                 ok = false,
@@ -663,6 +884,21 @@ class PhoneCore(
                     consumeScreenId = (selector as? PhoneSelector.ByScreenId)?.screen
                 }
             }
+        } else if (screenArg == null && idArg != null) {
+            val frameCap = resolveFrameForBareId(caller, token)
+            if (!frameCap.ok) return outcomeToToolOutput(frameCap, "")
+            val frame = frameCap.frame!!
+            val element = frame.elements.firstOrNull { it.id == idArg }
+                ?: return PhoneToolOutput(
+                    ok = false,
+                    text = "Element id=$idArg not found on screen '${frame.screenId}'.",
+                    errorCode = PhoneErrorCodes.ELEMENT_NOT_FOUND,
+                    screenId = frame.screenId,
+                    foregroundPackage = frame.packageName,
+                )
+            sourceFrame = frame
+            targetElement = element
+            consumeScreenId = frame.screenId
         } else if (screenArg != null || idArg != null) {
             if (screenArg == null || idArg == null) {
                 return PhoneToolOutput(
@@ -717,6 +953,7 @@ class PhoneCore(
     ): PhoneToolOutput {
         checkPreconditions(caller, token, requireUnlocked = true, requireA11y = true)?.let { return it }
         checkReadOnlyBlocked("phone_scroll")?.let { return it }
+        checkGuideModeMutationBlocked("phone_scroll")?.let { return it }
         val direction = ((args["direction"] ?: args["dir"]) as? String)
             ?.trim()
             ?.lowercase(Locale.ROOT)
@@ -826,6 +1063,7 @@ class PhoneCore(
     ): PhoneToolOutput {
         checkPreconditions(caller, token, requireUnlocked = true, requireA11y = true)?.let { return it }
         checkReadOnlyBlocked("phone_key")?.let { return it }
+        checkGuideModeMutationBlocked("phone_key")?.let { return it }
         val key = (args["key"] as? String)?.trim()?.lowercase(Locale.ROOT).orEmpty()
         if (key !in PhonePlanParser.VALID_KEYS) {
             return PhoneToolOutput(
@@ -890,7 +1128,10 @@ class PhoneCore(
                 )
             }
         } else {
-            null
+            val stopOnText = ((args["stop_on_text"] ?: args["stopOnText"]) as? String)
+                ?.trim()
+                ?.takeIf { it.isNotEmpty() }
+            stopOnText?.let { PhoneCondition.Exists(PhoneSelector.ByQuery(text = it)) }
         }
 
         val outcome = performCollect(on, maxPages, direction, until, caller, token)
@@ -918,6 +1159,13 @@ class PhoneCore(
         collectedInterjections: MutableList<String>,
     ): PhoneToolOutput {
         checkPreconditions(caller, token, requireUnlocked = true, requireA11y = true)?.let { return it }
+        checkGuideModeMutationBlocked("phone_run")?.let { return it }
+
+        val rawSteps = args["steps"] as? List<*>
+        if (rawSteps != null && hasDeclarativePlanShorthand(rawSteps)) {
+            return handleDeclarativeRun(rawSteps, caller, token, collectedInterjections)
+        }
+
         val plan = PhonePlanParser.parse(args).getOrElse { err ->
             return PhoneToolOutput(
                 ok = false,
@@ -939,89 +1187,275 @@ class PhoneCore(
             }
         }
 
-        val host = object : PlanExecutionHost {
-            override fun env(): PhoneEnv = this@PhoneCore.env
-            override fun safetyGate(): PhoneSafetyGate = this@PhoneCore.safetyGate
+        val host = buildPlanExecutionHost(caller, token, collectedInterjections)
+        val interpreter = PhonePlanInterpreter(host = host, pollIntervalMs = planPollIntervalMs)
+        val result = interpreter.execute(plan)
+        return formatPlanExecutionOutput(plan.steps.size, result)
+    }
 
-            override fun checkActive(): HostOpOutcome? {
-                val failure = checkPreconditions(caller, token, requireUnlocked = true, requireA11y = true)
-                    ?: return null
-                return HostOpOutcome(
-                    ok = false,
-                    errorCode = failure.errorCode,
-                    errorMessage = failure.text,
-                    handoff = failure.handoff,
-                )
+    private fun hasDeclarativePlanShorthand(rawSteps: List<*>): Boolean {
+        return rawSteps.any { step ->
+            val map = step as? Map<*, *> ?: return@any false
+            val action = ((map["do"] ?: map["action"] ?: map["type"] ?: map["op"]) as? String)
+                ?.trim()
+                ?.lowercase(Locale.ROOT)
+            val isBareIdStep = action in setOf("tap", "type", "scroll") &&
+                !map.containsKey("on") &&
+                PhonePlanParser.asInt(map["id"]) != null
+            val isDelayWaitStep = action == "wait" &&
+                !map.containsKey("until") &&
+                PhonePlanParser.asLong(map["ms"] ?: map["duration_ms"] ?: map["delay_ms"]) != null
+            isBareIdStep || isDelayWaitStep
+        }
+    }
+
+    private fun handleDeclarativeRun(
+        rawSteps: List<*>,
+        caller: PhoneCaller,
+        token: Long,
+        collectedInterjections: MutableList<String>,
+    ): PhoneToolOutput {
+        if (rawSteps.isEmpty() || rawSteps.size > PhonePlanParser.MAX_STEPS) {
+            return PhoneToolOutput(
+                ok = false,
+                text = "Invalid plan: steps must contain 1..${PhonePlanParser.MAX_STEPS} items.",
+                errorCode = PhoneErrorCodes.PLAN_INVALID,
+            )
+        }
+        val host = buildPlanExecutionHost(caller, token, collectedInterjections)
+        val interpreter = PhonePlanInterpreter(host = host, pollIntervalMs = planPollIntervalMs)
+        val allLogs = mutableListOf<StepExecutionLog>()
+        val allCollected = mutableListOf<String>()
+        var lastFrame: ScreenFrame? = null
+        var overallOk = true
+        var overallErrorCode: String? = null
+        var overallErrorMessage: String? = null
+        var overallHandoff = false
+        var overallInterjected = false
+
+        for ((index, rawStep) in rawSteps.withIndex()) {
+            val map = rawStep as? Map<*, *> ?: return PhoneToolOutput(
+                ok = false,
+                text = "Invalid plan: Step #$index must be an object.",
+                errorCode = PhoneErrorCodes.PLAN_INVALID,
+            )
+            val action = ((map["do"] ?: map["action"] ?: map["type"] ?: map["op"]) as? String)
+                ?.trim()
+                ?.lowercase(Locale.ROOT)
+            if (env.operationMode() == PhoneOperationMode.GUIDE_READONLY &&
+                action in setOf("tap", "type", "scroll", "key", "collect")
+            ) {
+                return checkReadOnlyBlocked("phone_run:$action")!!
             }
 
-            override fun captureScreenChecked(allowOcr: Boolean?, includeDetails: Boolean): HostOpOutcome =
-                captureScreenCheckedInternal(allowOcr, includeDetails, caller, token)
-
-            override fun lookupScreen(screenId: String): ScreenTicketResult =
-                ticketCache.validate(screenId, env.nowMs())
-
-            override fun executeOpen(app: String?, url: String?): HostOpOutcome =
-                performOpen(app, url, caller, token)
-
-            override fun executeTapElement(
-                sourceFrame: ScreenFrame,
-                element: ScreenElement,
-                longPress: Boolean,
-                consumeScreenId: String?,
-            ): HostOpOutcome = performTapElement(sourceFrame, element, longPress, consumeScreenId, caller, token)
-
-            override fun executeType(
-                sourceFrame: ScreenFrame,
-                targetElement: ScreenElement?,
-                text: String,
-                submit: Boolean,
-                consumeScreenId: String?,
-            ): HostOpOutcome = performType(sourceFrame, targetElement, text, submit, consumeScreenId, caller, token)
-
-            override fun executeScroll(
-                sourceFrame: ScreenFrame,
-                targetElement: ScreenElement?,
-                direction: String,
-                consumeScreenId: String?,
-            ): HostOpOutcome = performScroll(sourceFrame, targetElement, direction, consumeScreenId, caller, token)
-
-            override fun executeKey(key: String): HostOpOutcome =
-                performKey(key, caller, token)
-
-            override fun executeCollect(
-                on: PhoneSelector?,
-                maxPages: Int,
-                direction: String,
-                until: PhoneCondition?,
-            ): HostOpOutcome = performCollect(on, maxPages, direction, until, caller, token)
-
-            override fun tapBenignDismiss(element: ScreenElement): Boolean {
-                if (env.operationMode() == PhoneOperationMode.GUIDE_READONLY) return false
-                if (!isTokenActive(caller, token) || env.isScreenLocked()) return false
-                return env.driver()?.tapNode(element, longPress = false)?.isSuccess == true
+            if (index > 0 && host.consumeMidPlanInterjections().isNotEmpty()) {
+                overallInterjected = true
+                break
             }
 
-            override fun consumeMidPlanInterjections(): List<String> {
-                val pending = env.consumeInterjections()
-                if (pending.isNotEmpty()) {
-                    collectedInterjections.addAll(pending)
+            val delayMs = if (action == "wait" && !map.containsKey("until")) {
+                PhonePlanParser.asLong(map["ms"] ?: map["duration_ms"] ?: map["delay_ms"])
+            } else {
+                null
+            }
+            if (delayMs != null) {
+                if (delayMs < 0L) {
+                    return PhoneToolOutput(
+                        ok = false,
+                        text = "Invalid plan: Step #$index wait 'ms' must be >= 0.",
+                        errorCode = PhoneErrorCodes.PLAN_INVALID,
+                    )
                 }
-                return pending
+                val preFail = checkPreconditions(caller, token, requireUnlocked = true, requireA11y = true)
+                if (preFail != null) {
+                    overallOk = false
+                    overallErrorCode = preFail.errorCode
+                    overallErrorMessage = preFail.text
+                    overallHandoff = preFail.handoff
+                    break
+                }
+                host.reportStepProgress(index + 1, rawSteps.size, "wait", lastFrame?.packageName)
+                val boundedMs = delayMs.coerceAtMost(PhonePlanParser.MAX_TIMEOUT_MS)
+                env.sleepMs(boundedMs)
+                val postFail = checkPreconditions(caller, token, requireUnlocked = true, requireA11y = true)
+                if (postFail != null) {
+                    overallOk = false
+                    overallErrorCode = postFail.errorCode
+                    overallErrorMessage = postFail.text
+                    overallHandoff = postFail.handoff
+                    break
+                }
+                allLogs.add(
+                    StepExecutionLog(
+                        index = index,
+                        action = "wait",
+                        status = "ok",
+                        detail = "waited ${boundedMs}ms",
+                    ),
+                )
+                continue
             }
 
-            override fun reportStepProgress(stepIndex: Int, totalSteps: Int, action: String, pkg: String?) {
-                env.updateIslandStatus(
-                    appPackage = pkg,
-                    headline = "Running phone plan",
-                    detail = "Step $stepIndex/$totalSteps: $action",
-                    stepSummary = "$stepIndex/$totalSteps $action",
+            val normalizedStep: Map<*, *> = if (action in setOf("tap", "type", "scroll") &&
+                !map.containsKey("on") &&
+                PhonePlanParser.asInt(map["id"]) != null
+            ) {
+                val explicitScreen = (map["screen"] as? String)?.trim()?.takeIf { it.isNotEmpty() }
+                val targetScreenId = if (explicitScreen != null) {
+                    explicitScreen
+                } else {
+                    val frameCap = resolveFrameForBareId(caller, token)
+                    if (!frameCap.ok) {
+                        overallOk = false
+                        overallErrorCode = frameCap.errorCode
+                        overallErrorMessage = frameCap.errorMessage
+                        overallHandoff = frameCap.handoff
+                        lastFrame = frameCap.frame ?: lastFrame
+                        break
+                    }
+                    frameCap.frame!!.screenId
+                }
+                LinkedHashMap<Any?, Any?>(map).apply {
+                    put("on", mapOf("screen" to targetScreenId, "id" to PhonePlanParser.asInt(map["id"])!!))
+                }
+            } else {
+                map
+            }
+
+            val singlePlan = PhonePlanParser.parse(mapOf("steps" to listOf(normalizedStep))).getOrElse { err ->
+                return PhoneToolOutput(
+                    ok = false,
+                    text = "Invalid plan: ${err.message}",
+                    errorCode = PhoneErrorCodes.PLAN_INVALID,
                 )
+            }
+            val res = interpreter.execute(singlePlan)
+            for (log in res.steps) {
+                allLogs.add(log.copy(index = index))
+            }
+            allCollected.addAll(res.collectedItems)
+            if (res.lastFrame != null) lastFrame = res.lastFrame
+            if (res.interjected) {
+                overallInterjected = true
+                break
+            }
+            if (!res.ok) {
+                overallOk = false
+                overallErrorCode = res.errorCode
+                overallErrorMessage = res.errorMessage
+                overallHandoff = res.handoff
+                break
             }
         }
 
-        val interpreter = PhonePlanInterpreter(host = host, pollIntervalMs = planPollIntervalMs)
-        val result = interpreter.execute(plan)
+        val combined = PlanExecutionResult(
+            ok = overallOk,
+            steps = allLogs,
+            collectedItems = allCollected,
+            lastFrame = lastFrame,
+            errorCode = overallErrorCode,
+            errorMessage = overallErrorMessage,
+            handoff = overallHandoff,
+            interjected = overallInterjected,
+        )
+        return formatPlanExecutionOutput(rawSteps.size, combined)
+    }
 
+    private fun buildPlanExecutionHost(
+        caller: PhoneCaller,
+        token: Long,
+        collectedInterjections: MutableList<String>,
+    ): PlanExecutionHost = object : PlanExecutionHost {
+        override fun env(): PhoneEnv = this@PhoneCore.env
+        override fun safetyGate(): PhoneSafetyGate = this@PhoneCore.safetyGate
+
+        override fun checkActive(): HostOpOutcome? {
+            val failure = checkPreconditions(caller, token, requireUnlocked = true, requireA11y = true)
+                ?: return null
+            return HostOpOutcome(
+                ok = false,
+                errorCode = failure.errorCode,
+                errorMessage = failure.text,
+                handoff = failure.handoff,
+            )
+        }
+
+        override fun captureScreenChecked(allowOcr: Boolean?, includeDetails: Boolean): HostOpOutcome =
+            captureScreenCheckedInternal(allowOcr, includeDetails, caller, token)
+
+        override fun lookupScreen(screenId: String): ScreenTicketResult =
+            ticketCache.validate(screenId, env.nowMs())
+
+        override fun executeOpen(app: String?, url: String?): HostOpOutcome =
+            performOpen(app, url, caller, token)
+
+        override fun executeTapElement(
+            sourceFrame: ScreenFrame,
+            element: ScreenElement,
+            longPress: Boolean,
+            consumeScreenId: String?,
+        ): HostOpOutcome = performTapElement(sourceFrame, element, longPress, consumeScreenId, caller, token)
+
+        override fun executeType(
+            sourceFrame: ScreenFrame,
+            targetElement: ScreenElement?,
+            text: String,
+            submit: Boolean,
+            consumeScreenId: String?,
+        ): HostOpOutcome = performType(sourceFrame, targetElement, text, submit, consumeScreenId, caller, token)
+
+        override fun executeScroll(
+            sourceFrame: ScreenFrame,
+            targetElement: ScreenElement?,
+            direction: String,
+            consumeScreenId: String?,
+        ): HostOpOutcome = performScroll(sourceFrame, targetElement, direction, consumeScreenId, caller, token)
+
+        override fun executeKey(key: String): HostOpOutcome =
+            performKey(key, caller, token)
+
+        override fun executeCollect(
+            on: PhoneSelector?,
+            maxPages: Int,
+            direction: String,
+            until: PhoneCondition?,
+        ): HostOpOutcome = performCollect(on, maxPages, direction, until, caller, token)
+
+        override fun tapBenignDismiss(element: ScreenElement): Boolean {
+            if (env.operationMode() == PhoneOperationMode.GUIDE_READONLY) return false
+            if (!isTokenActive(caller, token) || env.isScreenLocked()) return false
+            if (env.operationMode() == PhoneOperationMode.AUTO && element.bounds.isValid) {
+                env.showAiActionIndicator(
+                    x = element.bounds.centerX,
+                    y = element.bounds.centerY,
+                    label = "跳过弹窗",
+                )
+            }
+            return env.driver()?.tapNode(element, longPress = false)?.isSuccess == true
+        }
+
+        override fun consumeMidPlanInterjections(): List<String> {
+            val pending = env.consumeInterjections()
+            if (pending.isNotEmpty()) {
+                collectedInterjections.addAll(pending)
+            }
+            return pending
+        }
+
+        override fun reportStepProgress(stepIndex: Int, totalSteps: Int, action: String, pkg: String?) {
+            env.updateIslandStatus(
+                appPackage = pkg,
+                headline = "正在执行步骤",
+                detail = "第 $stepIndex/$totalSteps 步：${friendlyActionName(action)}",
+                stepSummary = "$stepIndex/$totalSteps",
+            )
+        }
+    }
+
+    private fun formatPlanExecutionOutput(
+        totalSteps: Int,
+        result: PlanExecutionResult,
+    ): PhoneToolOutput {
         val stepSummaryLines = result.steps.map { log ->
             val extra = buildString {
                 if (log.detail != null) append(" - ").append(log.detail)
@@ -1032,11 +1466,11 @@ class PhoneCore(
 
         val textBuilder = StringBuilder()
         if (result.interjected) {
-            textBuilder.append("Plan paused after ${result.steps.size}/${plan.steps.size} step(s) due to user interjection.")
+            textBuilder.append("Plan paused after ${result.steps.size}/$totalSteps step(s) due to user interjection.")
         } else if (result.ok) {
-            textBuilder.append("Plan completed (${result.steps.size}/${plan.steps.size} steps).")
+            textBuilder.append("Plan completed (${result.steps.size}/$totalSteps steps).")
         } else {
-            textBuilder.append("Plan stopped at step ${result.steps.size}/${plan.steps.size}: ${result.errorMessage ?: result.errorCode}")
+            textBuilder.append("Plan stopped at step ${result.steps.size}/$totalSteps: ${result.errorMessage ?: result.errorCode}")
         }
         if (stepSummaryLines.isNotEmpty()) {
             textBuilder.append("\nSteps:\n").append(stepSummaryLines.joinToString("\n"))
@@ -1056,6 +1490,10 @@ class PhoneCore(
             textBuilder.toString()
         }
 
+        val performedAction = result.steps.any { stepLog ->
+            stepLog.status == "ok" && stepLog.action in setOf("open", "tap", "type", "scroll", "key")
+        }
+
         return PhoneToolOutput(
             ok = result.ok,
             text = finalText,
@@ -1063,6 +1501,7 @@ class PhoneCore(
                 "steps" to result.steps.map { it.toMap() },
                 "collectedItems" to result.collectedItems,
                 "interjected" to result.interjected,
+                "performedAction" to performedAction,
             ),
             errorCode = result.errorCode,
             handoff = result.handoff,
@@ -1078,14 +1517,14 @@ class PhoneCore(
     ): PhoneToolOutput {
         checkPreconditions(caller, token, requireUnlocked = true, requireA11y = false)?.let { return it }
         val reason = (args["reason"] as? String)?.trim()?.takeIf { it.isNotEmpty() }
-            ?: "User manual action required."
+            ?: "需要你手动完成当前步骤"
         val pkg = ((args["package"] ?: args["packageName"]) as? String)?.trim()?.takeIf { it.isNotEmpty() }
 
         env.updateIslandStatus(
             appPackage = pkg,
-            headline = "Waiting for user",
+            headline = "等待你手动操作",
             detail = reason,
-            stepSummary = "Handoff",
+            stepSummary = "请接管",
         )
         val handoffResult = env.requestHandoff(reason, pkg)
 
@@ -1205,7 +1644,7 @@ class PhoneCore(
         }
 
         val screenArg = (args["screen"] as? String)?.trim()?.takeIf { it.isNotEmpty() }
-        val idArg = PhonePlanParser.asInt(args["id"])
+        val idArg = PhonePlanParser.asInt(args["id"] ?: args["target_id"] ?: args["targetId"])
         val onArg = args["on"]
 
         var sourceFrame: ScreenFrame? = null
@@ -1247,6 +1686,23 @@ class PhoneCore(
                     sourceFrame = resolved.sourceFrame
                     targetElement = resolved.element
                     consumeScreenId = (selector as? PhoneSelector.ByScreenId)?.screen
+                }
+            }
+        } else if (screenArg == null && idArg != null) {
+            if (env.a11yState() == A11yState.CONNECTED) {
+                val frameCap = resolveFrameForBareId(caller, token)
+                if (frameCap.ok && frameCap.frame != null) {
+                    sourceFrame = frameCap.frame
+                    targetElement = frameCap.frame.elements.firstOrNull { it.id == idArg }
+                    if (targetElement != null) {
+                        consumeScreenId = frameCap.frame.screenId
+                    }
+                } else if (frameCap.errorCode == PhoneErrorCodes.DENIED_PACKAGE ||
+                    frameCap.errorCode == PhoneErrorCodes.RUN_CANCELLED
+                ) {
+                    return outcomeToToolOutput(frameCap, "")
+                } else if (frameCap.errorCode == PhoneErrorCodes.SECURE_WINDOW_HANDOFF) {
+                    secureWindowDetected = true
                 }
             }
         } else if (screenArg != null || idArg != null) {
@@ -1326,9 +1782,9 @@ class PhoneCore(
         val startedAtMs = env.nowMs()
         env.updateIslandStatus(
             appPackage = sourceFrame?.packageName,
-            headline = if (stepLabel != null) "Guide $stepLabel" else "Guided step",
+            headline = if (stepLabel != null) "领航指引 $stepLabel" else "领航指引",
             detail = instruction,
-            stepSummary = stepLabel ?: "Guide",
+            stepSummary = stepLabel ?: "指引",
         )
 
         val waitResult = env.showGuideStep(spec, sourceFrame)
@@ -1355,6 +1811,7 @@ class PhoneCore(
             GuideWaitStatus.USER_ACTED,
             GuideWaitStatus.TARGET_REVEALED,
             -> {
+                env.showThinkingStatus("已操作，正在分析下一步…")
                 val freshCap = if (env.a11yState() == A11yState.CONNECTED) {
                     captureScreenCheckedInternal(allowOcr = null, includeDetails = false, caller = caller, token = token)
                 } else {
@@ -1453,6 +1910,9 @@ class PhoneCore(
                         caller = caller,
                         token = token,
                     )
+                    if (tapOutcome.ok) {
+                        env.showThinkingStatus("已代点，正在分析下一步…")
+                    }
                     recordGuideTrace(
                         startedAtMs = startedAtMs,
                         frame = tapOutcome.frame ?: sourceFrame,
@@ -1527,6 +1987,9 @@ class PhoneCore(
             GuideWaitStatus.SWITCH_TO_GUIDE,
             GuideWaitStatus.TIMEOUT,
             -> {
+                if (waitResult.status != GuideWaitStatus.TIMEOUT) {
+                    env.showThinkingStatus("已收到指令，正在调整…")
+                }
                 val freshFrame = if (waitResult.status == GuideWaitStatus.TIMEOUT && env.a11yState() == A11yState.CONNECTED) {
                     captureScreenCheckedInternal(allowOcr = null, includeDetails = false, caller = caller, token = token)
                         .takeIf { it.ok }
@@ -1671,7 +2134,7 @@ class PhoneCore(
             when (kind) {
                 "rect" -> {
                     val normBounds = map["bounds"]?.let { rawBounds ->
-                        parseFloatList(rawBounds, expectedSize = 4, fieldName = "Annotation #$index 'bounds'")
+                        parseNormBounds(rawBounds, fieldName = "Annotation #$index 'bounds'")
                             .getOrElse { return Result.failure(it) }
                     }
                     if (resolvedBounds == null && normBounds == null && elementId == null) {
@@ -1831,7 +2294,56 @@ class PhoneCore(
         return Result.success(parsed)
     }
 
+    private fun parseNormBounds(raw: Any?, fieldName: String): Result<List<Float>> {
+        if (raw is Map<*, *>) {
+            val l = asFiniteFloat(raw["left"] ?: raw["l"])
+            val t = asFiniteFloat(raw["top"] ?: raw["t"])
+            val r = asFiniteFloat(raw["right"] ?: raw["r"])
+            val b = asFiniteFloat(raw["bottom"] ?: raw["b"])
+            if (l != null && t != null && r != null && b != null) {
+                return Result.success(
+                    listOf(
+                        l.coerceIn(0f, NormPoint.NORMALIZED_MAX),
+                        t.coerceIn(0f, NormPoint.NORMALIZED_MAX),
+                        r.coerceIn(0f, NormPoint.NORMALIZED_MAX),
+                        b.coerceIn(0f, NormPoint.NORMALIZED_MAX),
+                    ),
+                )
+            }
+            val x = asFiniteFloat(raw["x"])
+            val y = asFiniteFloat(raw["y"])
+            val w = asFiniteFloat(raw["width"] ?: raw["w"])
+            val h = asFiniteFloat(raw["height"] ?: raw["h"])
+            if (x != null && y != null && w != null && h != null) {
+                return Result.success(
+                    listOf(
+                        x.coerceIn(0f, NormPoint.NORMALIZED_MAX),
+                        y.coerceIn(0f, NormPoint.NORMALIZED_MAX),
+                        (x + w).coerceIn(0f, NormPoint.NORMALIZED_MAX),
+                        (y + h).coerceIn(0f, NormPoint.NORMALIZED_MAX),
+                    ),
+                )
+            }
+            return Result.failure(
+                IllegalArgumentException("$fieldName object must contain {left, top, right, bottom} or {x, y, width, height} finite numbers."),
+            )
+        }
+        return parseFloatList(raw, expectedSize = 4, fieldName = fieldName)
+    }
+
     private fun parseNormPoint(raw: Any?, fieldName: String): Result<NormPoint> {
+        if (raw is Map<*, *>) {
+            val x = asFiniteFloat(raw["x"])
+                ?: return Result.failure(IllegalArgumentException("$fieldName object requires finite number 'x'."))
+            val y = asFiniteFloat(raw["y"])
+                ?: return Result.failure(IllegalArgumentException("$fieldName object requires finite number 'y'."))
+            return Result.success(
+                NormPoint(
+                    x = x.coerceIn(0f, NormPoint.NORMALIZED_MAX),
+                    y = y.coerceIn(0f, NormPoint.NORMALIZED_MAX),
+                ),
+            )
+        }
         val coords = parseFloatList(raw, expectedSize = 2, fieldName = fieldName)
             .getOrElse { return Result.failure(it) }
         return Result.success(
@@ -1926,9 +2438,133 @@ class PhoneCore(
         if (env.operationMode() != PhoneOperationMode.GUIDE_READONLY) return null
         return PhoneToolOutput(
             ok = false,
-            text = "Action '$actionLabel' is blocked in read-only guide mode (${PhoneOperationMode.GUIDE_READONLY.wire}). " +
-                "Use phone_guide to visually highlight and instruct the user instead.",
+            text = "当前处于「只读仅指引」模式（${PhoneOperationMode.GUIDE_READONLY.wire}），已拦截操控操作 '$actionLabel'。" +
+                "请改用 phone_guide 在屏幕上高亮并引导用户自行完成。",
             errorCode = PhoneErrorCodes.READONLY_MODE_BLOCKED,
+        )
+    }
+
+    private fun checkGuideModeMutationBlocked(actionLabel: String): PhoneToolOutput? {
+        if (env.operationMode() != PhoneOperationMode.GUIDE) return null
+        return PhoneToolOutput(
+            ok = false,
+            text = "当前处于「领航指引」模式（${PhoneOperationMode.GUIDE.wire}），禁止直接执行 '$actionLabel'。" +
+                "请改用 phone_guide(...) 在屏幕上标注并给出步骤说明，由用户亲自点击、点击「帮我点」或切换全自动模式后继续。",
+            errorCode = PhoneErrorCodes.GUIDE_MODE_REQUIRES_GUIDE_TOOL,
+        )
+    }
+
+    private fun resolveFrameForBareId(
+        caller: PhoneCaller,
+        token: Long,
+    ): HostOpOutcome {
+        val prev = synchronized(stateLock) { previousFrame }
+        if (prev != null) {
+            val validated = ticketCache.validate(prev.screenId, env.nowMs())
+            if (validated is ScreenTicketResult.Valid) {
+                return HostOpOutcome(ok = true, frame = validated.frame)
+            }
+        }
+        return captureScreenCheckedInternal(
+            allowOcr = null,
+            includeDetails = false,
+            caller = caller,
+            token = token,
+        )
+    }
+
+    private fun resolveFriendlyAppName(packageName: String): String {
+        val trimmed = packageName.trim()
+        if (trimmed.isEmpty()) return "当前应用"
+        env.resolveAppDisplayName(trimmed)?.trim()?.takeIf { it.isNotEmpty() }?.let { return it }
+        KNOWN_APP_NAMES[trimmed]?.let { return it }
+        if (!trimmed.contains('.')) return trimmed
+        val segments = trimmed.split('.').filter { it.isNotBlank() }
+        val genericSegments = setOf("com", "cn", "net", "org", "android", "google", "app", "apps", "mobile", "client", "main", "v1")
+        val meaningful = segments.lastOrNull { it.lowercase(Locale.ROOT) !in genericSegments }
+            ?: segments.lastOrNull()
+            ?: trimmed
+        return meaningful.replaceFirstChar { ch ->
+            if (ch.isLowerCase()) ch.titlecase(Locale.ROOT) else ch.toString()
+        }
+    }
+
+    private fun friendlyIntentLabel(kind: String): String = when (kind) {
+        "call", "dial" -> "拨打电话"
+        "sms", "sms_draft", "send_sms" -> "发送短信"
+        "email" -> "发送邮件"
+        "share" -> "分享内容"
+        "payment", "pay" -> "支付功能"
+        "uninstall" -> "卸载应用"
+        "install" -> "安装应用"
+        "settings" -> "系统设置"
+        "map" -> "地图导航"
+        "alarm" -> "设置闹钟"
+        "timer" -> "设置倒计时"
+        "open_url", "view", "uri", "deep_link", "deeplink" -> "打开链接"
+        else -> kind
+    }
+
+    private fun friendlySchemeLabel(scheme: String): String = when (scheme) {
+        "tel" -> "拨打电话"
+        "sms", "smsto", "mms", "mmsto" -> "发送短信"
+        else -> scheme
+    }
+
+    private fun friendlyActionName(action: String): String = when (action) {
+        "open" -> "打开应用"
+        "tap" -> "点击目标"
+        "type" -> "输入文字"
+        "scroll" -> "滑动屏幕"
+        "key" -> "执行按键"
+        "wait" -> "等待页面就绪"
+        "collect" -> "采集内容"
+        "read" -> "查看屏幕"
+        else -> action
+    }
+
+    private fun friendlyDirection(direction: String): String = when (direction) {
+        "up" -> "上"
+        "down" -> "下"
+        "left" -> "左"
+        "right" -> "右"
+        else -> direction
+    }
+
+    private fun friendlyKeyName(key: String): String = when (key) {
+        "back" -> "返回"
+        "home" -> "主屏幕"
+        "enter" -> "回车"
+        "recent" -> "最近任务"
+        "delete" -> "删除"
+        "tab" -> "切换焦点"
+        else -> key
+    }
+
+    private fun emitScrollIndicator(
+        frame: ScreenFrame,
+        targetElement: ScreenElement?,
+        direction: String,
+    ) {
+        val bounds = targetElement?.bounds?.takeIf { it.isValid }
+            ?: RectBounds(0, 0, frame.screenWidth.coerceAtLeast(100), frame.screenHeight.coerceAtLeast(100))
+        val cx = bounds.centerX
+        val cy = bounds.centerY
+        val dx = (bounds.width * 0.3f).toInt().coerceAtLeast(1)
+        val dy = (bounds.height * 0.3f).toInt().coerceAtLeast(1)
+        val (startX, startY, endX, endY) = when (direction) {
+            "down" -> intArrayOf(cx, (cy + dy).coerceAtMost(bounds.bottom), cx, (cy - dy).coerceAtLeast(bounds.top))
+            "up" -> intArrayOf(cx, (cy - dy).coerceAtLeast(bounds.top), cx, (cy + dy).coerceAtMost(bounds.bottom))
+            "right" -> intArrayOf((cx + dx).coerceAtMost(bounds.right), cy, (cx - dx).coerceAtLeast(bounds.left), cy)
+            "left" -> intArrayOf((cx - dx).coerceAtLeast(bounds.left), cy, (cx + dx).coerceAtMost(bounds.right), cy)
+            else -> intArrayOf(cx, cy + dy, cx, cy - dy)
+        }
+        env.showAiActionIndicator(
+            x = startX,
+            y = startY,
+            endX = endX,
+            endY = endY,
+            label = "向${friendlyDirection(direction)}滑动",
         )
     }
 
@@ -1980,10 +2616,12 @@ class PhoneCore(
                 }
             }
 
+            val matchedLabel = matchedApps.firstOrNull()?.label?.trim()?.takeIf { it.isNotEmpty() }
+            val friendlyName = matchedLabel ?: resolveFriendlyAppName(app)
             env.updateIslandStatus(
-                appPackage = app,
-                headline = "Opening app",
-                detail = app,
+                appPackage = matchedApps.firstOrNull()?.packageName ?: app,
+                headline = "正在打开应用",
+                detail = friendlyName,
                 stepSummary = null,
             )
             val launchResult = driver.launchApp(app)
@@ -2027,26 +2665,34 @@ class PhoneCore(
             val targetUrl = url!!
             val scheme = extractUriScheme(targetUrl)
             if (scheme in CONFIRM_URI_SCHEMES) {
-                val decision = env.requestConfirmation(
-                    request = ConfirmationRequest(
-                        title = "Confirm opening '$scheme:' link",
-                        summary = "Allow phone agent to open '$targetUrl'?",
-                        packageName = "android.intent",
-                        actionKind = "open_url:$scheme",
-                        detail = targetUrl,
-                    ),
-                    timeoutMs = confirmationTimeoutMs,
-                )
+                val friendlyScheme = friendlySchemeLabel(scheme)
+                val decision = try {
+                    env.highlightConfirmTarget(null, null)
+                    env.requestConfirmation(
+                        request = ConfirmationRequest(
+                            title = "请确认打开「$friendlyScheme」链接",
+                            summary = "即将打开链接 $targetUrl，是否允许继续？",
+                            packageName = "android.intent",
+                            actionKind = "open_url:$scheme",
+                            detail = "$friendlyScheme：$targetUrl",
+                            targetBounds = null,
+                            targetAppName = friendlyScheme,
+                        ),
+                        timeoutMs = confirmationTimeoutMs,
+                    )
+                } finally {
+                    env.highlightConfirmTarget(null, null)
+                }
                 checkPreconditions(caller, token, requireUnlocked = true, requireA11y = false)?.let {
                     return HostOpOutcome(ok = false, errorCode = it.errorCode, errorMessage = it.text)
                 }
-                confirmationFailure(decision, "URL '$targetUrl'")?.let {
+                confirmationFailure(decision, "链接 $targetUrl")?.let {
                     return HostOpOutcome(ok = false, errorCode = it.errorCode, errorMessage = it.text)
                 }
             }
             env.updateIslandStatus(
                 appPackage = null,
-                headline = "Opening URL",
+                headline = "正在打开链接",
                 detail = targetUrl,
                 stepSummary = null,
             )
@@ -2150,17 +2796,28 @@ class PhoneCore(
         token: Long,
     ): HostOpOutcome {
         checkReadOnlyOutcome("tap")?.let { return it }
-        val writeGuard = enforceWriteSafety(
-            frame = sourceFrame,
-            targetElement = element,
-            textToType = null,
-            actionKind = if (longPress) "long_tap" else "tap",
-            detail = "Tap ${ScreenFormatter.safeDisplayText(element).ifEmpty { "id=${element.id}" }}",
-            caller = caller,
-            token = token,
-            verifyLiveForeground = true,
-        )
-        if (writeGuard != null) return writeGuard
+        val targetLabel = ScreenFormatter.safeDisplayText(element).ifEmpty { "目标按钮" }
+        when (
+            val safety = enforceWriteSafety(
+                frame = sourceFrame,
+                targetElement = element,
+                textToType = null,
+                actionKind = if (longPress) "long_tap" else "tap",
+                detail = if (longPress) "长按「$targetLabel」" else "点击「$targetLabel」",
+                caller = caller,
+                token = token,
+                verifyLiveForeground = true,
+            )
+        ) {
+            is WriteSafetyResolution.Blocked -> return safety.outcome
+            is WriteSafetyResolution.CompletedViaUserGuide -> {
+                if (consumeScreenId != null) {
+                    ticketCache.consume(consumeScreenId, env.nowMs(), enforceTtl = false)
+                }
+                return safety.outcome
+            }
+            WriteSafetyResolution.Proceed -> Unit
+        }
 
         if (consumeScreenId != null) {
             val consumed = ticketCache.consume(consumeScreenId, env.nowMs(), enforceTtl = false)
@@ -2180,10 +2837,18 @@ class PhoneCore(
 
         env.updateIslandStatus(
             appPackage = sourceFrame.packageName,
-            headline = if (longPress) "Long-pressing element" else "Tapping element",
-            detail = ScreenFormatter.safeDisplayText(element).ifEmpty { "id=${element.id}" },
+            headline = if (longPress) "正在长按" else "正在点击",
+            detail = targetLabel,
             stepSummary = null,
         )
+        if (env.operationMode() == PhoneOperationMode.AUTO && element.bounds.isValid) {
+            val indicatorLabel = targetLabel.take(12)
+            env.showAiActionIndicator(
+                x = element.bounds.centerX,
+                y = element.bounds.centerY,
+                label = if (longPress) "长按 $indicatorLabel" else indicatorLabel,
+            )
+        }
         val res = env.driver()!!.tapNode(element, longPress)
         if (res.isFailure) {
             return HostOpOutcome(
@@ -2206,17 +2871,35 @@ class PhoneCore(
     ): HostOpOutcome {
         checkReadOnlyOutcome("tap_coord")?.let { return it }
         val overlappingElement = safetyGate.findElementAtCoordinate(sourceFrame, x, y)
-        val writeGuard = enforceWriteSafety(
-            frame = sourceFrame,
-            targetElement = overlappingElement,
-            textToType = null,
-            actionKind = if (longPress) "long_tap_coord" else "tap_coord",
-            detail = "Tap ($x, $y)" + (overlappingElement?.let { " [${ScreenFormatter.safeDisplayText(it)}]" }.orEmpty()),
-            caller = caller,
-            token = token,
-            verifyLiveForeground = true,
-        )
-        if (writeGuard != null) return writeGuard
+        val coordBounds = overlappingElement?.bounds?.takeIf { it.isValid }
+            ?: RectBounds(
+                left = (x - 40).coerceAtLeast(0),
+                top = (y - 40).coerceAtLeast(0),
+                right = (x + 40).coerceAtMost(sourceFrame.screenWidth.coerceAtLeast(x + 1)),
+                bottom = (y + 40).coerceAtMost(sourceFrame.screenHeight.coerceAtLeast(y + 1)),
+            )
+        val targetLabel = overlappingElement?.let { ScreenFormatter.safeDisplayText(it).takeIf { s -> s.isNotEmpty() } }
+            ?: "指定位置"
+        when (
+            val safety = enforceWriteSafety(
+                frame = sourceFrame,
+                targetElement = overlappingElement,
+                textToType = null,
+                actionKind = if (longPress) "long_tap_coord" else "tap_coord",
+                detail = if (longPress) "长按「$targetLabel」" else "点击「$targetLabel」",
+                caller = caller,
+                token = token,
+                verifyLiveForeground = true,
+                overrideTargetBounds = coordBounds,
+            )
+        ) {
+            is WriteSafetyResolution.Blocked -> return safety.outcome
+            is WriteSafetyResolution.CompletedViaUserGuide -> {
+                ticketCache.consume(consumeScreenId, env.nowMs(), enforceTtl = false)
+                return safety.outcome
+            }
+            WriteSafetyResolution.Proceed -> Unit
+        }
 
         val consumed = ticketCache.consume(consumeScreenId, env.nowMs(), enforceTtl = false)
         if (consumed is ScreenTicketResult.Invalid) {
@@ -2234,10 +2917,18 @@ class PhoneCore(
 
         env.updateIslandStatus(
             appPackage = sourceFrame.packageName,
-            headline = if (longPress) "Long-pressing screen" else "Tapping screen",
-            detail = "($x, $y)",
+            headline = if (longPress) "正在长按屏幕" else "正在点击屏幕",
+            detail = targetLabel,
             stepSummary = null,
         )
+        if (env.operationMode() == PhoneOperationMode.AUTO) {
+            val indicatorLabel = targetLabel.take(12)
+            env.showAiActionIndicator(
+                x = x,
+                y = y,
+                label = if (longPress) "长按 $indicatorLabel" else indicatorLabel,
+            )
+        }
         val res = env.driver()!!.tapCoordinate(x, y, longPress)
         if (res.isFailure) {
             return HostOpOutcome(
@@ -2259,17 +2950,29 @@ class PhoneCore(
         token: Long,
     ): HostOpOutcome {
         checkReadOnlyOutcome("type")?.let { return it }
-        val writeGuard = enforceWriteSafety(
-            frame = sourceFrame,
-            targetElement = targetElement,
-            textToType = text,
-            actionKind = "type",
-            detail = "Type into ${targetElement?.let { ScreenFormatter.safeDisplayText(it).ifEmpty { "id=${it.id}" } } ?: "focused field"}",
-            caller = caller,
-            token = token,
-            verifyLiveForeground = true,
-        )
-        if (writeGuard != null) return writeGuard
+        val fieldLabel = targetElement?.let { ScreenFormatter.safeDisplayText(it).takeIf { s -> s.isNotEmpty() } }
+            ?: "输入框"
+        when (
+            val safety = enforceWriteSafety(
+                frame = sourceFrame,
+                targetElement = targetElement,
+                textToType = text,
+                actionKind = "type",
+                detail = "在「$fieldLabel」中输入文字",
+                caller = caller,
+                token = token,
+                verifyLiveForeground = true,
+            )
+        ) {
+            is WriteSafetyResolution.Blocked -> return safety.outcome
+            is WriteSafetyResolution.CompletedViaUserGuide -> {
+                if (consumeScreenId != null) {
+                    ticketCache.consume(consumeScreenId, env.nowMs(), enforceTtl = false)
+                }
+                return safety.outcome
+            }
+            WriteSafetyResolution.Proceed -> Unit
+        }
 
         if (consumeScreenId != null) {
             val consumed = ticketCache.consume(consumeScreenId, env.nowMs(), enforceTtl = false)
@@ -2289,8 +2992,8 @@ class PhoneCore(
 
         env.updateIslandStatus(
             appPackage = sourceFrame.packageName,
-            headline = "Typing text",
-            detail = if (submit) "Input and submit" else "Input text",
+            headline = "正在输入内容",
+            detail = if (submit) "输入并提交" else "正在填入文字",
             stepSummary = null,
         )
         val res = env.driver()!!.typeText(targetElement, text, submit)
@@ -2345,10 +3048,13 @@ class PhoneCore(
 
         env.updateIslandStatus(
             appPackage = sourceFrame.packageName,
-            headline = "Scrolling",
-            detail = "Direction: $direction",
+            headline = "正在滑动屏幕",
+            detail = "向${friendlyDirection(direction)}滑动",
             stepSummary = null,
         )
+        if (env.operationMode() == PhoneOperationMode.AUTO) {
+            emitScrollIndicator(sourceFrame, targetElement, direction)
+        }
         val res = env.driver()!!.scroll(targetElement, direction)
         if (res.isFailure) {
             return HostOpOutcome(
@@ -2376,6 +3082,7 @@ class PhoneCore(
             return currentCap
         }
         val frame = currentCap.frame
+        val keyLabel = friendlyKeyName(key)
         if (key in WRITE_KEYS) {
             if (frame == null) {
                 return HostOpOutcome(
@@ -2384,17 +3091,22 @@ class PhoneCore(
                     errorMessage = "Cannot press write key '$key' because the current screen could not be verified.",
                 )
             }
-            val writeGuard = enforceWriteSafety(
-                frame = frame,
-                targetElement = null,
-                textToType = null,
-                actionKind = "key:$key",
-                detail = "Press key '$key'",
-                caller = caller,
-                token = token,
-                verifyLiveForeground = false,
-            )
-            if (writeGuard != null) return writeGuard
+            when (
+                val safety = enforceWriteSafety(
+                    frame = frame,
+                    targetElement = null,
+                    textToType = null,
+                    actionKind = "key:$key",
+                    detail = "按下「$keyLabel」键",
+                    caller = caller,
+                    token = token,
+                    verifyLiveForeground = false,
+                )
+            ) {
+                is WriteSafetyResolution.Blocked -> return safety.outcome
+                is WriteSafetyResolution.CompletedViaUserGuide -> return safety.outcome
+                WriteSafetyResolution.Proceed -> Unit
+            }
         }
 
         checkPreconditions(caller, token, requireUnlocked = true, requireA11y = true)?.let {
@@ -2403,8 +3115,8 @@ class PhoneCore(
 
         env.updateIslandStatus(
             appPackage = frame?.packageName,
-            headline = "Pressing key",
-            detail = key,
+            headline = "正在执行按键",
+            detail = keyLabel,
             stepSummary = null,
         )
         val res = env.driver()!!.pressKey(key)
@@ -2460,6 +3172,9 @@ class PhoneCore(
             previousDigest = currentDigest
 
             if (page + 1 < maxPages) {
+                if (env.operationMode() == PhoneOperationMode.AUTO) {
+                    emitScrollIndicator(frame, null, direction)
+                }
                 val scrollRes = env.driver()!!.scroll(null, direction)
                 if (scrollRes.isFailure || scrollRes.getOrDefault(false) == false) {
                     break
@@ -2475,6 +3190,12 @@ class PhoneCore(
         )
     }
 
+    private sealed class WriteSafetyResolution {
+        data object Proceed : WriteSafetyResolution()
+        data class CompletedViaUserGuide(val outcome: HostOpOutcome) : WriteSafetyResolution()
+        data class Blocked(val outcome: HostOpOutcome) : WriteSafetyResolution()
+    }
+
     private fun enforceWriteSafety(
         frame: ScreenFrame,
         targetElement: ScreenElement?,
@@ -2484,7 +3205,8 @@ class PhoneCore(
         caller: PhoneCaller,
         token: Long,
         verifyLiveForeground: Boolean = false,
-    ): HostOpOutcome? {
+        overrideTargetBounds: RectBounds? = null,
+    ): WriteSafetyResolution {
         val approved = synchronized(stateLock) { approvedAppsInRun.toSet() }
         val verdict = safetyGate.checkWrite(
             frame = frame,
@@ -2497,59 +3219,182 @@ class PhoneCore(
         return when (verdict) {
             is SafetyVerdict.ALLOW -> {
                 if (verifyLiveForeground) {
-                    verifyLiveForegroundUnchanged(frame)
+                    val stale = verifyLiveForegroundUnchanged(frame)
+                    if (stale != null) WriteSafetyResolution.Blocked(stale) else WriteSafetyResolution.Proceed
                 } else {
-                    null
+                    WriteSafetyResolution.Proceed
                 }
             }
-            is SafetyVerdict.DENY -> HostOpOutcome(
-                ok = false,
-                errorCode = verdict.code,
-                errorMessage = verdict.message,
-                frame = frame,
+            is SafetyVerdict.DENY -> WriteSafetyResolution.Blocked(
+                HostOpOutcome(
+                    ok = false,
+                    errorCode = verdict.code,
+                    errorMessage = verdict.message,
+                    frame = frame,
+                ),
             )
-            is SafetyVerdict.HANDOFF_REQUIRED -> HostOpOutcome(
-                ok = false,
-                errorCode = verdict.code,
-                errorMessage = verdict.message,
-                handoff = true,
-                frame = frame,
+            is SafetyVerdict.HANDOFF_REQUIRED -> WriteSafetyResolution.Blocked(
+                HostOpOutcome(
+                    ok = false,
+                    errorCode = verdict.code,
+                    errorMessage = verdict.message,
+                    handoff = true,
+                    frame = frame,
+                ),
             )
             is SafetyVerdict.NEED_CONFIRMATION -> {
+                val friendlyAppName = resolveFriendlyAppName(frame.packageName)
+                val targetBounds = (targetElement?.bounds ?: overrideTargetBounds)?.takeIf { it.isValid }
+                val targetLabel = targetElement?.let { ScreenFormatter.safeDisplayText(it).takeIf { s -> s.isNotEmpty() } }
+                    ?: detail
+
+                // P0-7: When autoDegradeOnHighRisk is enabled in AUTO mode, degrade into a real
+                // Guide spotlight so the user takes control safely instead of auto-clicking.
+                if (env.autoDegradeOnHighRisk() && env.operationMode() == PhoneOperationMode.AUTO) {
+                    val guidePrompt = if (targetLabel.isNotBlank() && targetLabel != detail) {
+                        "检测到高风险操作「$targetLabel」，请亲自确认或点击"
+                    } else {
+                        "检测到高风险操作，请亲自确认或点击"
+                    }
+                    val annotations = if (targetBounds != null) {
+                        listOf(
+                            GuideAnnotation.Rect(
+                                bounds = targetBounds,
+                                elementId = targetElement?.id,
+                                brush = GuideBrush.PEN,
+                                color = GuideColor.DANGER,
+                                label = "高风险操作",
+                                spotlight = true,
+                            ),
+                        )
+                    } else {
+                        emptyList()
+                    }
+                    val spec = GuideStepSpec(
+                        instruction = guidePrompt,
+                        speakText = if (env.ttsEnabled()) guidePrompt else null,
+                        stepLabel = "高风险确认",
+                        style = GuideStyle.SPOTLIGHT,
+                        targetElement = targetElement,
+                        annotations = annotations,
+                        waitForUser = true,
+                        timeoutMs = confirmationTimeoutMs,
+                        allowDelegateStep = false,
+                    )
+                    env.updateIslandStatus(
+                        appPackage = frame.packageName,
+                        headline = "高风险已转领航",
+                        detail = guidePrompt,
+                        stepSummary = "请亲自操作",
+                    )
+                    val guideResult = env.showGuideStep(spec, frame)
+                    checkPreconditions(caller, token, requireUnlocked = true, requireA11y = true)?.let {
+                        return WriteSafetyResolution.Blocked(
+                            HostOpOutcome(ok = false, errorCode = it.errorCode, errorMessage = it.text),
+                        )
+                    }
+                    return when (guideResult.status) {
+                        GuideWaitStatus.USER_ACTED,
+                        GuideWaitStatus.TARGET_REVEALED,
+                        -> {
+                            env.showThinkingStatus("已操作，正在分析下一步…")
+                            val postOutcome = capturePostActionFrame(
+                                detail = "高风险操作已自动降级为领航指引，用户已亲自完成（$detail）",
+                                caller = caller,
+                                token = token,
+                            )
+                            WriteSafetyResolution.CompletedViaUserGuide(postOutcome)
+                        }
+                        GuideWaitStatus.CANCELLED -> WriteSafetyResolution.Blocked(
+                            HostOpOutcome(
+                                ok = false,
+                                errorCode = PhoneErrorCodes.CONFIRMATION_CANCELLED,
+                                errorMessage = "用户已取消高风险操作指引。",
+                                frame = frame,
+                            ),
+                        )
+                        GuideWaitStatus.TIMEOUT -> WriteSafetyResolution.Blocked(
+                            HostOpOutcome(
+                                ok = false,
+                                errorCode = PhoneErrorCodes.CONFIRMATION_TIMEOUT,
+                                errorMessage = "等待用户亲自操作高风险目标超时。",
+                                frame = frame,
+                            ),
+                        )
+                        GuideWaitStatus.SCREEN_OFF -> WriteSafetyResolution.Blocked(
+                            HostOpOutcome(
+                                ok = false,
+                                errorCode = PhoneErrorCodes.SCREEN_LOCKED,
+                                errorMessage = "设备已锁屏，已中止高风险操作。",
+                                frame = frame,
+                            ),
+                        )
+                        else -> WriteSafetyResolution.Blocked(
+                            HostOpOutcome(
+                                ok = false,
+                                errorCode = PhoneErrorCodes.CONFIRMATION_DENIED,
+                                errorMessage = "$guidePrompt（未自动执行，请由用户亲自确认或点击）。",
+                                handoff = true,
+                                frame = frame,
+                            ),
+                        )
+                    }
+                }
+
                 env.updateIslandStatus(
                     appPackage = frame.packageName,
-                    headline = "Confirmation required",
+                    headline = "需要你确认",
                     detail = detail,
-                    stepSummary = "Confirm",
+                    stepSummary = "待确认",
                 )
-                val decision = env.requestConfirmation(
-                    request = ConfirmationRequest(
-                        title = "Confirm phone action",
-                        summary = verdict.reason,
-                        packageName = frame.packageName,
-                        actionKind = actionKind,
-                        detail = detail,
-                    ),
-                    timeoutMs = confirmationTimeoutMs,
-                )
+                val sensitiveKeyword = targetElement?.let { safetyGate.matchedSensitiveKeyword(it) }
+                val confirmSummary = when {
+                    sensitiveKeyword != null ->
+                        "即将在「$friendlyAppName」执行高风险操作「$sensitiveKeyword」（$detail），确认继续吗？"
+                    else ->
+                        "即将在「$friendlyAppName」中执行「$detail」，请确认是否允许继续？"
+                }
+                env.highlightConfirmTarget(targetBounds, targetLabel)
+                val decision = try {
+                    env.requestConfirmation(
+                        request = ConfirmationRequest(
+                            title = "请确认在「$friendlyAppName」中的操作",
+                            summary = confirmSummary,
+                            packageName = frame.packageName,
+                            actionKind = actionKind,
+                            detail = detail,
+                            targetBounds = targetBounds,
+                            targetAppName = friendlyAppName,
+                        ),
+                        timeoutMs = confirmationTimeoutMs,
+                    )
+                } finally {
+                    env.highlightConfirmTarget(null, null)
+                }
                 // Always re-verify active run & screen lock after confirmation returns!
                 checkPreconditions(caller, token, requireUnlocked = true, requireA11y = true)?.let {
-                    return HostOpOutcome(ok = false, errorCode = it.errorCode, errorMessage = it.text)
+                    return WriteSafetyResolution.Blocked(
+                        HostOpOutcome(ok = false, errorCode = it.errorCode, errorMessage = it.text),
+                    )
                 }
                 if (decision == ConfirmationDecision.ALLOWED) {
                     // Re-verify live foreground package hasn't switched during the blocking modal.
-                    verifyLiveForegroundUnchanged(frame)?.let { return it }
+                    verifyLiveForegroundUnchanged(frame)?.let {
+                        return WriteSafetyResolution.Blocked(it)
+                    }
                     synchronized(stateLock) {
                         approvedAppsInRun.add(frame.packageName)
                     }
-                    null
+                    WriteSafetyResolution.Proceed
                 } else {
                     val failure = confirmationFailure(decision, detail)!!
-                    HostOpOutcome(
-                        ok = false,
-                        errorCode = failure.errorCode,
-                        errorMessage = failure.text,
-                        frame = frame,
+                    WriteSafetyResolution.Blocked(
+                        HostOpOutcome(
+                            ok = false,
+                            errorCode = failure.errorCode,
+                            errorMessage = failure.text,
+                            frame = frame,
+                        ),
                     )
                 }
             }
@@ -2760,6 +3605,8 @@ class PhoneCore(
 
         if (all.isEmpty()) return output
 
+        env.showThinkingStatus("已收到指令，正在调整…")
+
         val banner = buildString {
             append("[USER_INTERJECTION]\n")
             for (msg in all) {
@@ -2843,6 +3690,7 @@ class PhoneCore(
         private val URI_INTENT_KINDS: Set<String> = setOf(
             "uri",
             "view",
+            "open_url",
             "deep_link",
             "deeplink",
         )
@@ -2885,6 +3733,57 @@ class PhoneCore(
             PhoneErrorCodes.SYSTEM_PAGE_BLOCKED,
             PhoneErrorCodes.SECRET_FIELD_BLOCKED,
             PhoneErrorCodes.SECURE_WINDOW_HANDOFF,
+        )
+
+        private val HANDOFF_OR_BLOCK_ERROR_CODES: Set<String> = setOf(
+            PhoneErrorCodes.DENIED_PACKAGE,
+            PhoneErrorCodes.OWN_APP_BLOCKED,
+            PhoneErrorCodes.SYSTEM_PAGE_BLOCKED,
+            PhoneErrorCodes.SECRET_FIELD_BLOCKED,
+            PhoneErrorCodes.SECURE_WINDOW_HANDOFF,
+            PhoneErrorCodes.HANDOFF_DECLINED,
+            PhoneErrorCodes.CONFIRMATION_DENIED,
+            PhoneErrorCodes.CONFIRMATION_TIMEOUT,
+            PhoneErrorCodes.CONFIRMATION_CANCELLED,
+            PhoneErrorCodes.READONLY_MODE_BLOCKED,
+            PhoneErrorCodes.GUIDE_MODE_REQUIRES_GUIDE_TOOL,
+            PhoneErrorCodes.SCREEN_LOCKED,
+            PhoneErrorCodes.A11Y_DISABLED,
+            PhoneErrorCodes.A11Y_NOT_CONNECTED,
+        )
+
+        private val KNOWN_APP_NAMES: Map<String, String> = mapOf(
+            "com.tencent.mm" to "微信",
+            "com.eg.android.AlipayGphone" to "支付宝",
+            "com.sankuai.meituan" to "美团",
+            "me.ele" to "饿了么",
+            "com.taobao.taobao" to "淘宝",
+            "com.jingdong.app.mall" to "京东",
+            "com.xunmeng.pinduoduo" to "拼多多",
+            "com.ss.android.ugc.aweme" to "抖音",
+            "com.xingin.xhs" to "小红书",
+            "com.sina.weibo" to "微博",
+            "tv.danmaku.bili" to "哔哩哔哩",
+            "com.autonavi.minimap" to "高德地图",
+            "com.baidu.BaiduMap" to "百度地图",
+            "com.google.android.deskclock" to "时钟",
+            "com.android.deskclock" to "时钟",
+            "com.android.settings" to "系统设置",
+            "com.android.chrome" to "Chrome 浏览器",
+            "com.unionpay" to "云闪付",
+            "com.google.android.apps.walletnfcrel" to "Google 钱包",
+            "com.netease.cloudmusic" to "网易云音乐",
+            "com.tencent.qqmusic" to "QQ音乐",
+            "com.tencent.mobileqq" to "QQ",
+            "com.dianping.v1" to "大众点评",
+            "com.sdu.didi.psnger" to "滴滴出行",
+            "com.ctrip.ct" to "携程旅行",
+            "com.MobileTicket" to "铁路12306",
+            "com.icbc" to "中国工商银行",
+            "com.chinamworld.main" to "中国建设银行",
+            "com.chinamworld.bocmbci" to "中国银行",
+            "com.android.bankabc" to "中国农业银行",
+            "cmb.pb" to "招商银行",
         )
     }
 }

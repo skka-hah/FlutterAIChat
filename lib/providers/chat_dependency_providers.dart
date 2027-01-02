@@ -4,6 +4,7 @@ import 'package:ai_chat/providers/composer_draft_providers.dart';
 import 'package:ai_chat/services/file_tools/file_tool_host_adapters.dart';
 import 'package:ai_chat/bootstrap/app_runtime.dart';
 import 'package:ai_chat/bootstrap/bootstrap_startup_probe.dart';
+import 'package:ai_chat/bootstrap/product_composition.dart';
 import 'package:ai_chat/repositories/app_settings_repository.dart';
 import 'package:ai_chat/repositories/chat_recovery_repository.dart';
 import 'package:ai_chat/models/chat/tool_workflow_step.dart';
@@ -449,6 +450,7 @@ final runtimeUserContextServiceProvider = Provider<RuntimeUserContextService>(
       return (await ref.read(databaseProvider).getGroupById(groupId))
           ?.workspaceId;
     },
+    additionalSectionsProvider: ref.watch(productRuntimeContextProvider),
     workspaceBindingService: ref.watch(workspaceBindingServiceProvider),
   ),
 );

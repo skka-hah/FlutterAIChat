@@ -41,6 +41,25 @@ const List<String> labsPhoneToolNames = <String>[
   'phone_guide_clear',
 ];
 
+/// Builds the neutral `# phoneCoPilot` runtime user context section injected
+/// into planner requests when Android Labs Phone Control is enabled.
+String buildLabsPhoneRuntimeContextSection(LabsPhoneStatus status) {
+  final modeRule = switch (status.mode) {
+    LabsPhoneMode.guide =>
+      'Mode rule (guide): You MUST use `phone_guide` for user-facing UI actions instead of directly calling `phone_tap`, `phone_type`, `phone_scroll`, or `phone_run`. The user will tap the highlighted target, tap "帮我点" to delegate one step, or switch to `auto`.',
+    LabsPhoneMode.guideReadonly =>
+      'Mode rule (guide_readonly): Strictly read-only observation and visual guidance ONLY (`phone_screen`, `phone_apps`, `phone_guide`, `phone_guide_clear`). All input injection (`phone_tap`, `phone_type`, `phone_scroll`, `phone_key`, `phone_collect`, `phone_intent`, mutating `phone_run`) is hard-blocked.',
+    LabsPhoneMode.auto =>
+      'Mode rule (auto): Execute directly using `phone_run`, `phone_tap`, `phone_type`, `phone_scroll`, etc. Use `phone_handoff` or `phone_guide` on high-risk, payment, login, CAPTCHA, or secret screens.',
+  };
+  final voiceStatus = status.ttsEnabled ? 'enabled (offline TTS)' : 'disabled';
+  return '# phoneCoPilot\n'
+      'Active mode: ${status.mode.toWire()}\n'
+      '$modeRule\n'
+      'Guide style: ${status.guideStyle.toWire()}\n'
+      'Voice guidance (TTS): $voiceStatus';
+}
+
 /// Builds all 13 fixed Labs Phone Control [ToolHandler] instances bound to one run.
 List<ToolHandler> buildLabsPhoneToolHandlers({
   required LabsPhoneChannel channel,
@@ -114,7 +133,13 @@ class LabsPhoneToolHandler extends ToolHandler {
     unawaited(_ownerCancellation.then((_) {
       if (settled) return;
       settled = true;
-      unawaited(_channel.endRun(sessionId: _sessionId, runId: _runId));
+      unawaited(
+        _channel.endRun(
+          sessionId: _sessionId,
+          runId: _runId,
+          cancelled: true,
+        ),
+      );
       if (!race.isCompleted) {
         race.complete(null);
       }
@@ -209,6 +234,7 @@ String _buildSuccessSummary(
     response.data['appName'],
     response.data['appLabel'],
     args['app'],
+    args['package'],
     args['url'],
     response.foregroundPackage,
   ]);
@@ -243,7 +269,7 @@ String _buildSuccessSummary(
     case 'phone_type':
       return '已输入文本';
     case 'phone_scroll':
-      final direction = switch (args['direction']?.toString()) {
+      final direction = switch ((args['direction'] ?? args['dir'])?.toString()) {
         'up' => '向上',
         'down' => '向下',
         'left' => '向左',
@@ -280,17 +306,56 @@ String _buildSuccessSummary(
     case 'phone_handoff':
       return response.data['resumed'] == true ? '人工接管已恢复' : '等待人工接管';
     case 'phone_guide':
-      if (response.data['userCompleted'] == true ||
-          response.data['autoStepped'] == true) {
-        return '用户已完成指引步骤';
-      }
-      final stepLabel = _trimmedString(args['step_label']);
-      return stepLabel == null ? '已展示屏幕指引' : '已展示指引 · $stepLabel';
+      return _buildGuideSuccessSummary(args, response);
     case 'phone_guide_clear':
       return '已清除屏幕指引';
     default:
       return '已完成手机操控';
   }
+}
+
+String _buildGuideSuccessSummary(
+  Map<String, dynamic> args,
+  LabsPhoneToolResponse response,
+) {
+  final data = response.data;
+  final status = _trimmedString(data['guideStatus'])?.toUpperCase();
+  final stepLabel = _trimmedString(args['step_label']);
+
+  if (status == 'USER_ACTED' || data['userCompleted'] == true) {
+    return stepLabel == null ? '用户已完成指引步骤' : '用户已完成指引 · $stepLabel';
+  }
+  if (status == 'TARGET_REVEALED' || data['targetRevealed'] == true) {
+    final matched = _trimmedString(data['matchedElementText']);
+    return matched == null ? '已滑出目标元素' : '已滑出目标 · $matched';
+  }
+  if (status == 'DELEGATE_STEP' ||
+      data['autoStepped'] == true ||
+      data['delegated'] == true) {
+    if (data['delegated'] == true || data['autoStepped'] == true) {
+      return '已代点指引步骤';
+    }
+    return '用户请求代办此步';
+  }
+  if (status == 'SWITCH_TO_AUTO' || data['switchedToAuto'] == true) {
+    return '已切换为全自动模式';
+  }
+  if (status == 'SWITCH_TO_GUIDE' || data['switchedToGuide'] == true) {
+    return '已切换为操作领航模式';
+  }
+  if (status == 'NEED_CLARIFICATION') {
+    return '用户请求补充说明';
+  }
+  if (status == 'TIMEOUT' || data['timeout'] == true) {
+    return '等待用户操作超时';
+  }
+  final interjection = _trimmedString(data['interjection']);
+  final interjections = data['interjections'];
+  if (interjection != null ||
+      (interjections is List && interjections.isNotEmpty)) {
+    return '收到用户插话，调整指引';
+  }
+  return stepLabel == null ? '已展示屏幕指引' : '已展示指引 · $stepLabel';
 }
 
 String _buildFailureSummary(
@@ -390,6 +455,75 @@ int? _parseInt(Object? value) {
 bool? _parseBool(Object? value) {
   if (value is bool) return value;
   return null;
+}
+
+num? _parseFiniteNum(Object? value) {
+  if (value is int) return value;
+  if (value is double && value.isFinite) return value;
+  return null;
+}
+
+/// Normalizes a 2D point from canonical `[x, y]` or defensive `{x, y}` map.
+List<num>? _normalizePoint(Object? raw) {
+  if (raw is List) {
+    if (raw.length != 2) return null;
+    final x = _parseFiniteNum(raw[0]);
+    final y = _parseFiniteNum(raw[1]);
+    if (x == null || y == null) return null;
+    return <num>[x, y];
+  }
+  if (raw is Map) {
+    final map = normalizeStringKeyMap(raw);
+    final x = _parseFiniteNum(map['x']);
+    final y = _parseFiniteNum(map['y']);
+    if (x == null || y == null) return null;
+    return <num>[x, y];
+  }
+  return null;
+}
+
+/// Normalizes rectangle bounds from canonical `[l, t, r, b]` or defensive
+/// `{left, top, right, bottom}` / `{x, y, width, height}` maps.
+List<num>? _normalizeBounds(Object? raw) {
+  if (raw is List) {
+    if (raw.length != 4) return null;
+    final l = _parseFiniteNum(raw[0]);
+    final t = _parseFiniteNum(raw[1]);
+    final r = _parseFiniteNum(raw[2]);
+    final b = _parseFiniteNum(raw[3]);
+    if (l == null || t == null || r == null || b == null) return null;
+    return <num>[l, t, r, b];
+  }
+  if (raw is Map) {
+    final map = normalizeStringKeyMap(raw);
+    final l = _parseFiniteNum(map['left']);
+    final t = _parseFiniteNum(map['top']);
+    final r = _parseFiniteNum(map['right']);
+    final b = _parseFiniteNum(map['bottom']);
+    if (l != null && t != null && r != null && b != null) {
+      return <num>[l, t, r, b];
+    }
+    final x = _parseFiniteNum(map['x']);
+    final y = _parseFiniteNum(map['y']);
+    final w = _parseFiniteNum(map['width']);
+    final h = _parseFiniteNum(map['height']);
+    if (x != null && y != null && w != null && h != null) {
+      return <num>[x, y, x + w, y + h];
+    }
+  }
+  return null;
+}
+
+/// Normalizes a polyline point list from `[[x, y], ...]` or `[{x, y}, ...]`.
+List<List<num>>? _normalizePoints(Object? raw) {
+  if (raw is! List || raw.length < 2) return null;
+  final out = <List<num>>[];
+  for (final item in raw) {
+    final pt = _normalizePoint(item);
+    if (pt == null) return null;
+    out.add(pt);
+  }
+  return out;
 }
 
 const List<String> _scrollDirections = <String>['up', 'down', 'left', 'right'];
@@ -521,6 +655,10 @@ final List<_PhoneToolSpec> _phoneToolSpecs = <_PhoneToolSpec>[
             description:
                 'App display name or exact Android package name (e.g. 美团 or com.sankuai.meituan). Mutually exclusive with url.',
           ),
+          'package': ToolArgumentProperty.string(
+            description:
+                'Optional exact Android package name alias for app. Mutually exclusive with url.',
+          ),
           'url': ToolArgumentProperty.string(
             description:
                 'URL or deep link to open (e.g. https://... or scheme://...). Mutually exclusive with app.',
@@ -530,20 +668,26 @@ final List<_PhoneToolSpec> _phoneToolSpecs = <_PhoneToolSpec>[
       ),
     ),
     normalize: (raw) {
-      final app = _trimmedString(raw['app']) ??
-          _trimmedString(raw['packageName']) ??
-          _trimmedString(raw['package']);
+      final app = _trimmedString(raw['app']);
+      final pkg = _trimmedString(raw['package']);
+      final pkgName = _trimmedString(raw['packageName']);
       final url = _trimmedString(raw['url']) ?? _trimmedString(raw['uri']);
-      if ((app == null) == (url == null)) {
+      final hasApp = app != null || pkg != null || pkgName != null;
+      if (hasApp == (url != null)) {
         return ToolArgumentResolution.invalid(
           errorCode: 'invalid_open_target',
           errorSummary: 'phone_open 需要提供 app 或 url 中的恰好一项',
           errorContextText:
-              'phone_open requires exactly one of app or url.',
+              'phone_open requires exactly one of app/package or url.',
         );
       }
       return ToolArgumentResolution.valid({
-        if (app != null) 'app': app,
+        if (app != null)
+          'app': app
+        else if (pkg != null)
+          'package': pkg
+        else if (pkgName != null)
+          'app': pkgName,
         if (url != null) 'url': url,
       });
     },
@@ -570,11 +714,19 @@ final List<_PhoneToolSpec> _phoneToolSpecs = <_PhoneToolSpec>[
       argumentSchema: ToolArgumentSchema(
         properties: {
           'kind': ToolArgumentProperty.string(
-            description: 'Intent kind identifier (e.g. view, map, dial, sms, share, alarm, timer).',
+            description:
+                'Intent kind identifier (e.g. open_url, view, map, dial, sms, share, alarm, timer).',
           ),
           'args': ToolArgumentProperty(
             type: 'object',
-            description: 'Intent-specific key/value parameters (e.g. uri, packageName, query, text).',
+            description:
+                'Intent-specific key/value parameters (e.g. uri, packageName, query, text).',
+            additionalProperties: true,
+          ),
+          'params': ToolArgumentProperty(
+            type: 'object',
+            description:
+                'Intent-specific key/value parameters (alias for args, e.g. url).',
             additionalProperties: true,
           ),
         },
@@ -599,9 +751,18 @@ final List<_PhoneToolSpec> _phoneToolSpecs = <_PhoneToolSpec>[
           errorContextText: 'phone_intent args must be an object map.',
         );
       }
+      final rawParams = raw['params'];
+      if (rawParams != null && rawParams is! Map) {
+        return ToolArgumentResolution.invalid(
+          errorCode: 'invalid_intent_args',
+          errorSummary: 'params 必须是对象',
+          errorContextText: 'phone_intent params must be an object map.',
+        );
+      }
       return ToolArgumentResolution.valid({
         'kind': kind,
         if (rawArgs is Map) 'args': normalizeStringKeyMap(rawArgs),
+        if (rawParams is Map) 'params': normalizeStringKeyMap(rawParams),
       });
     },
   ),
@@ -626,6 +787,11 @@ final List<_PhoneToolSpec> _phoneToolSpecs = <_PhoneToolSpec>[
       requiresConfirmation: false,
       argumentSchema: ToolArgumentSchema(
         properties: {
+          'full': ToolArgumentProperty(
+            type: 'boolean',
+            description:
+                'When true, capture full element details instead of compact diff/summary.',
+          ),
           'ocr': ToolArgumentProperty(
             type: 'boolean',
             description:
@@ -657,6 +823,17 @@ final List<_PhoneToolSpec> _phoneToolSpecs = <_PhoneToolSpec>[
     ),
     normalize: (raw) {
       final normalized = <String, dynamic>{};
+      if (raw['full'] != null) {
+        final full = _parseBool(raw['full']);
+        if (full == null) {
+          return ToolArgumentResolution.invalid(
+            errorCode: 'invalid_full',
+            errorSummary: 'full 必须是布尔值',
+            errorContextText: 'full must be a boolean.',
+          );
+        }
+        normalized['full'] = full;
+      }
       final rawOcr = raw['ocr'] ?? raw['includeOcr'];
       if (rawOcr != null) {
         final ocr = _parseBool(rawOcr);
@@ -769,7 +946,7 @@ final List<_PhoneToolSpec> _phoneToolSpecs = <_PhoneToolSpec>[
       final rawOn = raw['on'];
       final fallbackText = _trimmedString(raw['text']);
 
-      final hasScreenIdTarget = screen != null && id != null;
+      final hasIdTarget = id != null;
       final hasCoordTarget = screen != null && x != null && y != null;
       final hasOnTarget = rawOn is Map && rawOn.isNotEmpty;
 
@@ -780,23 +957,23 @@ final List<_PhoneToolSpec> _phoneToolSpecs = <_PhoneToolSpec>[
           errorContextText: 'phone_tap on selector must be an object.',
         );
       }
-      if (!hasScreenIdTarget &&
+      if (!hasIdTarget &&
           !hasCoordTarget &&
           !hasOnTarget &&
           fallbackText == null) {
         return ToolArgumentResolution.invalid(
           errorCode: 'missing_tap_target',
-          errorSummary: 'phone_tap 需要提供 {screen, id}、{screen, x, y} 或 on 选择器',
+          errorSummary: 'phone_tap 需要提供 id、{screen, id}、{screen, x, y} 或 on 选择器',
           errorContextText:
-              'phone_tap requires {screen, id}, {screen, x, y}, or {on}.',
+              'phone_tap requires id, {screen, id}, {screen, x, y}, or {on}.',
         );
       }
 
       final normalized = <String, dynamic>{};
       if (hasOnTarget) {
         normalized['on'] = normalizeStringKeyMap(rawOn);
-      } else if (hasScreenIdTarget) {
-        normalized['screen'] = screen;
+      } else if (hasIdTarget) {
+        if (screen != null) normalized['screen'] = screen;
         normalized['id'] = id;
       } else if (hasCoordTarget) {
         normalized['screen'] = screen;
@@ -852,6 +1029,10 @@ final List<_PhoneToolSpec> _phoneToolSpecs = <_PhoneToolSpec>[
             description: 'Optional numeric input element ID on the referenced screen.',
           ),
           'on': _selectorSchema,
+          'clear': ToolArgumentProperty(
+            type: 'boolean',
+            description: 'Whether to clear existing text before typing.',
+          ),
           'submit': ToolArgumentProperty(
             type: 'boolean',
             description: 'Whether to trigger IME search/enter action after typing.',
@@ -881,19 +1062,31 @@ final List<_PhoneToolSpec> _phoneToolSpecs = <_PhoneToolSpec>[
           errorContextText: 'phone_type on selector must be an object.',
         );
       }
-      if ((screen != null) != (id != null)) {
+      if (screen != null && id == null) {
         return ToolArgumentResolution.invalid(
           errorCode: 'incomplete_screen_target',
-          errorSummary: '按编号定位输入目标时必须同时提供 screen 和 id',
+          errorSummary: '按屏幕票据定位输入目标时必须提供 id',
           errorContextText:
-              'phone_type requires both screen and integer id when targeting by screen reference.',
+              'phone_type requires integer id when targeting by screen reference.',
         );
       }
       final normalized = <String, dynamic>{
         'text': rawText,
         if (rawOn is Map && rawOn.isNotEmpty) 'on': normalizeStringKeyMap(rawOn),
-        if (screen != null && id != null) ...{'screen': screen, 'id': id},
+        if (screen != null) 'screen': screen,
+        if (id != null) 'id': id,
       };
+      if (raw['clear'] != null) {
+        final clear = _parseBool(raw['clear']);
+        if (clear == null) {
+          return ToolArgumentResolution.invalid(
+            errorCode: 'invalid_clear',
+            errorSummary: 'clear 必须是布尔值',
+            errorContextText: 'clear must be a boolean.',
+          );
+        }
+        normalized['clear'] = clear;
+      }
       if (raw['submit'] != null) {
         final submit = _parseBool(raw['submit']);
         if (submit == null) {
@@ -933,6 +1126,14 @@ final List<_PhoneToolSpec> _phoneToolSpecs = <_PhoneToolSpec>[
                 'Scroll direction: down reveals lower content, up reveals upper content, left/right scrolls horizontally.',
             enumValues: _scrollDirections,
           ),
+          'dir': ToolArgumentProperty.string(
+            description: 'Alias for direction.',
+            enumValues: _scrollDirections,
+          ),
+          'amount': ToolArgumentProperty(
+            type: 'number',
+            description: 'Optional relative scroll distance fraction (0.1-1.0).',
+          ),
           'screen': ToolArgumentProperty.string(
             description: 'Optional screen ticket ID when targeting a container by id.',
           ),
@@ -941,11 +1142,11 @@ final List<_PhoneToolSpec> _phoneToolSpecs = <_PhoneToolSpec>[
           ),
           'on': _selectorSchema,
         },
-        required: ['direction'],
         additionalProperties: false,
       ),
     ),
     normalize: (raw) {
+      final hasDirectionKey = raw['direction'] != null;
       final direction =
           (_trimmedString(raw['direction']) ?? _trimmedString(raw['dir']))
               ?.toLowerCase();
@@ -968,19 +1169,32 @@ final List<_PhoneToolSpec> _phoneToolSpecs = <_PhoneToolSpec>[
           errorContextText: 'phone_scroll on selector must be an object.',
         );
       }
-      if ((screen != null) != (id != null)) {
+      if (screen != null && id == null) {
         return ToolArgumentResolution.invalid(
           errorCode: 'incomplete_screen_target',
-          errorSummary: '按编号定位滚动容器时必须同时提供 screen 和 id',
+          errorSummary: '按屏幕票据定位滚动容器时必须提供 id',
           errorContextText:
-              'phone_scroll requires both screen and integer id when targeting by screen reference.',
+              'phone_scroll requires integer id when targeting by screen reference.',
         );
       }
-      return ToolArgumentResolution.valid({
-        'direction': direction,
+      final normalized = <String, dynamic>{
+        hasDirectionKey ? 'direction' : 'dir': direction,
         if (rawOn is Map && rawOn.isNotEmpty) 'on': normalizeStringKeyMap(rawOn),
-        if (screen != null && id != null) ...{'screen': screen, 'id': id},
-      });
+        if (screen != null) 'screen': screen,
+        if (id != null) 'id': id,
+      };
+      if (raw['amount'] != null) {
+        final amount = _parseFiniteNum(raw['amount']);
+        if (amount == null || amount <= 0) {
+          return ToolArgumentResolution.invalid(
+            errorCode: 'invalid_amount',
+            errorSummary: 'amount 必须是正数',
+            errorContextText: 'phone_scroll amount must be a positive number.',
+          );
+        }
+        normalized['amount'] = amount;
+      }
+      return ToolArgumentResolution.valid(normalized);
     },
   ),
   _PhoneToolSpec(
@@ -1055,6 +1269,13 @@ final List<_PhoneToolSpec> _phoneToolSpecs = <_PhoneToolSpec>[
             description: 'Scroll direction while collecting (default down).',
             enumValues: _scrollDirections,
           ),
+          'dir': ToolArgumentProperty.string(
+            description: 'Alias for direction.',
+            enumValues: _scrollDirections,
+          ),
+          'stop_on_text': ToolArgumentProperty.string(
+            description: 'Optional visible text that stops collection early.',
+          ),
           'until': ToolArgumentProperty(
             type: 'object',
             description:
@@ -1090,6 +1311,7 @@ final List<_PhoneToolSpec> _phoneToolSpecs = <_PhoneToolSpec>[
         }
         normalized['max_pages'] = maxPages;
       }
+      final hasDirectionKey = raw['direction'] != null;
       final rawDir = raw['direction'] ?? raw['dir'];
       if (rawDir != null) {
         final direction = _trimmedString(rawDir)?.toLowerCase();
@@ -1101,7 +1323,12 @@ final List<_PhoneToolSpec> _phoneToolSpecs = <_PhoneToolSpec>[
                 'direction must be one of: up, down, left, right.',
           );
         }
-        normalized['direction'] = direction;
+        normalized[hasDirectionKey ? 'direction' : 'dir'] = direction;
+      }
+      final stopOnText =
+          _trimmedString(raw['stop_on_text'] ?? raw['stopOnText']);
+      if (stopOnText != null) {
+        normalized['stop_on_text'] = stopOnText;
       }
       final rawUntil = raw['until'];
       if (rawUntil != null) {
@@ -1191,9 +1418,11 @@ final List<_PhoneToolSpec> _phoneToolSpecs = <_PhoneToolSpec>[
                 _trimmedString(stepMap['type']) ??
                 _trimmedString(stepMap['op']))
             ?.toLowerCase();
+        final doAction = _trimmedString(stepMap['do'])?.toLowerCase();
+        final resolvedAction = explicitAction ?? doAction;
         final hasShorthand =
             allowedActions.any((key) => stepMap.containsKey(key));
-        if (explicitAction != null && !allowedActions.contains(explicitAction)) {
+        if (resolvedAction != null && !allowedActions.contains(resolvedAction)) {
           return ToolArgumentResolution.invalid(
             errorCode: 'invalid_step_action',
             errorSummary: '第 ${i + 1} 步包含不支持的动作',
@@ -1201,19 +1430,21 @@ final List<_PhoneToolSpec> _phoneToolSpecs = <_PhoneToolSpec>[
                 'Step ${i + 1} action must be one of: ${allowedActions.join(', ')}.',
           );
         }
-        if (explicitAction == null && !hasShorthand) {
+        if (resolvedAction == null && !hasShorthand) {
           return ToolArgumentResolution.invalid(
             errorCode: 'invalid_step_action',
             errorSummary: '第 ${i + 1} 步缺少动作类型',
             errorContextText:
-                'Step ${i + 1} must specify action or a valid shorthand key.',
+                'Step ${i + 1} must specify action/do or a valid shorthand key.',
           );
         }
-        normalizedSteps.add(
-          explicitAction != null
-              ? {...stepMap, 'action': explicitAction}
-              : stepMap,
-        );
+        if (explicitAction != null) {
+          normalizedSteps.add({...stepMap, 'action': explicitAction});
+        } else if (doAction != null) {
+          normalizedSteps.add({...stepMap, 'do': doAction});
+        } else {
+          normalizedSteps.add(stepMap);
+        }
       }
       return ToolArgumentResolution.valid({'steps': normalizedSteps});
     },
@@ -1296,6 +1527,10 @@ final List<_PhoneToolSpec> _phoneToolSpecs = <_PhoneToolSpec>[
           'id': ToolArgumentProperty.integer(
             description: 'Numeric element ID on the referenced screen.',
           ),
+          'target_id': ToolArgumentProperty.integer(
+            description:
+                'Optional target element ID from the latest screen snapshot.',
+          ),
           'on': _selectorSchema,
           'style': ToolArgumentProperty.string(
             description:
@@ -1312,7 +1547,7 @@ final List<_PhoneToolSpec> _phoneToolSpecs = <_PhoneToolSpec>[
           ),
           'step_label': ToolArgumentProperty.string(
             description:
-                'Optional compact step badge such as "第 2/4 步" or "Step 2".',
+                'Optional compact step badge such as "第 2/4 步" or "1/3".',
           ),
           'scroll_hint': ToolArgumentProperty.string(
             description:
@@ -1339,7 +1574,7 @@ final List<_PhoneToolSpec> _phoneToolSpecs = <_PhoneToolSpec>[
           'annotations': ToolArgumentProperty(
             type: 'array',
             description:
-                'Optional list of freeform Skydive-style annotation marks (rect, circle, arrow, polyline, label, swipe) anchored by element_id or coordinates.',
+                'Optional list of freeform annotation marks (rect, circle, arrow, polyline, label, swipe) anchored by element_id or normalized 0..1000 list coordinates.',
             minItems: 1,
             maxItems: 24,
             items: ToolArgumentProperty(
@@ -1355,38 +1590,96 @@ final List<_PhoneToolSpec> _phoneToolSpecs = <_PhoneToolSpec>[
                       'Optional element ID from the referenced screen ticket.',
                 ),
                 'bounds': ToolArgumentProperty(
-                  type: 'object',
+                  type: 'array',
                   description:
-                      'Optional rectangle bounds ({left, top, right, bottom} or {x, y, width, height}).',
-                  additionalProperties: true,
+                      'Normalized rectangle bounds [left, top, right, bottom] in 0..1000 screen space.',
+                  minItems: 4,
+                  maxItems: 4,
+                  items: ToolArgumentProperty(
+                    type: 'number',
+                    description: 'Coordinate in 0..1000 screen space.',
+                  ),
                 ),
                 'from': ToolArgumentProperty(
-                  type: 'object',
-                  description: 'Start point {x, y} for arrow or swipe marks.',
-                  additionalProperties: true,
+                  type: 'array',
+                  description:
+                      'Start point [x, y] in 0..1000 screen space for arrow or swipe marks.',
+                  minItems: 2,
+                  maxItems: 2,
+                  items: ToolArgumentProperty(
+                    type: 'number',
+                    description: 'Coordinate in 0..1000 screen space.',
+                  ),
                 ),
                 'to': ToolArgumentProperty(
-                  type: 'object',
-                  description: 'End point {x, y} for arrow or swipe marks.',
-                  additionalProperties: true,
+                  type: 'array',
+                  description:
+                      'End point [x, y] in 0..1000 screen space for arrow or swipe marks.',
+                  minItems: 2,
+                  maxItems: 2,
+                  items: ToolArgumentProperty(
+                    type: 'number',
+                    description: 'Coordinate in 0..1000 screen space.',
+                  ),
                 ),
                 'points': ToolArgumentProperty(
                   type: 'array',
-                  description: 'Ordered {x, y} vertices for polyline marks.',
+                  description:
+                      'Ordered [[x, y], ...] vertices in 0..1000 screen space for polyline marks.',
+                  minItems: 2,
                   items: ToolArgumentProperty(
-                    type: 'object',
-                    description: 'Point {x, y}.',
-                    additionalProperties: true,
+                    type: 'array',
+                    description: 'Point [x, y] in 0..1000 screen space.',
+                    minItems: 2,
+                    maxItems: 2,
+                    items: ToolArgumentProperty(
+                      type: 'number',
+                      description: 'Coordinate in 0..1000 screen space.',
+                    ),
                   ),
                 ),
+                'closed': ToolArgumentProperty(
+                  type: 'boolean',
+                  description:
+                      'Whether a polyline connects its last vertex back to the first.',
+                ),
                 'center': ToolArgumentProperty(
-                  type: 'object',
-                  description: 'Center point {x, y} for circle or label marks.',
-                  additionalProperties: true,
+                  type: 'array',
+                  description:
+                      'Center point [x, y] in 0..1000 screen space for circle marks.',
+                  minItems: 2,
+                  maxItems: 2,
+                  items: ToolArgumentProperty(
+                    type: 'number',
+                    description: 'Coordinate in 0..1000 screen space.',
+                  ),
+                ),
+                'anchor': ToolArgumentProperty(
+                  type: 'array',
+                  description:
+                      'Anchor point [x, y] in 0..1000 screen space for label marks.',
+                  minItems: 2,
+                  maxItems: 2,
+                  items: ToolArgumentProperty(
+                    type: 'number',
+                    description: 'Coordinate in 0..1000 screen space.',
+                  ),
                 ),
                 'radius': ToolArgumentProperty(
                   type: 'number',
-                  description: 'Radius for circle marks.',
+                  description: 'Radius in 0..1000 space for circle marks.',
+                ),
+                'direction': ToolArgumentProperty.string(
+                  description: 'Scroll/swipe direction for swipe marks.',
+                  enumValues: _scrollDirections,
+                ),
+                'scroll_target_keywords': ToolArgumentProperty(
+                  type: 'array',
+                  description:
+                      'Optional visible keywords watched by Local Scroll Hunter during a swipe mark.',
+                  items: ToolArgumentProperty.string(
+                    description: 'Visible keyword to match on screen.',
+                  ),
                 ),
                 'text': ToolArgumentProperty.string(
                   description: 'Primary callout or label text.',
@@ -1442,6 +1735,19 @@ final List<_PhoneToolSpec> _phoneToolSpecs = <_PhoneToolSpec>[
       }
       if (screen != null) normalized['screen'] = screen;
       if (id != null) normalized['id'] = id;
+
+      final rawTargetId = raw['target_id'] ?? raw['targetId'];
+      if (rawTargetId != null) {
+        final targetId = _parseInt(rawTargetId);
+        if (targetId == null) {
+          return ToolArgumentResolution.invalid(
+            errorCode: 'invalid_target_id',
+            errorSummary: 'target_id 必须是整数',
+            errorContextText: 'phone_guide target_id must be an integer.',
+          );
+        }
+        normalized['target_id'] = targetId;
+      }
 
       final rawOn = raw['on'];
       if (rawOn != null) {
@@ -1577,35 +1883,110 @@ final List<_PhoneToolSpec> _phoneToolSpecs = <_PhoneToolSpec>[
           final elementId = _parseInt(map['element_id'] ?? map['elementId']);
           if (elementId != null) out['element_id'] = elementId;
 
-          for (final objKey in const ['bounds', 'from', 'to', 'center']) {
-            final value = map[objKey];
+          if (map['bounds'] != null) {
+            final bounds = _normalizeBounds(map['bounds']);
+            if (bounds == null) {
+              return ToolArgumentResolution.invalid(
+                errorCode: 'invalid_annotation_geometry',
+                errorSummary: '第 ${i + 1} 条标注的 bounds 必须是 [l, t, r, b] 数组',
+                errorContextText:
+                    'Annotation ${i + 1} bounds must be [left, top, right, bottom].',
+              );
+            }
+            out['bounds'] = bounds;
+          }
+
+          for (final pointKey in const ['from', 'to', 'center']) {
+            final value = map[pointKey];
             if (value != null) {
-              if (value is! Map) {
+              final pt = _normalizePoint(value);
+              if (pt == null) {
                 return ToolArgumentResolution.invalid(
                   errorCode: 'invalid_annotation_geometry',
-                  errorSummary: '第 ${i + 1} 条标注的 $objKey 必须是对象',
+                  errorSummary: '第 ${i + 1} 条标注的 $pointKey 必须是 [x, y] 坐标',
                   errorContextText:
-                      'Annotation ${i + 1} $objKey must be an object.',
+                      'Annotation ${i + 1} $pointKey must be [x, y].',
                 );
               }
-              out[objKey] = normalizeStringKeyMap(value);
+              out[pointKey] = pt;
             }
           }
 
-          final points = map['points'];
-          if (points != null) {
-            if (points is! List || points.isEmpty) {
+          final rawAnchor = map['anchor'] ?? map['at'] ?? map['point'];
+          if (rawAnchor != null) {
+            final anchor = _normalizePoint(rawAnchor);
+            if (anchor == null) {
               return ToolArgumentResolution.invalid(
-                errorCode: 'invalid_annotation_points',
-                errorSummary: '第 ${i + 1} 条标注的 points 必须是非空点列',
+                errorCode: 'invalid_annotation_geometry',
+                errorSummary: '第 ${i + 1} 条标注的 anchor 必须是 [x, y] 坐标',
                 errorContextText:
-                    'Annotation ${i + 1} points must be a non-empty array.',
+                    'Annotation ${i + 1} anchor must be [x, y].',
               );
             }
-            out['points'] = points
-                .whereType<Map>()
-                .map((p) => normalizeStringKeyMap(p))
-                .toList(growable: false);
+            out['anchor'] = anchor;
+          }
+
+          if (map['points'] != null) {
+            final pts = _normalizePoints(map['points']);
+            if (pts == null) {
+              return ToolArgumentResolution.invalid(
+                errorCode: 'invalid_annotation_points',
+                errorSummary: '第 ${i + 1} 条标注的 points 必须包含至少 2 个 [x, y] 坐标点',
+                errorContextText:
+                    'Annotation ${i + 1} points must be an array of at least 2 [x, y] points.',
+              );
+            }
+            out['points'] = pts;
+          }
+
+          if (map['closed'] != null) {
+            final closed = _parseBool(map['closed']);
+            if (closed == null) {
+              return ToolArgumentResolution.invalid(
+                errorCode: 'invalid_annotation_closed',
+                errorSummary: '第 ${i + 1} 条标注的 closed 必须是布尔值',
+                errorContextText:
+                    'Annotation ${i + 1} closed must be a boolean.',
+              );
+            }
+            out['closed'] = closed;
+          }
+
+          final rawDir = map['direction'] ?? map['dir'];
+          if (rawDir != null) {
+            final dir = _trimmedString(rawDir)?.toLowerCase();
+            if (dir == null || !_scrollDirections.contains(dir)) {
+              return ToolArgumentResolution.invalid(
+                errorCode: 'invalid_annotation_direction',
+                errorSummary: '第 ${i + 1} 条标注的 direction 必须是 up、down、left 或 right',
+                errorContextText:
+                    'Annotation ${i + 1} direction must be one of: up, down, left, right.',
+              );
+            }
+            out['direction'] = dir;
+          }
+
+          final rawAnnKeywords =
+              map['scroll_target_keywords'] ?? map['scrollTargetKeywords'];
+          if (rawAnnKeywords != null) {
+            if (rawAnnKeywords is! List) {
+              return ToolArgumentResolution.invalid(
+                errorCode: 'invalid_annotation_keywords',
+                errorSummary: '第 ${i + 1} 条标注的 scroll_target_keywords 必须是字符串列表',
+                errorContextText:
+                    'Annotation ${i + 1} scroll_target_keywords must be an array of strings.',
+              );
+            }
+            final keywords = <String>[];
+            for (final kw in rawAnnKeywords) {
+              final text = _trimmedString(kw);
+              if (text != null && !keywords.contains(text)) {
+                keywords.add(text);
+              }
+            }
+            if (keywords.isNotEmpty) {
+              out['scroll_target_keywords'] = keywords;
+            }
           }
 
           final radius = map['radius'];
@@ -1699,6 +2080,7 @@ final List<_PhoneToolSpec> _phoneToolSpecs = <_PhoneToolSpec>[
       }
 
       final hasContent = (screen != null && id != null) ||
+          normalized.containsKey('target_id') ||
           normalized.containsKey('on') ||
           normalized.containsKey('annotations') ||
           normalized.containsKey('instruction') ||
@@ -1707,9 +2089,9 @@ final List<_PhoneToolSpec> _phoneToolSpecs = <_PhoneToolSpec>[
         return ToolArgumentResolution.invalid(
           errorCode: 'missing_guide_content',
           errorSummary:
-              'phone_guide 至少需要提供 {screen, id}、on、annotations、instruction 或 scroll_hint 之一',
+              'phone_guide 至少需要提供 {screen, id}、target_id、on、annotations、instruction 或 scroll_hint 之一',
           errorContextText:
-              'phone_guide requires at least one of {screen, id}, on, annotations, instruction, or scroll_hint.',
+              'phone_guide requires at least one of {screen, id}, target_id, on, annotations, instruction, or scroll_hint.',
         );
       }
 

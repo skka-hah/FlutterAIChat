@@ -188,6 +188,20 @@ internal class FakePhoneEnv(
     val islandUpdates = mutableListOf<String>()
     val pendingInterjections = ArrayDeque<String>()
 
+    data class ActionIndicatorEvent(
+        val x: Int,
+        val y: Int,
+        val endX: Int? = null,
+        val endY: Int? = null,
+        val label: String? = null,
+    )
+
+    val actionIndicators = mutableListOf<ActionIndicatorEvent>()
+    val thinkingStatuses = mutableListOf<String>()
+    val runCompletions = mutableListOf<PhoneRunCompletion>()
+    val confirmHighlights = mutableListOf<Pair<RectBounds?, String?>>()
+    val appDisplayNames = mutableMapOf<String, String>()
+
     override fun isEnabled(): Boolean = enabled
     override fun policies(): PhonePolicies = currentPolicies
     override fun isScreenLocked(): Boolean = screenLocked
@@ -204,6 +218,30 @@ internal class FakePhoneEnv(
 
     override fun clearGuideOverlay() {
         clearGuideOverlayCount += 1
+    }
+
+    override fun showAiActionIndicator(
+        x: Int,
+        y: Int,
+        endX: Int?,
+        endY: Int?,
+        label: String?,
+    ) {
+        actionIndicators.add(ActionIndicatorEvent(x, y, endX, endY, label))
+    }
+
+    override fun showThinkingStatus(statusText: String) {
+        thinkingStatuses.add(statusText)
+    }
+
+    override fun showRunCompletion(completion: PhoneRunCompletion) {
+        runCompletions.add(completion)
+    }
+
+    override fun resolveAppDisplayName(packageName: String): String? = appDisplayNames[packageName]
+
+    override fun highlightConfirmTarget(bounds: RectBounds?, label: String?) {
+        confirmHighlights.add(bounds to label)
     }
 
     override fun requestConfirmation(request: ConfirmationRequest, timeoutMs: Long): ConfirmationDecision {

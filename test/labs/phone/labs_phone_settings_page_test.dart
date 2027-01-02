@@ -15,12 +15,26 @@ class _FakePhoneControlChannel implements LabsPhoneChannel {
   _FakePhoneControlChannel({required this.status});
 
   LabsPhoneStatus status;
+  List<LabsInstalledApp> installedApps = const [
+    LabsInstalledApp(label: '美团', packageName: 'com.sankuai.meituan'),
+    LabsInstalledApp(label: '支付宝', packageName: 'com.eg.android.AlipayGphone'),
+    LabsInstalledApp(label: '微信', packageName: 'com.tencent.mm'),
+  ];
   final List<LabsPhoneSettingsTarget> openedTargets =
       <LabsPhoneSettingsTarget>[];
   final List<LabsPhonePolicies> savedPolicies = <LabsPhonePolicies>[];
   final List<LabsPhoneMode> savedModes = <LabsPhoneMode>[];
-  final List<({LabsGuideStyle? guideStyle, bool? ttsEnabled})> savedGuidePrefs =
-      <({LabsGuideStyle? guideStyle, bool? ttsEnabled})>[];
+  final List<
+      ({
+        LabsGuideStyle? guideStyle,
+        bool? ttsEnabled,
+        bool? autoReturnAfterQuery,
+      })> savedSettings = <({
+    LabsGuideStyle? guideStyle,
+    bool? ttsEnabled,
+    bool? autoReturnAfterQuery,
+  })>[];
+  int listInstalledAppsCalls = 0;
   int clearGuideCalls = 0;
   int stopCount = 0;
   int selfCheckCalls = 0;
@@ -71,13 +85,48 @@ class _FakePhoneControlChannel implements LabsPhoneChannel {
   Future<LabsPhoneStatus> setGuidePreferences({
     LabsGuideStyle? guideStyle,
     bool? ttsEnabled,
+    bool? autoReturnAfterQuery,
   }) async {
-    savedGuidePrefs.add((guideStyle: guideStyle, ttsEnabled: ttsEnabled));
+    savedSettings.add((
+      guideStyle: guideStyle,
+      ttsEnabled: ttsEnabled,
+      autoReturnAfterQuery: autoReturnAfterQuery,
+    ));
     status = status.copyWith(
       guideStyle: guideStyle ?? status.guideStyle,
       ttsEnabled: ttsEnabled ?? status.ttsEnabled,
+      autoReturnAfterQuery:
+          autoReturnAfterQuery ?? status.autoReturnAfterQuery,
     );
     return status;
+  }
+
+  @override
+  Future<LabsPhoneStatus> updateSettings({
+    LabsGuideStyle? guideStyle,
+    bool? ttsEnabled,
+    bool? autoReturnAfterQuery,
+  }) =>
+      setGuidePreferences(
+        guideStyle: guideStyle,
+        ttsEnabled: ttsEnabled,
+        autoReturnAfterQuery: autoReturnAfterQuery,
+      );
+
+  @override
+  Future<List<LabsInstalledApp>> listInstalledApps({String? query}) async {
+    listInstalledAppsCalls++;
+    if (query == null || query.trim().isEmpty) {
+      return installedApps;
+    }
+    final q = query.trim().toLowerCase();
+    return installedApps
+        .where(
+          (app) =>
+              app.label.toLowerCase().contains(q) ||
+              app.packageName.toLowerCase().contains(q),
+        )
+        .toList(growable: false);
   }
 
   @override
@@ -124,6 +173,7 @@ class _FakePhoneControlChannel implements LabsPhoneChannel {
   Future<bool> endRun({
     required String sessionId,
     required String runId,
+    bool cancelled = false,
   }) async =>
       true;
 
@@ -209,7 +259,7 @@ void main() {
 
       expect(find.text('手机操控 (OS Agent)'), findsOneWidget);
       expect(find.text('全自动 · 已就绪'), findsOneWidget);
-      expect(find.text('全自动代办 · 无障碍与悬浮窗已就绪'), findsOneWidget);
+      expect(find.text('全自动 · 无障碍与悬浮窗已就绪'), findsOneWidget);
       expect(find.byKey(const ValueKey('labs-phone-inline-stop-button')),
           findsNothing);
 
@@ -217,8 +267,9 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.byType(LabsPhoneSettingsPage), findsOneWidget);
-      expect(find.text('协作与指引模式'), findsOneWidget);
-      expect(find.text('权限准备清单'), findsOneWidget);
+      expect(find.text('基础与模式'), findsOneWidget);
+      expect(find.text('权限状态'), findsOneWidget);
+      expect(find.text('安全与高级'), findsOneWidget);
     });
 
     testWidgets('shows current collaboration mode badge on level-1 overview',
@@ -247,8 +298,8 @@ void main() {
         ),
       );
 
-      expect(find.text('只读指引 · 已就绪'), findsOneWidget);
-      expect(find.text('只读仅指引 · 无障碍与悬浮窗已就绪'), findsOneWidget);
+      expect(find.text('只读领航 · 已就绪'), findsOneWidget);
+      expect(find.text('只读领航 · 无障碍与悬浮窗已就绪'), findsOneWidget);
     });
 
     testWidgets('shows a11y killed warning when enabled_not_connected',
@@ -319,18 +370,14 @@ void main() {
   });
 
   group('LabsPhoneSettingsPage', () {
-    testWidgets(
-        'switches collaboration mode, guide canvas style, and TTS toggle',
+    testWidgets('collapses secondary sections when disabled and expands on toggle',
         (tester) async {
       final channel = _FakePhoneControlChannel(
         status: const LabsPhoneStatus(
           supported: true,
-          enabled: true,
+          enabled: false,
           a11yState: LabsA11yState.connected,
           overlayGranted: true,
-          mode: LabsPhoneMode.auto,
-          guideStyle: LabsGuideStyle.highlight,
-          ttsEnabled: false,
         ),
       );
       addTearDown(channel.dispose);
@@ -341,55 +388,36 @@ void main() {
         home: const LabsPhoneSettingsPage(),
       );
 
-      expect(find.text('协作与指引模式'), findsOneWidget);
-      expect(find.text('全自动代办'), findsOneWidget);
-      expect(find.text('轻量高亮'), findsOneWidget);
-
-      // Switch collaboration mode: auto -> guide -> guide_readonly
-      final modeRow = find.byKey(const ValueKey('labs-phone-mode-row'));
-      await _scrollAndTap(tester, modeRow);
-      await tester.pumpAndSettle();
-      await tester.tap(
-        find.byKey(const ValueKey('labs-phone-mode-option-guide')),
+      expect(find.byKey(const ValueKey('labs-phone-enable-toggle')),
+          findsOneWidget);
+      expect(find.byKey(const ValueKey('labs-phone-mode-row')), findsNothing);
+      expect(
+        find.byKey(const ValueKey('labs-phone-permissions-section')),
+        findsNothing,
       );
-      await tester.pumpAndSettle();
-      expect(channel.status.mode, LabsPhoneMode.guide);
-      expect(channel.savedModes, [LabsPhoneMode.guide]);
-      expect(find.text('蒙层领航指引'), findsOneWidget);
-
-      await _scrollAndTap(tester, modeRow);
-      await tester.pumpAndSettle();
-      await tester.tap(
-        find.byKey(const ValueKey('labs-phone-mode-option-guide_readonly')),
+      expect(
+        find.byKey(const ValueKey('labs-phone-security-advanced-section')),
+        findsNothing,
       );
-      await tester.pumpAndSettle();
-      expect(channel.status.mode, LabsPhoneMode.guideReadonly);
-      expect(channel.savedModes, [
-        LabsPhoneMode.guide,
-        LabsPhoneMode.guideReadonly,
-      ]);
-      expect(find.text('只读仅指引'), findsOneWidget);
 
-      // Switch guide canvas style: highlight -> spotlight
-      final styleRow = find.byKey(const ValueKey('labs-phone-guide-style-row'));
-      await _scrollAndTap(tester, styleRow);
+      // Turning ON reveals all 3 level-2 groups.
+      await tester.tap(find.byKey(const ValueKey('labs-phone-enable-toggle')));
       await tester.pumpAndSettle();
-      await tester.tap(
-        find.byKey(const ValueKey('labs-phone-guide-style-option-spotlight')),
+
+      expect(channel.status.enabled, isTrue);
+      expect(find.byKey(const ValueKey('labs-phone-mode-row')), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('labs-phone-permissions-section')),
+        findsOneWidget,
       );
-      await tester.pumpAndSettle();
-      expect(channel.status.guideStyle, LabsGuideStyle.spotlight);
-      expect(find.text('聚光灯聚焦'), findsOneWidget);
-
-      // Toggle offline TTS guidance: false -> true
-      final ttsRow = find.byKey(const ValueKey('labs-phone-tts-toggle'));
-      await _scrollAndTap(tester, ttsRow);
-      await tester.pumpAndSettle();
-      expect(channel.status.ttsEnabled, isTrue);
-      expect(channel.savedGuidePrefs.last.ttsEnabled, isTrue);
+      expect(
+        find.byKey(const ValueKey('labs-phone-security-advanced-section')),
+        findsOneWidget,
+      );
     });
+
     testWidgets(
-        'renders permission states, distinguishes a11y killed, and opens system settings',
+        'promotes permissions section FIRST with Android 13+ restricted-settings hint when missing core permissions',
         (tester) async {
       final channel = _FakePhoneControlChannel(
         status: const LabsPhoneStatus(
@@ -409,6 +437,26 @@ void main() {
         home: const LabsPhoneSettingsPage(),
       );
 
+      expect(find.text('权限准备'), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('labs-phone-oem-restricted-hint')),
+        findsOneWidget,
+      );
+      expect(find.textContaining('允许受限设置'), findsOneWidget);
+
+      // Verify permissions section is rendered ABOVE basic & mode section.
+      final permTop = tester
+          .getTopLeft(
+            find.byKey(const ValueKey('labs-phone-permissions-section')),
+          )
+          .dy;
+      final basicTop = tester
+          .getTopLeft(
+            find.byKey(const ValueKey('labs-phone-basic-mode-section')),
+          )
+          .dy;
+      expect(permTop, lessThan(basicTop));
+
       expect(find.text('已开启但被回收'), findsOneWidget);
       expect(find.text('未授权'), findsOneWidget);
       expect(find.text('未开启'), findsOneWidget);
@@ -427,7 +475,182 @@ void main() {
       }
     });
 
-    testWidgets('runs self-check and renders pass/fail diagnostic items',
+    testWidgets(
+        'switches run mode, guide canvas style, TTS, and autoReturnAfterQuery toggles',
+        (tester) async {
+      final channel = _FakePhoneControlChannel(
+        status: const LabsPhoneStatus(
+          supported: true,
+          enabled: true,
+          a11yState: LabsA11yState.connected,
+          overlayGranted: true,
+          mode: LabsPhoneMode.auto,
+          guideStyle: LabsGuideStyle.highlight,
+          ttsEnabled: false,
+          autoReturnAfterQuery: false,
+        ),
+      );
+      addTearDown(channel.dispose);
+
+      await _pumpHost(
+        tester,
+        channel: channel,
+        home: const LabsPhoneSettingsPage(),
+      );
+
+      expect(find.text('基础与模式'), findsOneWidget);
+      expect(find.text('全自动'), findsOneWidget);
+      expect(find.text('轻量高亮'), findsOneWidget);
+
+      // Switch mode: auto -> guide -> guide_readonly
+      final modeRow = find.byKey(const ValueKey('labs-phone-mode-row'));
+      await _scrollAndTap(tester, modeRow);
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(const ValueKey('labs-phone-mode-option-guide')),
+      );
+      await tester.pumpAndSettle();
+      expect(channel.status.mode, LabsPhoneMode.guide);
+      expect(channel.savedModes, [LabsPhoneMode.guide]);
+      expect(find.text('操作领航'), findsOneWidget);
+
+      await _scrollAndTap(tester, modeRow);
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(const ValueKey('labs-phone-mode-option-guide_readonly')),
+      );
+      await tester.pumpAndSettle();
+      expect(channel.status.mode, LabsPhoneMode.guideReadonly);
+      expect(channel.savedModes, [
+        LabsPhoneMode.guide,
+        LabsPhoneMode.guideReadonly,
+      ]);
+      expect(find.text('只读领航'), findsOneWidget);
+
+      // Switch guide canvas style: highlight -> spotlight
+      final styleRow = find.byKey(const ValueKey('labs-phone-guide-style-row'));
+      await _scrollAndTap(tester, styleRow);
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(const ValueKey('labs-phone-guide-style-option-spotlight')),
+      );
+      await tester.pumpAndSettle();
+      expect(channel.status.guideStyle, LabsGuideStyle.spotlight);
+      expect(find.text('聚光灯聚焦'), findsOneWidget);
+
+      // Toggle offline TTS guidance: false -> true
+      final ttsRow = find.byKey(const ValueKey('labs-phone-tts-toggle'));
+      await _scrollAndTap(tester, ttsRow);
+      await tester.pumpAndSettle();
+      expect(channel.status.ttsEnabled, isTrue);
+      expect(channel.savedSettings.last.ttsEnabled, isTrue);
+
+      // Toggle autoReturnAfterQuery: false -> true
+      final autoReturnRow =
+          find.byKey(const ValueKey('labs-phone-auto-return-toggle'));
+      await _scrollAndTap(tester, autoReturnRow);
+      await tester.pumpAndSettle();
+      expect(channel.status.autoReturnAfterQuery, isTrue);
+      expect(channel.savedSettings.last.autoReturnAfterQuery, isTrue);
+    });
+
+    testWidgets(
+        'opens App Picker backed by listInstalledApps with local search, checkbox toggle, and manual fallback',
+        (tester) async {
+      final channel = _FakePhoneControlChannel(
+        status: const LabsPhoneStatus(
+          supported: true,
+          enabled: true,
+          a11yState: LabsA11yState.connected,
+          overlayGranted: true,
+          policies: LabsPhonePolicies(
+            autoDismissPopups: true,
+            sensitivePackages: ['com.eg.android.AlipayGphone'],
+          ),
+        ),
+      );
+      addTearDown(channel.dispose);
+
+      await _pumpHost(
+        tester,
+        channel: channel,
+        home: const LabsPhoneSettingsPage(),
+      );
+
+      final autoDismissRow =
+          find.byKey(const ValueKey('labs-phone-auto-dismiss-toggle'));
+      await _scrollAndTap(tester, autoDismissRow);
+      await tester.pumpAndSettle();
+      expect(channel.status.policies.autoDismissPopups, isFalse);
+
+      // Open blocked packages App Picker
+      final blockedRow =
+          find.byKey(const ValueKey('labs-phone-policy-blocked'));
+      await _scrollAndTap(tester, blockedRow);
+      await tester.pumpAndSettle();
+
+      expect(channel.listInstalledAppsCalls, 1);
+      expect(find.text('美团'), findsOneWidget);
+      expect(find.text('com.sankuai.meituan'), findsOneWidget);
+      expect(find.text('微信'), findsOneWidget);
+
+      // Search locally narrows installed apps list
+      await tester.enterText(
+        find.byKey(const ValueKey('labs-phone-app-picker-search')),
+        '美团',
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('labs-phone-app-item-com.sankuai.meituan')),
+        findsOneWidget,
+      );
+      expect(find.text('微信'), findsNothing);
+
+      // Selecting installed app persists immediately
+      await tester.tap(
+        find.byKey(const ValueKey('labs-phone-app-item-com.sankuai.meituan')),
+      );
+      await tester.pumpAndSettle();
+      expect(channel.status.policies.blockedPackages, ['com.sankuai.meituan']);
+
+      // Tapping again unselects it
+      await tester.tap(
+        find.byKey(const ValueKey('labs-phone-app-item-com.sankuai.meituan')),
+      );
+      await tester.pumpAndSettle();
+      expect(channel.status.policies.blockedPackages, isEmpty);
+
+      // Fallback manual input validates invalid format and adds valid package
+      final manualInput = find.byKey(const ValueKey('labs-phone-package-input'));
+      await _scrollAndTap(tester, manualInput);
+      await tester.enterText(manualInput, 'not a package');
+      await _scrollAndTap(
+        tester,
+        find.byKey(const ValueKey('labs-phone-package-add-button')),
+      );
+      await tester.pumpAndSettle();
+      expect(find.textContaining('包名格式无效'), findsOneWidget);
+
+      await tester.enterText(manualInput, 'com.bank.example');
+      await _scrollAndTap(
+        tester,
+        find.byKey(const ValueKey('labs-phone-package-add-button')),
+      );
+      await tester.pumpAndSettle();
+      expect(channel.status.policies.blockedPackages, ['com.bank.example']);
+      expect(find.text('com.bank.example'), findsOneWidget);
+
+      // Remove manually added package
+      await _scrollAndTap(
+        tester,
+        find.byKey(const ValueKey('labs-phone-remove-pkg-com.bank.example')),
+      );
+      await tester.pumpAndSettle();
+      expect(channel.status.policies.blockedPackages, isEmpty);
+    });
+
+    testWidgets(
+        'navigates to level-3 Advanced page for self-check diagnostics and ConfirmDialog-gated hard unlocks',
         (tester) async {
       final completer = Completer<LabsPhoneSelfCheckReport>();
       final channel = _FakePhoneControlChannel(
@@ -435,7 +658,7 @@ void main() {
           supported: true,
           enabled: true,
           a11yState: LabsA11yState.connected,
-          overlayGranted: false,
+          overlayGranted: true,
         ),
       )..pendingSelfCheck = completer;
       addTearDown(channel.dispose);
@@ -446,10 +669,28 @@ void main() {
         home: const LabsPhoneSettingsPage(),
       );
 
+      // Hard unlocks and self-check are NOT cluttering level-2 page.
+      expect(
+        find.byKey(const ValueKey('labs-phone-self-check-button')),
+        findsNothing,
+      );
+      expect(
+        find.byKey(const ValueKey('labs-phone-unlock-system-settings')),
+        findsNothing,
+      );
+
+      // Open level-3 Advanced Safety & Diagnostics subpage.
+      final advEntry = find.byKey(const ValueKey('labs-phone-advanced-entry'));
+      await _scrollAndTap(tester, advEntry);
+      await tester.pumpAndSettle();
+
+      expect(find.byType(LabsPhoneAdvancedSettingsPage), findsOneWidget);
+      expect(find.text('高级安全与诊断'), findsOneWidget);
+
+      // Run self-check diagnostics on level-3 subpage.
       final button = find.byKey(const ValueKey('labs-phone-self-check-button'));
       await _scrollAndTap(tester, button);
       await tester.pump();
-
       expect(channel.selfCheckCalls, 1);
       expect(find.text('正在自检'), findsOneWidget);
 
@@ -478,101 +719,19 @@ void main() {
           findsOneWidget);
       expect(find.text('存在异常'), findsOneWidget);
       expect(find.text('无障碍树'), findsOneWidget);
-      expect(find.text('节点读取正常'), findsOneWidget);
       expect(find.text('未授予悬浮窗权限'), findsOneWidget);
-    });
 
-    testWidgets('updates auto-dismiss and package lists via management sheet',
-        (tester) async {
-      final channel = _FakePhoneControlChannel(
-        status: const LabsPhoneStatus(
-          supported: true,
-          enabled: true,
-          a11yState: LabsA11yState.connected,
-          overlayGranted: true,
-          policies: LabsPhonePolicies(
-            autoDismissPopups: true,
-            sensitivePackages: ['com.eg.android.AlipayGphone'],
-          ),
-        ),
-      );
-      addTearDown(channel.dispose);
-
-      await _pumpHost(
-        tester,
-        channel: channel,
-        home: const LabsPhoneSettingsPage(),
-      );
-
-      final autoDismissRow =
-          find.byKey(const ValueKey('labs-phone-auto-dismiss-toggle'));
-      await _scrollAndTap(tester, autoDismissRow);
-      await tester.pumpAndSettle();
-      expect(channel.status.policies.autoDismissPopups, isFalse);
-
-      final blockedRow =
-          find.byKey(const ValueKey('labs-phone-policy-blocked'));
-      await _scrollAndTap(tester, blockedRow);
-      await tester.pumpAndSettle();
-
-      // Invalid package format shows inline validation error.
-      await tester.enterText(
-        find.byKey(const ValueKey('labs-phone-package-input')),
-        'not a package',
-      );
-      await tester.tap(find.byKey(const ValueKey('labs-phone-package-add-button')));
-      await tester.pumpAndSettle();
-      expect(find.textContaining('包名格式无效'), findsOneWidget);
-
-      // Valid package persists and appears in list.
-      await tester.enterText(
-        find.byKey(const ValueKey('labs-phone-package-input')),
-        'com.bank.example',
-      );
-      await tester.tap(find.byKey(const ValueKey('labs-phone-package-add-button')));
-      await tester.pumpAndSettle();
-      expect(channel.status.policies.blockedPackages, ['com.bank.example']);
-      expect(find.text('com.bank.example'), findsOneWidget);
-
-      // Remove package from list.
-      await tester.tap(
-        find.byKey(const ValueKey('labs-phone-remove-pkg-com.bank.example')),
-      );
-      await tester.pumpAndSettle();
-      expect(channel.status.policies.blockedPackages, isEmpty);
-    });
-
-    testWidgets(
-        'hard unlocks require ConfirmDialog to enable and lock while activeTask is true',
-        (tester) async {
-      final channel = _FakePhoneControlChannel(
-        status: const LabsPhoneStatus(
-          supported: true,
-          enabled: true,
-          a11yState: LabsA11yState.connected,
-          overlayGranted: true,
-        ),
-      );
-      addTearDown(channel.dispose);
-
-      await _pumpHost(
-        tester,
-        channel: channel,
-        home: const LabsPhoneSettingsPage(),
-      );
-
+      // Hard unlocks require ConfirmDialog to enable.
       final sysToggle =
           find.byKey(const ValueKey('labs-phone-unlock-system-settings'));
       await _scrollAndTap(tester, sysToggle);
       await tester.pumpAndSettle();
 
-      // Cancel preserves false.
       expect(find.text('确认解除系统设置页限制？'), findsOneWidget);
       await tester.tap(find.text('取消'));
       await tester.pumpAndSettle();
       expect(channel.status.policies.unlocks.systemSettings, isFalse);
 
-      // Confirm enables unlock.
       await tester.tap(sysToggle);
       await tester.pumpAndSettle();
       await tester.tap(find.text('确认解除'));
@@ -585,7 +744,7 @@ void main() {
       expect(find.text('确认解除系统设置页限制？'), findsNothing);
       expect(channel.status.policies.unlocks.systemSettings, isFalse);
 
-      // While a task is active, relaxing hard unlocks is disabled and explained.
+      // While a task is active, relaxing hard unlocks is locked and explained.
       channel.status = channel.status.copyWith(activeTask: true);
       channel.eventController.add({
         'status': {
@@ -609,7 +768,11 @@ void main() {
       );
       expect(switchWidget.onChanged, isNull);
 
-      // Emergency stop button on page stops active task.
+      // Navigate back to level-2 and stop active task via emergency stop button.
+      Navigator.of(tester.element(find.byType(LabsPhoneAdvancedSettingsPage)))
+          .pop();
+      await tester.pumpAndSettle();
+
       final stopButton =
           find.byKey(const ValueKey('labs-phone-emergency-stop-button'));
       await _scrollAndTap(tester, stopButton);

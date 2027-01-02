@@ -215,14 +215,14 @@ class PhonePlanTest {
             val env = FakePhoneEnv()
             env.confirmationHandler = { _, _ -> ConfirmationDecision.DENIED }
             env.fakeDriver.currentFrame = FakePhoneDriver.sampleFrame(
-                elements = listOf(FakePhoneDriver.elem(1, text = "Submit")),
+                elements = listOf(FakePhoneDriver.elem(1, text = "Place order")),
             )
             val core = PhoneCore(env = env, planPollIntervalMs = 100L)
             val out = core.dispatch(
                 "phone_run",
                 mapOf(
                     "steps" to listOf(
-                        mapOf("action" to "tap", "on" to mapOf("text" to "Submit"), "optional" to true),
+                        mapOf("action" to "tap", "on" to mapOf("text" to "Place order"), "optional" to true),
                     ),
                 ),
                 caller,

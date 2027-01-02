@@ -48,20 +48,20 @@ enum LabsPhoneMode {
   }
 
   String get label => switch (this) {
-        LabsPhoneMode.auto => '全自动代办',
-        LabsPhoneMode.guide => '蒙层领航指引',
-        LabsPhoneMode.guideReadonly => '只读仅指引',
+        LabsPhoneMode.auto => '全自动',
+        LabsPhoneMode.guide => '操作领航',
+        LabsPhoneMode.guideReadonly => '只读领航',
       };
 
   String get shortLabel => switch (this) {
         LabsPhoneMode.auto => '全自动',
-        LabsPhoneMode.guide => '领航指引',
-        LabsPhoneMode.guideReadonly => '只读指引',
+        LabsPhoneMode.guide => '操作领航',
+        LabsPhoneMode.guideReadonly => '只读领航',
       };
 
   String get description => switch (this) {
-        LabsPhoneMode.auto => '默认自动执行，高敏页自动切换指引',
-        LabsPhoneMode.guide => '默认画框领航，随时可一键「帮我点这步」',
+        LabsPhoneMode.auto => '默认自动执行，高敏页自动切换指引或交由人工',
+        LabsPhoneMode.guide => '默认画框领航，随时可一键「帮我点」或切回自动',
         LabsPhoneMode.guideReadonly => '彻底禁用点击与输入注入，纯读屏画框教学',
       };
 }
@@ -292,6 +292,38 @@ class LabsPhonePolicies {
       );
 }
 
+/// Launchable installed Android app returned by `listInstalledApps`.
+@immutable
+class LabsInstalledApp {
+  const LabsInstalledApp({
+    required this.label,
+    required this.packageName,
+  });
+
+  final String label;
+  final String packageName;
+
+  factory LabsInstalledApp.fromMap(Map<Object?, Object?> raw) {
+    final map = normalizeStringKeyMap(raw);
+    final pkg = (map['packageName'] ?? map['package'] ?? '').toString().trim();
+    final rawLabel = (map['label'] ?? map['appName'] ?? '').toString().trim();
+    return LabsInstalledApp(
+      label: rawLabel.isEmpty ? pkg : rawLabel,
+      packageName: pkg,
+    );
+  }
+
+  @override
+  bool operator ==(Object other) {
+    return other is LabsInstalledApp &&
+        other.label == label &&
+        other.packageName == packageName;
+  }
+
+  @override
+  int get hashCode => Object.hash(label, packageName);
+}
+
 /// Live snapshot of the Android Labs OS Agent host state.
 @immutable
 class LabsPhoneStatus {
@@ -310,6 +342,7 @@ class LabsPhoneStatus {
     this.mode = LabsPhoneMode.auto,
     this.guideStyle = LabsGuideStyle.highlight,
     this.ttsEnabled = false,
+    this.autoReturnAfterQuery = false,
     this.policies = const LabsPhonePolicies(),
   });
 
@@ -328,6 +361,7 @@ class LabsPhoneStatus {
         mode = LabsPhoneMode.auto,
         guideStyle = LabsGuideStyle.highlight,
         ttsEnabled = false,
+        autoReturnAfterQuery = false,
         policies = const LabsPhonePolicies();
 
   final bool supported;
@@ -344,6 +378,7 @@ class LabsPhoneStatus {
   final LabsPhoneMode mode;
   final LabsGuideStyle guideStyle;
   final bool ttsEnabled;
+  final bool autoReturnAfterQuery;
   final LabsPhonePolicies policies;
 
   /// Core permissions required to observe screens and present safety overlays.
@@ -386,6 +421,10 @@ class LabsPhoneStatus {
       mode: LabsPhoneMode.fromWire(map['mode']),
       guideStyle: LabsGuideStyle.fromWire(map['guideStyle']),
       ttsEnabled: _asBool(map['ttsEnabled']),
+      autoReturnAfterQuery: _asBool(
+        map['autoReturnAfterQuery'] ??
+            (rawPolicies is Map ? rawPolicies['autoReturnAfterQuery'] : null),
+      ),
       policies: rawPolicies is Map
           ? LabsPhonePolicies.fromMap(rawPolicies)
           : const LabsPhonePolicies(),
@@ -408,6 +447,7 @@ class LabsPhoneStatus {
     LabsPhoneMode? mode,
     LabsGuideStyle? guideStyle,
     bool? ttsEnabled,
+    bool? autoReturnAfterQuery,
     LabsPhonePolicies? policies,
   }) {
     return LabsPhoneStatus(
@@ -428,6 +468,7 @@ class LabsPhoneStatus {
       mode: mode ?? this.mode,
       guideStyle: guideStyle ?? this.guideStyle,
       ttsEnabled: ttsEnabled ?? this.ttsEnabled,
+      autoReturnAfterQuery: autoReturnAfterQuery ?? this.autoReturnAfterQuery,
       policies: policies ?? this.policies,
     );
   }
@@ -449,6 +490,7 @@ class LabsPhoneStatus {
         other.mode == mode &&
         other.guideStyle == guideStyle &&
         other.ttsEnabled == ttsEnabled &&
+        other.autoReturnAfterQuery == autoReturnAfterQuery &&
         other.policies == policies;
   }
 
@@ -468,6 +510,7 @@ class LabsPhoneStatus {
         mode,
         guideStyle,
         ttsEnabled,
+        autoReturnAfterQuery,
         policies,
       );
 }

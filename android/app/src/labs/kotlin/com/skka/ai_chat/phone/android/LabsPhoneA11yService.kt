@@ -82,12 +82,28 @@ class LabsPhoneA11yService : AccessibilityService() {
     @Volatile
     private var guideEventListener: GuideEventListener? = null
 
+    private data class RevealedGraceTarget(
+        val element: ScreenElement,
+        val packageName: String,
+        val revealedDigest: String,
+        val revealedAtMs: Long,
+        val tappedDuringGrace: AtomicBoolean = AtomicBoolean(false),
+        @Volatile var tapDetail: String? = null,
+    )
+
+    @Volatile
+    private var revealedGraceTarget: RevealedGraceTarget? = null
+
     fun interface GuideEventListener {
         fun onGuideAccessibilityEvent(eventType: Int, packageName: String)
     }
 
     fun setGuideEventListener(listener: GuideEventListener?) {
         guideEventListener = listener
+    }
+
+    fun clearRevealedGraceTarget() {
+        revealedGraceTarget = null
     }
 
     internal class GuideWaitHandle {
@@ -105,6 +121,12 @@ class LabsPhoneA11yService : AccessibilityService() {
         }
 
         fun currentSignal(): GuideWaitResult? = signalResult
+
+        internal fun notifyStateChanged() {
+            synchronized(lock) {
+                lock.notifyAll()
+            }
+        }
 
         internal fun notifyA11yEvent(eventType: Int) {
             synchronized(lock) {
@@ -203,6 +225,61 @@ class LabsPhoneA11yService : AccessibilityService() {
             eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED
         ) {
             guideEventListener?.onGuideAccessibilityEvent(eventType, pkg)
+            observeRevealedGraceWindow(event, eventType, pkg)
+        }
+    }
+
+    private fun observeRevealedGraceWindow(
+        event: AccessibilityEvent,
+        eventType: Int,
+        pkg: String,
+    ) {
+        val grace = revealedGraceTarget ?: return
+        val now = SystemClock.uptimeMillis()
+        if (now - grace.revealedAtMs > REVEAL_GRACE_WINDOW_MS) {
+            revealedGraceTarget = null
+            return
+        }
+        if (pkg == applicationContext.packageName) return
+        if (eventType != AccessibilityEvent.TYPE_VIEW_CLICKED &&
+            eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
+        ) {
+            return
+        }
+        val matchesTargetOrTransition = if (eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+            true
+        } else {
+            val source = try {
+                event.source
+            } catch (_: RuntimeException) {
+                null
+            }
+            if (source != null) {
+                try {
+                    val r = Rect()
+                    source.getBoundsInScreen(r)
+                    val b = grace.element.bounds
+                    val tol = 48
+                    r.right + tol >= b.left &&
+                        r.left - tol <= b.right &&
+                        r.bottom + tol >= b.top &&
+                        r.top - tol <= b.bottom
+                } finally {
+                    safeRecycle(source)
+                }
+            } else {
+                true
+            }
+        }
+        if (matchesTargetOrTransition && grace.tappedDuringGrace.compareAndSet(false, true)) {
+            grace.tapDetail = if (eventType == AccessibilityEvent.TYPE_VIEW_CLICKED) {
+                "grace_captured_click"
+            } else {
+                "grace_captured_window_change"
+            }
+            LabsGuideCanvasOverlay.clear()
+            LabsGuideTts.stop()
+            LabsPhoneHost.showThinkingStatus("已操作，正在分析下一步…")
         }
     }
 
@@ -301,8 +378,10 @@ class LabsPhoneA11yService : AccessibilityService() {
             screenHeight = screenH,
         )
 
-        val labeledCount = ScreenFormatter.countVisibleLabeledNodes(preliminary)
-        val needsOcr = allowOcr && labeledCount < PhoneCore.AUTO_OCR_SPARSE_THRESHOLD
+        // PhoneCore already applies AUTO_OCR_SPARSE_THRESHOLD when allowOcr is null;
+        // reaching here with allowOcr == true means OCR was either explicitly requested
+        // (e.g. <canvas>/custom views) or already triggered by a sparse accessibility tree.
+        val needsOcr = allowOcr
         val currentPolicies = try {
             LabsPhoneHost.policies()
         } catch (_: RuntimeException) {
@@ -325,11 +404,7 @@ class LabsPhoneA11yService : AccessibilityService() {
             shouldProbeSecureWindow(packageName, elements, currentPolicies)
 
         if (!needsOcr && !shouldProbeSecure) {
-            return if (allowOcr && labeledCount >= PhoneCore.AUTO_OCR_SPARSE_THRESHOLD) {
-                preliminary.copy(ocrSkippedReason = "sufficient_a11y_nodes")
-            } else {
-                preliminary
-            }
+            return preliminary
         }
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
             return if (allowOcr) {
@@ -349,11 +424,7 @@ class LabsPhoneA11yService : AccessibilityService() {
                 val bitmap = shot.bitmap
                 if (!needsOcr) {
                     if (!bitmap.isRecycled) bitmap.recycle()
-                    return if (allowOcr && labeledCount >= PhoneCore.AUTO_OCR_SPARSE_THRESHOLD) {
-                        preliminary.copy(ocrSkippedReason = "sufficient_a11y_nodes")
-                    } else {
-                        preliminary
-                    }
+                    return preliminary
                 }
                 val ocrElements = try {
                     LabsLocalOcr.extractTextElements(
@@ -591,10 +662,20 @@ class LabsPhoneA11yService : AccessibilityService() {
         initialFrame: ScreenFrame?,
         shouldCancel: () -> Boolean,
         waitHandle: GuideWaitHandle,
+        isPaused: () -> Boolean = { LabsOverlayIsland.isPaused() },
     ): GuideWaitResult {
         val ownPkg = applicationContext.packageName
         val initialPkg = initialFrame?.packageName?.trim().orEmpty()
         val initialDigest = initialFrame?.let { ScreenFormatter.digest(it) }
+
+        // If the user already tapped a Scroll-Hunter revealed target during the post-reveal
+        // grace window while the LLM was thinking, capture that action smoothly right away.
+        consumeRevealedGraceTapIfApplicable(spec, initialFrame, initialDigest, ownPkg)?.let { graceResult ->
+            LabsGuideCanvasOverlay.clear()
+            LabsGuideTts.stop()
+            return graceResult
+        }
+
         val scrollKeywords = buildList {
             addAll(spec.scrollTargetKeywords)
             for (ann in spec.annotations) {
@@ -614,7 +695,8 @@ class LabsPhoneA11yService : AccessibilityService() {
         }
 
         setGuideEventListener(listener)
-        val deadlineMs = SystemClock.uptimeMillis() + spec.timeoutMs.coerceAtLeast(1_000L)
+        var remainingBudgetMs = spec.timeoutMs.coerceAtLeast(1_000L)
+        var lastClockMs = SystemClock.uptimeMillis()
         var lastScrollHuntAtMs = 0L
         var lastActionPollAtMs = 0L
         var sawClickOrStateChange = false
@@ -627,15 +709,30 @@ class LabsPhoneA11yService : AccessibilityService() {
                 }
 
                 val now = SystemClock.uptimeMillis()
-                val remaining = deadlineMs - now
-                if (remaining <= 0L) {
+                val pausedNow = isPaused()
+                if (!pausedNow) {
+                    remainingBudgetMs -= (now - lastClockMs).coerceAtLeast(0L)
+                }
+                lastClockMs = now
+
+                if (!pausedNow && remainingBudgetMs <= 0L) {
                     return GuideWaitResult(GuideWaitStatus.TIMEOUT, detail = "timeout_${spec.timeoutMs}ms")
                 }
 
-                val (signal, eventType) = waitHandle.awaitWakeup(minOf(GUIDE_POLL_INTERVAL_MS, remaining))
+                val waitSlice = if (pausedNow) {
+                    GUIDE_POLL_INTERVAL_MS
+                } else {
+                    minOf(GUIDE_POLL_INTERVAL_MS, remainingBudgetMs.coerceAtLeast(1L))
+                }
+                val (signal, eventType) = waitHandle.awaitWakeup(waitSlice)
                 if (signal != null) return signal
                 if (shouldCancel()) {
                     return GuideWaitResult(GuideWaitStatus.CANCELLED, detail = "cancelled")
+                }
+                if (isPaused()) {
+                    // Freeze timeout clock and ignore transient UI churn while paused.
+                    lastClockMs = SystemClock.uptimeMillis()
+                    continue
                 }
 
                 if (eventType == AccessibilityEvent.TYPE_VIEW_CLICKED ||
@@ -682,6 +779,44 @@ class LabsPhoneA11yService : AccessibilityService() {
                             if (LabsPhoneHost.ttsEnabled()) {
                                 LabsGuideTts.speak(applicationContext, "找到了，点这里")
                             }
+                            val freshDigest = ScreenFormatter.digest(fresh)
+                            revealedGraceTarget = RevealedGraceTarget(
+                                element = element,
+                                packageName = fresh.packageName,
+                                revealedDigest = freshDigest,
+                                revealedAtMs = SystemClock.uptimeMillis(),
+                            )
+                            // Short grace beat: if user immediately taps the newly revealed target,
+                            // capture it cleanly as USER_ACTED instead of losing the tap.
+                            val quickWake = waitHandle.awaitWakeup(SCROLL_REVEAL_QUICK_TAP_MS)
+                            if (quickWake.first != null) return quickWake.first!!
+                            if (quickWake.second == AccessibilityEvent.TYPE_VIEW_CLICKED ||
+                                quickWake.second == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
+                            ) {
+                                val debounceSig = waitHandle.sleepInterruptible(USER_ACTION_DEBOUNCE_MS)
+                                if (debounceSig != null) return debounceSig
+                                val afterTap = captureScreen(allowOcr = false, includeDetails = false)
+                                if (afterTap != null) {
+                                    val tappedReason = detectMeaningfulUserAction(
+                                        initialFrame = fresh,
+                                        initialDigest = freshDigest,
+                                        freshFrame = afterTap,
+                                        targetElement = element,
+                                        sawClickOrStateChange = true,
+                                        ownPkg = ownPkg,
+                                    )
+                                    if (tappedReason != null) {
+                                        revealedGraceTarget = null
+                                        LabsGuideCanvasOverlay.clear()
+                                        LabsGuideTts.stop()
+                                        return GuideWaitResult(
+                                            status = GuideWaitStatus.USER_ACTED,
+                                            detail = "tapped_revealed_target:$keyword:$tappedReason",
+                                            matchedElement = element,
+                                        )
+                                    }
+                                }
+                            }
                             return GuideWaitResult(
                                 status = GuideWaitStatus.TARGET_REVEALED,
                                 detail = "matched '$keyword'",
@@ -704,7 +839,12 @@ class LabsPhoneA11yService : AccessibilityService() {
                         if (shouldCancel()) {
                             return GuideWaitResult(GuideWaitStatus.CANCELLED, detail = "cancelled")
                         }
-                        true
+                        if (isPaused()) {
+                            lastClockMs = SystemClock.uptimeMillis()
+                            false
+                        } else {
+                            true
+                        }
                     }
                     0 -> (checkNow - lastActionPollAtMs >= GUIDE_POLL_INTERVAL_MS)
                     else -> false
@@ -733,6 +873,45 @@ class LabsPhoneA11yService : AccessibilityService() {
         } finally {
             setGuideEventListener(null)
         }
+    }
+
+    private fun consumeRevealedGraceTapIfApplicable(
+        spec: GuideStepSpec,
+        initialFrame: ScreenFrame?,
+        initialDigest: String?,
+        ownPkg: String,
+    ): GuideWaitResult? {
+        val grace = revealedGraceTarget ?: return null
+        val ageMs = SystemClock.uptimeMillis() - grace.revealedAtMs
+        if (ageMs > REVEAL_GRACE_WINDOW_MS) {
+            revealedGraceTarget = null
+            return null
+        }
+        if (!grace.tappedDuringGrace.get()) return null
+
+        val targetsSameControl = spec.targetElement == null ||
+            (abs(spec.targetElement.bounds.centerX - grace.element.bounds.centerX) <= 84 &&
+                abs(spec.targetElement.bounds.centerY - grace.element.bounds.centerY) <= 84)
+        if (!targetsSameControl) return null
+
+        val fresh = captureScreen(allowOcr = false, includeDetails = false) ?: return null
+        val reason = detectMeaningfulUserAction(
+            initialFrame = initialFrame,
+            initialDigest = initialDigest ?: grace.revealedDigest,
+            freshFrame = fresh,
+            targetElement = spec.targetElement ?: grace.element,
+            sawClickOrStateChange = true,
+            ownPkg = ownPkg,
+        )
+        if (reason != null) {
+            revealedGraceTarget = null
+            return GuideWaitResult(
+                status = GuideWaitStatus.USER_ACTED,
+                detail = "${grace.tapDetail ?: "grace_window_tap"}:$reason",
+                matchedElement = grace.element,
+            )
+        }
+        return null
     }
 
     private fun findScrollHunterMatch(
@@ -995,6 +1174,7 @@ class LabsPhoneA11yService : AccessibilityService() {
         }
         if (title == LabsOverlayIsland.WINDOW_TITLE ||
             title == LabsGuideCanvasOverlay.WINDOW_TITLE ||
+            title == LabsOverlayIsland.COMPLETION_WINDOW_TITLE ||
             title == "LabsPhoneConfirmCard"
         ) {
             return true
@@ -1510,10 +1690,16 @@ class LabsPhoneA11yService : AccessibilityService() {
             }
             val focused = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
             if (focused != null) {
-                if (isEditableNode(focused) && isNodeNearTargetBounds(focused, element.bounds)) {
+                if (isEditableNode(focused) && matchesFocusedEditableTarget(focused, element)) {
                     return focused
                 }
                 safeRecycle(focused)
+            }
+            if (element.viewId.isNotEmpty()) {
+                val byViewId = findEditableByViewId(root, element.viewId, depth = 0)
+                if (byViewId != null) {
+                    return byViewId
+                }
             }
             // Never silently fall back to findFirstEditableNode(root) when an explicit element was requested.
             return null
@@ -1524,6 +1710,58 @@ class LabsPhoneA11yService : AccessibilityService() {
             safeRecycle(focused)
         }
         return findFirstEditableNode(root, depth = 0)
+    }
+
+    private fun extractShortViewId(raw: String?): String =
+        raw?.substringAfterLast('/')?.trim().orEmpty()
+
+    private fun matchesFocusedEditableTarget(
+        focused: AccessibilityNodeInfo,
+        element: ScreenElement,
+    ): Boolean {
+        val targetViewId = element.viewId.trim()
+        val focusedViewId = extractShortViewId(focused.viewIdResourceName)
+        if (targetViewId.isNotEmpty() && focusedViewId.isNotEmpty()) {
+            if (focusedViewId.equals(targetViewId, ignoreCase = true)) {
+                return true
+            }
+            // Focused node explicitly belongs to a different resource ID (e.g. Chrome url_bar).
+            return false
+        }
+        if (isNodeNearTargetBounds(focused, element.bounds)) {
+            return true
+        }
+        // Tapping a lower-viewport field in WebView/Chrome opens the soft keyboard and pans the
+        // field vertically while preserving its horizontal column and focus ownership.
+        if (!element.bounds.isValid) return true
+        val rect = Rect()
+        focused.getBoundsInScreen(rect)
+        val horizTol = 80
+        val sameColumn = rect.right + horizTol >= element.bounds.left &&
+            rect.left - horizTol <= element.bounds.right
+        val pannedUp = rect.bottom <= element.bounds.bottom + 120
+        return sameColumn && pannedUp
+    }
+
+    private fun findEditableByViewId(
+        node: AccessibilityNodeInfo,
+        shortId: String,
+        depth: Int,
+    ): AccessibilityNodeInfo? {
+        if (depth > MAX_TREE_DEPTH) return null
+        if (isEditableNode(node) && extractShortViewId(node.viewIdResourceName).equals(shortId, ignoreCase = true)) {
+            return AccessibilityNodeInfo.obtain(node)
+        }
+        for (i in 0 until node.childCount) {
+            val child = node.getChild(i) ?: continue
+            try {
+                val found = findEditableByViewId(child, shortId, depth + 1)
+                if (found != null) return found
+            } finally {
+                safeRecycle(child)
+            }
+        }
+        return null
     }
 
     private fun isEditableNode(node: AccessibilityNodeInfo): Boolean =
@@ -1760,6 +1998,8 @@ class LabsPhoneA11yService : AccessibilityService() {
         private const val GUIDE_POLL_INTERVAL_MS = 300L
         private const val SCROLL_HUNTER_THROTTLE_MS = 250L
         private const val USER_ACTION_DEBOUNCE_MS = 320L
+        private const val SCROLL_REVEAL_QUICK_TAP_MS = 450L
+        private const val REVEAL_GRACE_WINDOW_MS = 4_000L
         private const val COLOR_SECRET_MASK = 0xFF1A1A1E.toInt()
 
         private val SENSITIVE_PACKAGE_TOKENS: List<String> = listOf(

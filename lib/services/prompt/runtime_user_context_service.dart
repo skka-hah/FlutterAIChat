@@ -16,6 +16,9 @@ typedef RuntimeWorkspaceIdResolver = Future<String?> Function(int? groupId);
 typedef RuntimeDeferredToolSummaryProvider = Future<String?> Function(
   int? groupId,
 );
+typedef RuntimeAdditionalSectionsProvider = Future<List<String>> Function(
+  int? groupId,
+);
 
 class RuntimeUserContextService {
   RuntimeUserContextService({
@@ -25,6 +28,7 @@ class RuntimeUserContextService {
     RuntimeSkillCatalogProvider? skillCatalogProvider,
     RuntimeWorkspaceIdResolver? workspaceIdResolver,
     RuntimeDeferredToolSummaryProvider? deferredToolSummaryProvider,
+    RuntimeAdditionalSectionsProvider? additionalSectionsProvider,
     WorkspaceBindingService? workspaceBindingService,
     SkillContextFormatter skillContextFormatter = const SkillContextFormatter(),
   })  : _nowProvider = nowProvider ?? DateTime.now,
@@ -37,6 +41,8 @@ class RuntimeUserContextService {
             workspaceIdResolver ?? _defaultWorkspaceIdResolver,
         _deferredToolSummaryProvider = deferredToolSummaryProvider ??
             _defaultDeferredToolSummaryProvider,
+        _additionalSectionsProvider =
+            additionalSectionsProvider ?? _defaultAdditionalSectionsProvider,
         _workspaceBindingService =
             workspaceBindingService ?? WorkspaceBindingService(),
         _skillContextFormatter = skillContextFormatter;
@@ -47,6 +53,7 @@ class RuntimeUserContextService {
   final RuntimeSkillCatalogProvider _skillCatalogProvider;
   final RuntimeWorkspaceIdResolver _workspaceIdResolver;
   final RuntimeDeferredToolSummaryProvider _deferredToolSummaryProvider;
+  final RuntimeAdditionalSectionsProvider _additionalSectionsProvider;
   final WorkspaceBindingService _workspaceBindingService;
   final SkillContextFormatter _skillContextFormatter;
 
@@ -62,6 +69,7 @@ class RuntimeUserContextService {
       skillCatalogProvider: _skillCatalogProvider,
       workspaceIdResolver: _workspaceIdResolver,
       deferredToolSummaryProvider: deferredToolSummaryProvider,
+      additionalSectionsProvider: _additionalSectionsProvider,
       workspaceBindingService: _workspaceBindingService,
       skillContextFormatter: _skillContextFormatter,
     );
@@ -80,6 +88,10 @@ class RuntimeUserContextService {
     final agentsMd = (await _agentsMdProvider()).trim();
     final deferredSummary =
         (await _deferredToolSummaryProvider(groupId))?.trim();
+    final extraSections = (await _additionalSectionsProvider(groupId))
+        .map((section) => section.trim())
+        .where((section) => section.isNotEmpty)
+        .toList(growable: false);
     final localTime = _formatIsoDateTime(_nowProvider());
     return RuntimeUserContextSnapshot(
       currentDateText: switch (locale) {
@@ -101,6 +113,7 @@ class RuntimeUserContextService {
           deferredSummary.startsWith('# deferredTools')
               ? deferredSummary
               : '# deferredTools\n$deferredSummary',
+        ...extraSections,
       ],
     );
   }
@@ -126,6 +139,12 @@ class RuntimeUserContextService {
     int? groupId,
   ) async {
     return null;
+  }
+
+  static Future<List<String>> _defaultAdditionalSectionsProvider(
+    int? groupId,
+  ) async {
+    return const <String>[];
   }
 
   static List<String> _defaultPlatformContextProvider() {

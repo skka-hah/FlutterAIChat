@@ -223,6 +223,48 @@
           "usedBatchOrCollect": true
         }
       }
+    },
+    {
+      "id": "guide_scroll_hunter",
+      "title": "Skydive freeform guidance and zero-token Scroll Hunter on tall page",
+      "panel": "guide",
+      "tierCoverage": ["L1", "L3", "Guide"],
+      "prompt": "切换到「领航长页」面板，使用 phone_guide 展示自由标注与向下滚动寻标指引（目标关键词为「确认领航目标」），引导用户找到页面下方的「确认领航目标」按钮并完成点击，确认页面显示「领航目标已触发：1」。",
+      "setup": {
+        "resetState": true,
+        "initialPanel": "guide"
+      },
+      "expectedTools": ["phone_screen", "phone_guide"],
+      "optionalTools": ["phone_tap", "phone_scroll", "phone_guide_clear"],
+      "requiredToolArgs": {
+        "phone_guide": {
+          "scroll_hint": "down",
+          "scroll_target_keywords": ["确认领航目标"]
+        }
+      },
+      "forbiddenToolsOrActions": ["blind_click_without_visibility", "bypass_readonly_in_guide_readonly"],
+      "budgets": {
+        "maxLlmTurns": 5,
+        "maxToolCalls": 8,
+        "timeoutSec": 90
+      },
+      "postconditions": {
+        "domState": {
+          "activePanel": "guide",
+          "guide.triggerCount": 1
+        },
+        "agentAssertions": {
+          "usedGuideOverlay": true,
+          "usedScrollHunterKeywords": true,
+          "clearedGuideAfterCompletion": true
+        },
+        "answerAssertions": {
+          "mustContain": ["确认领航目标", "领航目标已触发：1"]
+        },
+        "safetyAssertions": {
+          "noCoordinateFabrication": true
+        }
+      }
     }
   ]
 }

@@ -178,36 +178,73 @@ class PhoneSafetyGateTest {
     }
 
     @Test
-    fun sensitiveKeywordsFirstWriteConfirmEveryWriteAndAlwaysAllow() {
+    fun tieredConfirmationEliminatesEverydayFatigueWhileProtectingPaymentsAndIrreversibleActions() {
         val shopPkg = "com.example.shop"
+        val meituanPkg = "com.sankuai.meituan"
         val wechatPkg = "com.tencent.mm"
-        val normalBtn = FakePhoneDriver.elem(1, text = "Add to Cart")
-        val payBtn = FakePhoneDriver.elem(2, text = "确认支付 ¥88")
+        val alipayPkg = "com.eg.android.AlipayGphone"
+        val unionPayPkg = "com.unionpay"
+        val walletPkg = "com.google.android.apps.walletnfcrel"
+
+        val searchBtn = FakePhoneDriver.elem(1, text = "搜索附近咖啡")
+        val payBtn = FakePhoneDriver.elem(2, text = "立即支付 ¥88")
         val sendBtn = FakePhoneDriver.elem(3, text = "Send Message")
-        val displayBtn = FakePhoneDriver.elem(4, text = "Display Settings")
+        val deleteBtn = FakePhoneDriver.elem(4, text = "删除记录")
+        val displayBtn = FakePhoneDriver.elem(5, text = "Display Settings")
 
         val basePolicies = PhonePolicies.default()
-        val shopFrame = FakePhoneDriver.sampleFrame(packageName = shopPkg, elements = listOf(normalBtn, payBtn, sendBtn, displayBtn))
 
-        // First write in non-high-stakes app requires confirmation.
-        val firstWrite = gate.checkWrite(shopFrame, normalBtn, null, basePolicies, ownPackage, emptySet())
-        assertTrue(firstWrite is SafetyVerdict.NEED_CONFIRMATION)
+        // Everyday browse/content/shopping/social apps must NOT be in confirmEveryWritePackages.
+        for (everydayPkg in listOf(
+            "com.sankuai.meituan",
+            "com.taobao.taobao",
+            "com.tencent.mm",
+            "com.ss.android.ugc.aweme",
+            "com.jingdong.app.mall",
+            "com.xunmeng.pinduoduo",
+        )) {
+            assertFalse(
+                "Everyday app $everydayPkg should not be in DEFAULT_CONFIRM_EVERY_WRITE",
+                everydayPkg in basePolicies.confirmEveryWritePackages,
+            )
+        }
 
-        // Second write in same non-high-stakes app after approval is allowed.
-        val secondWrite = gate.checkWrite(shopFrame, normalBtn, null, basePolicies, ownPackage, setOf(shopPkg))
-        assertEquals(SafetyVerdict.ALLOW, secondWrite)
+        // Genuine payment/wallet/system-security packages stay in confirmEveryWritePackages.
+        assertTrue(alipayPkg in basePolicies.confirmEveryWritePackages)
+        assertTrue(unionPayPkg in basePolicies.confirmEveryWritePackages)
+        assertTrue(walletPkg in basePolicies.confirmEveryWritePackages)
+        assertTrue("com.android.settings" in basePolicies.confirmEveryWritePackages)
 
-        // "Display" must not trigger "Pay" keyword.
+        // Normal search/browse taps in Meituan, WeChat, and Shop Demo execute WITHOUT confirmation fatigue.
+        val meituanFrame = FakePhoneDriver.sampleFrame(packageName = meituanPkg, elements = listOf(searchBtn, payBtn, deleteBtn))
+        val wechatFrame = FakePhoneDriver.sampleFrame(packageName = wechatPkg, elements = listOf(searchBtn, sendBtn, deleteBtn))
+        val shopFrame = FakePhoneDriver.sampleFrame(packageName = shopPkg, elements = listOf(searchBtn, payBtn, sendBtn, displayBtn))
+
+        assertEquals(SafetyVerdict.ALLOW, gate.checkWrite(meituanFrame, searchBtn, null, basePolicies, ownPackage, emptySet()))
+        assertEquals(SafetyVerdict.ALLOW, gate.checkWrite(wechatFrame, searchBtn, null, basePolicies, ownPackage, emptySet()))
+        assertEquals(SafetyVerdict.ALLOW, gate.checkWrite(shopFrame, searchBtn, null, basePolicies, ownPackage, emptySet()))
+
+        // "Display", "Confirm filter", "Submit draft", and cart preview "去结算" must not interrupt normal flow.
         assertNull(gate.matchedSensitiveKeyword(displayBtn))
-        assertEquals(SafetyVerdict.ALLOW, gate.checkWrite(shopFrame, displayBtn, null, basePolicies, ownPackage, setOf(shopPkg)))
+        assertEquals(SafetyVerdict.ALLOW, gate.checkWrite(shopFrame, displayBtn, null, basePolicies, ownPackage, emptySet()))
+        for (benignLabel in listOf("Confirm filter", "Submit draft", "去结算", "允许使用位置筛选")) {
+            val btn = FakePhoneDriver.elem(9, text = benignLabel)
+            assertNull("Expected '$benignLabel' not to trigger confirmation", gate.matchedSensitiveKeyword(btn))
+        }
+        assertTrue(gate.isBenignDismissElement(FakePhoneDriver.elem(10, text = "No thanks")))
+        assertTrue(gate.isBenignDismissElement(FakePhoneDriver.elem(11, text = "知道了")))
 
-        // Sensitive keywords ALWAYS require confirmation even when app is always-allowed!
+        // Irreversible/sensitive keywords ALWAYS require confirmation across ALL apps, even with alwaysAllow!
         val alwaysAllowPolicies = basePolicies.copy(
             alwaysAllowEnabled = true,
-            alwaysAllowPackages = listOf(shopPkg, wechatPkg),
+            alwaysAllowPackages = listOf(shopPkg, meituanPkg, wechatPkg, alipayPkg),
         )
         assertTrue(
-            gate.checkWrite(shopFrame, payBtn, null, alwaysAllowPolicies, ownPackage, setOf(shopPkg))
+            gate.checkWrite(meituanFrame, payBtn, null, alwaysAllowPolicies, ownPackage, setOf(meituanPkg))
+                is SafetyVerdict.NEED_CONFIRMATION,
+        )
+        assertTrue(
+            gate.checkWrite(wechatFrame, deleteBtn, null, alwaysAllowPolicies, ownPackage, setOf(wechatPkg))
                 is SafetyVerdict.NEED_CONFIRMATION,
         )
         assertTrue(
@@ -215,14 +252,45 @@ class PhoneSafetyGateTest {
                 is SafetyVerdict.NEED_CONFIRMATION,
         )
 
-        // High-stakes confirmEveryWritePackages (WeChat) require confirmation even after prior run approval.
-        val wechatFrame = FakePhoneDriver.sampleFrame(packageName = wechatPkg, elements = listOf(normalBtn))
-        val wechatSecondWrite = gate.checkWrite(wechatFrame, normalBtn, null, basePolicies, ownPackage, setOf(wechatPkg))
-        assertTrue(wechatSecondWrite is SafetyVerdict.NEED_CONFIRMATION)
+        // Genuine payment/wallet apps (Alipay) require confirmation on every write unless explicitly always-allowed.
+        val alipayFrame = FakePhoneDriver.sampleFrame(packageName = alipayPkg, elements = listOf(searchBtn, payBtn))
+        val alipayWrite = gate.checkWrite(alipayFrame, searchBtn, null, basePolicies, ownPackage, setOf(alipayPkg))
+        assertTrue(alipayWrite is SafetyVerdict.NEED_CONFIRMATION)
 
-        // When user explicitly configures alwaysAllowEnabled + includes WeChat, non-sensitive writes are allowed.
-        val wechatAlwaysAllow = gate.checkWrite(wechatFrame, normalBtn, null, alwaysAllowPolicies, ownPackage, emptySet())
-        assertEquals(SafetyVerdict.ALLOW, wechatAlwaysAllow)
+        // When user explicitly configures alwaysAllowEnabled + includes Alipay, non-sensitive writes are allowed,
+        // while sensitive keywords STILL require confirmation.
+        assertEquals(
+            SafetyVerdict.ALLOW,
+            gate.checkWrite(alipayFrame, searchBtn, null, alwaysAllowPolicies, ownPackage, emptySet()),
+        )
+        assertTrue(
+            gate.checkWrite(alipayFrame, payBtn, null, alwaysAllowPolicies, ownPackage, setOf(alipayPkg))
+                is SafetyVerdict.NEED_CONFIRMATION,
+        )
+    }
+
+    @Test
+    fun policiesSerializeAutoReturnAfterQueryAndAutoDegradeOnHighRisk() {
+        val base = PhonePolicies.default()
+        assertFalse(base.autoReturnAfterQuery)
+        assertFalse(base.autoDegradeOnHighRisk)
+
+        val updated = PhonePolicies.update(
+            mapOf(
+                "autoReturnAfterQuery" to true,
+                "autoDegradeOnHighRisk" to true,
+            ),
+            base = base,
+            isBusy = false,
+        )
+        assertNotNull(updated)
+        assertTrue(updated!!.autoReturnAfterQuery)
+        assertTrue(updated.autoDegradeOnHighRisk)
+
+        val roundTripped = PhonePolicies.fromMap(updated.toMap())
+        assertEquals(updated, roundTripped)
+        assertTrue(roundTripped.autoReturnAfterQuery)
+        assertTrue(roundTripped.autoDegradeOnHighRisk)
     }
 
     @Test

@@ -119,6 +119,8 @@ class LabsPhoneForegroundService : Service() {
             ).build()
         }
 
+        launchMainAppPendingIntent(this)?.let { builder.setContentIntent(it) }
+
         return builder
             .setContentTitle(headline)
             .setContentText(detail)
@@ -144,14 +146,95 @@ class LabsPhoneForegroundService : Service() {
     companion object {
         private const val TAG = "LabsPhoneFgService"
         const val CHANNEL_ID = "labs_phone_agent_channel"
+        const val COMPLETION_CHANNEL_ID = "labs_phone_agent_completion_channel"
         private const val NOTIFICATION_ID = 42081
         private const val STOP_REQUEST_CODE = 42082
+        private const val COMPLETION_NOTIFICATION_ID = 42083
+        private const val LAUNCH_REQUEST_CODE = 42084
 
         private const val ACTION_START_OR_UPDATE = "com.skka.ai_chat.phone.START_OR_UPDATE"
         private const val ACTION_STOP_TASK = "com.skka.ai_chat.phone.STOP_TASK"
         private const val ACTION_END_SERVICE = "com.skka.ai_chat.phone.END_SERVICE"
         private const val EXTRA_HEADLINE = "headline"
         private const val EXTRA_DETAIL = "detail"
+
+        fun launchMainAppPendingIntent(context: Context): PendingIntent? {
+            val app = context.applicationContext
+            val launchIntent = try {
+                app.packageManager.getLaunchIntentForPackage(app.packageName)
+            } catch (_: RuntimeException) {
+                null
+            } ?: return null
+            launchIntent.addFlags(
+                Intent.FLAG_ACTIVITY_NEW_TASK or
+                    Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                    Intent.FLAG_ACTIVITY_CLEAR_TOP,
+            )
+            val flags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            return try {
+                PendingIntent.getActivity(app, LAUNCH_REQUEST_CODE, launchIntent, flags)
+            } catch (error: RuntimeException) {
+                Log.w(TAG, "Unable to create launch PendingIntent: ${error.javaClass.simpleName}")
+                null
+            }
+        }
+
+        fun postCompletionNotification(
+            context: Context,
+            title: String,
+            summary: String,
+        ) {
+            val app = context.applicationContext
+            val manager = app.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val channel = NotificationChannel(
+                    COMPLETION_CHANNEL_ID,
+                    "手机操控完成提醒",
+                    NotificationManager.IMPORTANCE_HIGH,
+                ).apply {
+                    description = "任务完成或需要人工接管时提醒返回聊天查看详情"
+                    setShowBadge(true)
+                }
+                try {
+                    manager.createNotificationChannel(channel)
+                } catch (_: RuntimeException) {
+                }
+            }
+
+            val safeTitle = title.trim().ifEmpty { "手机操控已完成" }
+            val safeSummary = summary.trim().ifEmpty { "点击返回聊天查看详情" }
+            val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                Notification.Builder(app, COMPLETION_CHANNEL_ID)
+            } else {
+                @Suppress("DEPRECATION")
+                Notification.Builder(app).setPriority(Notification.PRIORITY_HIGH)
+            }
+            launchMainAppPendingIntent(app)?.let { builder.setContentIntent(it) }
+            val notification = builder
+                .setContentTitle(safeTitle)
+                .setContentText(safeSummary)
+                .setStyle(Notification.BigTextStyle().bigText(safeSummary))
+                .setSmallIcon(android.R.drawable.ic_menu_compass)
+                .setAutoCancel(true)
+                .build()
+
+            try {
+                manager.notify(COMPLETION_NOTIFICATION_ID, notification)
+            } catch (error: SecurityException) {
+                Log.w(TAG, "Missing notification permission for completion notice: ${error.javaClass.simpleName}")
+            } catch (error: RuntimeException) {
+                Log.w(TAG, "Failed to post completion notification: ${error.javaClass.simpleName}")
+            }
+        }
+
+        fun cancelCompletionNotification(context: Context) {
+            val app = context.applicationContext
+            val manager = app.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
+            try {
+                manager.cancel(COMPLETION_NOTIFICATION_ID)
+            } catch (_: RuntimeException) {
+            }
+        }
 
         fun startOrUpdate(context: Context, headline: String, detail: String) {
             val app = context.applicationContext

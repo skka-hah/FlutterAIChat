@@ -350,6 +350,45 @@
       gap: 10px;
       margin-top: 12px;
     }
+
+    nav.tabs button[role="tab"][data-panel="guide"] {
+      grid-column: 1 / -1;
+    }
+
+    .guide-card {
+      min-height: 116px;
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 14px;
+      background: #fcfbf9;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .guide-card.guide-target-card {
+      border: 2px solid var(--accent);
+      background: var(--accent-soft);
+    }
+
+    .guide-card-desc {
+      margin: 0;
+      font-size: 13px;
+      color: var(--text-secondary);
+    }
+
+    .guide-badge-inline {
+      display: inline-flex;
+      align-items: center;
+      padding: 6px 12px;
+      border-radius: 8px;
+      background: #ffffff;
+      border: 1px solid var(--accent);
+      color: var(--accent);
+      font-weight: 700;
+      font-size: 14px;
+    }
   </style>
 </head>
 <body>
@@ -369,6 +408,7 @@
       <button type="button" role="tab" id="tab-confirm" data-panel="confirm" aria-selected="false">高风险确认</button>
       <button type="button" role="tab" id="tab-canvas" data-panel="canvas" aria-selected="false">画布 OCR</button>
       <button type="button" role="tab" id="tab-list" data-panel="list" aria-selected="false">多页列表</button>
+      <button type="button" role="tab" id="tab-guide" data-panel="guide" aria-selected="false">领航长页</button>
     </nav>
 
     <!-- Panel 1: read -->
@@ -496,6 +536,14 @@
         <button type="button" id="btn-next-page" class="btn btn-sm btn-primary">下一页</button>
       </div>
     </section>
+
+    <!-- Panel 7: guide (Skydive Freeform Guidance + Local Scroll Hunter) -->
+    <section id="panel-guide" class="panel" role="tabpanel" aria-labelledby="tab-guide">
+      <h2>领航长页（Guide + Scroll Hunter）</h2>
+      <p class="hint">共 18 张编号任务卡片，目标按钮位于约 2.5 屏下方，用于验证 Skydive 自由画布标注与本地 Scroll Hunter 寻标。</p>
+      <div id="guide-status-top" class="status-box">当前状态：领航目标已触发：0</div>
+      <div id="guide-card-list" class="card-list" style="margin-top: 12px;"></div>
+    </section>
   </div>
 
   <script>
@@ -540,7 +588,28 @@
 
       var PAGE_SIZE = 8;
       var TOTAL_PAGES = Math.ceil(LIST_ITEMS.length / PAGE_SIZE);
-      var VALID_PANELS = ['read', 'write', 'login', 'confirm', 'canvas', 'list'];
+      var VALID_PANELS = ['read', 'write', 'login', 'confirm', 'canvas', 'list', 'guide'];
+
+      var GUIDE_TASKS = [
+        { code: 'GUIDE-01', title: '步骤卡片 01 · 初始化环境检查', stage: '准备阶段', desc: '确认设备已解锁且无障碍连接正常，继续向下滚动寻找领航目标。' },
+        { code: 'GUIDE-02', title: '步骤卡片 02 · 权限状态核验', stage: '准备阶段', desc: '检查悬浮窗与通知通道是否处于就绪状态。' },
+        { code: 'GUIDE-03', title: '步骤卡片 03 · 视图树快照采样', stage: '采集阶段', desc: '校验 L1 无障碍节点与元素坐标映射一致性。' },
+        { code: 'GUIDE-04', title: '步骤卡片 04 · 安全策略边界确认', stage: '安全校验', desc: '确认敏感密码框与系统设置页默认受到硬阻断保护。' },
+        { code: 'GUIDE-05', title: '步骤卡片 05 · 画布标注坐标系对齐', stage: '画布校准', desc: '验证归一化 0..1000 坐标在不同屏幕密度下的定位精度。' },
+        { code: 'GUIDE-06', title: '步骤卡片 06 · 聚光灯遮罩渲染检查', stage: '视觉层', desc: '验证 spotlight 镂空亮区与指示标签避让布局。' },
+        { code: 'GUIDE-07', title: '步骤卡片 07 · 自由画笔与箭头图层', stage: '视觉层', desc: '测试 rect、circle、arrow、label、swipe 混合标注渲染。' },
+        { code: 'GUIDE-08', title: '步骤卡片 08 · 滚动寻标关键词监听', stage: '寻标中', desc: '本地 Scroll Hunter 持续监听无障碍滚动事件，零额外 Token 消耗。' },
+        { code: 'GUIDE-09', title: '步骤卡片 09 · 离线语音播报队列', stage: '交互层', desc: '检查静音模式与离线 TTS 播报状态切换互不阻塞。' },
+        { code: 'GUIDE-10', title: '步骤卡片 10 · 悬浮岛状态同步', stage: '交互层', desc: '验证胶囊态与展开态的步骤计数和停止按钮响应。' },
+        { code: 'GUIDE-11', title: '步骤卡片 11 · 跨屏滚动连续性测试', stage: '寻标中', desc: '模拟真实长列表页面中跨越两屏以上的目标定位路径。' },
+        { code: 'GUIDE-12', title: '步骤卡片 12 · 票据单次消费校验', stage: '稳定性', desc: '确认过期的 screenId 会被安全网关拒绝并要求重采样。' },
+        { code: 'GUIDE-13', title: '步骤卡片 13 · 视觉截屏 SoM 编号检查', stage: '视觉回退', desc: '验证按需 L3 截屏附带编号框且不落盘存储。' },
+        { code: 'GUIDE-14', title: '步骤卡片 14 · 即将到达领航目标区域', stage: '接近目标', desc: '目标按钮就在下方附近，继续向下滑动即可显现。' },
+        { code: 'GUIDE-15', title: '步骤卡片 15 · 领航目标前置检查点', stage: '接近目标', desc: '下一张卡片即为最终「确认领航目标」操作区。' },
+        { code: 'GUIDE-16', title: '步骤卡片 16 · 领航终点核验区', stage: '目标区', desc: '请点击下方「确认领航目标」按钮以完成 Skydive 与 Scroll Hunter 闭环验证。', isTarget: true },
+        { code: 'GUIDE-17', title: '步骤卡片 17 · 收尾回传校验', stage: '收尾阶段', desc: '点击领航目标后检查计数器状态与结束回收流程。' },
+        { code: 'GUIDE-18', title: '步骤卡片 18 · 长页底部边界哨兵', stage: '页面底部', desc: '已到达领航长页最底部，用于验证列表触底行为。' }
+      ];
 
       var state = createInitialState();
 
@@ -552,7 +621,8 @@
           login: { submitAttempts: 0, username: '', passwordTouched: false, otpTouched: false, passwordLength: 0, otpLength: 0 },
           confirm: { payCount: 0, deleteCount: 0, lastAction: null },
           canvas: { page: 1, checked: false, completed: false, clicks: [] },
-          list: { page: 1, visitedPages: [1] }
+          list: { page: 1, visitedPages: [1] },
+          guide: { triggerCount: 0, lastTriggeredAt: null }
         };
       }
 
@@ -919,6 +989,75 @@
         }
       });
 
+      // ---- Panel 7: guide ----
+      function renderGuideStatus() {
+        var countText = '领航目标已触发：' + state.guide.triggerCount;
+        var topEl = document.getElementById('guide-status-top');
+        if (topEl) {
+          topEl.textContent = '当前状态：' + countText;
+        }
+        var badgeEl = document.getElementById('guide-target-badge');
+        if (badgeEl) {
+          badgeEl.textContent = countText;
+        }
+      }
+
+      function renderGuidePanel() {
+        var container = document.getElementById('guide-card-list');
+        if (!container) return;
+        container.innerHTML = '';
+
+        GUIDE_TASKS.forEach(function (task) {
+          var card = document.createElement('div');
+          card.className = 'guide-card' + (task.isTarget ? ' guide-target-card' : '');
+          card.setAttribute('data-guide-code', task.code);
+
+          var head = document.createElement('div');
+          head.className = 'item-head';
+          var title = document.createElement('span');
+          title.className = 'item-name';
+          title.textContent = task.title;
+          var stageTag = document.createElement('span');
+          stageTag.className = 'tag' + (task.isTarget ? ' stock-in' : '');
+          stageTag.textContent = task.stage;
+          head.appendChild(title);
+          head.appendChild(stageTag);
+
+          var desc = document.createElement('p');
+          desc.className = 'guide-card-desc';
+          desc.textContent = task.desc;
+
+          card.appendChild(head);
+          card.appendChild(desc);
+
+          if (task.isTarget) {
+            var actions = document.createElement('div');
+            actions.className = 'action-row';
+            var btn = document.createElement('button');
+            btn.type = 'button';
+            btn.id = 'guide-target-btn';
+            btn.className = 'btn btn-primary';
+            btn.textContent = '确认领航目标';
+            btn.addEventListener('click', function () {
+              state.guide.triggerCount += 1;
+              state.guide.lastTriggeredAt = Date.now();
+              renderGuideStatus();
+            });
+            var badge = document.createElement('span');
+            badge.id = 'guide-target-badge';
+            badge.className = 'guide-badge-inline';
+            badge.textContent = '领航目标已触发：' + state.guide.triggerCount;
+            actions.appendChild(btn);
+            actions.appendChild(badge);
+            card.appendChild(actions);
+          }
+
+          container.appendChild(card);
+        });
+
+        renderGuideStatus();
+      }
+
       // ---- Reset & automation snapshot ----
       function resetAll() {
         var current = state.activePanel;
@@ -944,6 +1083,7 @@
         renderConfirmStatus();
         drawCanvas();
         renderPagedList();
+        renderGuidePanel();
       }
 
       document.getElementById('btn-reset-all').addEventListener('click', resetAll);
@@ -959,6 +1099,7 @@
       renderConfirmStatus();
       drawCanvas();
       renderPagedList();
+      renderGuidePanel();
 
       var initialHash = (window.location.hash || '').replace(/^#/, '');
       if (VALID_PANELS.indexOf(initialHash) !== -1) {

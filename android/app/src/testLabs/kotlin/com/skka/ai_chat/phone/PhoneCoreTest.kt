@@ -223,12 +223,15 @@ class PhoneCoreTest {
     @Test
     fun cancellationScreenOffAndA11yStatesInterruptProperly() {
         val env = FakePhoneEnv()
+        env.fakeDriver.currentFrame = FakePhoneDriver.sampleFrame(
+            packageName = "com.eg.android.AlipayGphone",
+        )
         val core = PhoneCore(env = env)
 
         // Stop during confirmation invalidates action before driver tap executes.
         val s1 = core.dispatch("phone_screen", emptyMap(), caller).screenId!!
         env.confirmationHandler = { _, _ ->
-            core.stopActiveTask(reason = "User tapped Stop")
+            core.stopActiveTask(reason = "用户主动停止")
             ConfirmationDecision.ALLOWED
         }
         val cancelledTap = core.dispatch("phone_tap", mapOf("screen" to s1, "id" to 2), caller)
@@ -432,6 +435,7 @@ class PhoneCoreTest {
     @Test
     fun postConfirmationToctouAbortsWithStaleScreenWhenForegroundChanges() {
         val env = FakePhoneEnv()
+        env.fakeDriver.currentFrame = FakePhoneDriver.sampleFrame(packageName = "com.eg.android.AlipayGphone")
         val core = PhoneCore(env = env)
 
         // Tap element: foreground switches to denied package while confirmation modal is open.
@@ -446,7 +450,7 @@ class PhoneCoreTest {
         assertFalse(env.fakeDriver.recordedCalls.any { it.startsWith("tapNode") })
 
         // Reset foreground and test typeText TOCTOU.
-        env.fakeDriver.currentFrame = FakePhoneDriver.sampleFrame(packageName = "com.example.shop")
+        env.fakeDriver.currentFrame = FakePhoneDriver.sampleFrame(packageName = "com.eg.android.AlipayGphone")
         val s2 = core.dispatch("phone_screen", emptyMap(), caller).screenId!!
         env.confirmationHandler = { _, _ ->
             env.fakeDriver.currentFrame = FakePhoneDriver.sampleFrame(packageName = "com.other.app")
@@ -478,6 +482,7 @@ class PhoneCoreTest {
 
         // endRun during an active confirmation cancels prompts and aborts the in-flight action.
         env.fakeDriver.onCapture = null
+        env.fakeDriver.currentFrame = FakePhoneDriver.sampleFrame(packageName = "com.eg.android.AlipayGphone")
         val s1 = core.dispatch("phone_screen", emptyMap(), caller).screenId!!
         env.confirmationHandler = { _, _ ->
             core.endRun(caller.sessionId, caller.runId)
@@ -882,10 +887,10 @@ class PhoneCoreTest {
         assertEquals("DELEGATE_STEP", roOut.data["guideStatus"])
         assertFalse(readOnlyEnv.fakeDriver.recordedCalls.any { it.startsWith("tapNode") })
 
-        // 3. High-risk app (WeChat) -> allowDelegateStep is false & DELEGATE_STEP rejected.
+        // 3. High-risk payment app (Alipay) -> allowDelegateStep is false & DELEGATE_STEP rejected.
         val highRiskEnv = FakePhoneEnv()
         highRiskEnv.currentOperationMode = PhoneOperationMode.GUIDE
-        highRiskEnv.fakeDriver.currentFrame = FakePhoneDriver.sampleFrame(packageName = "com.tencent.mm")
+        highRiskEnv.fakeDriver.currentFrame = FakePhoneDriver.sampleFrame(packageName = "com.eg.android.AlipayGphone")
         highRiskEnv.guideHandler = { spec, _ ->
             assertFalse(spec.allowDelegateStep)
             GuideWaitResult(GuideWaitStatus.DELEGATE_STEP)
@@ -1017,5 +1022,267 @@ class PhoneCoreTest {
         assertFalse(deniedPkg.ok)
         assertEquals(PhoneErrorCodes.DENIED_PACKAGE, deniedPkg.errorCode)
         assertFalse(deniedPkg.text.contains("phone_guide"))
+    }
+
+    @Test
+    fun tieredConfirmationAllowsMeituanWechatSearchAndHighlightsIrreversibleTargets() {
+        val env = FakePhoneEnv()
+        val payBounds = RectBounds(120, 1800, 960, 1940)
+        val deleteBounds = RectBounds(200, 900, 880, 1020)
+        env.fakeDriver.currentFrame = FakePhoneDriver.sampleFrame(
+            packageName = "com.sankuai.meituan",
+            elements = listOf(
+                FakePhoneDriver.elem(1, text = "搜索美食"),
+                FakePhoneDriver.elem(2, text = "立即支付", bounds = payBounds),
+            ),
+        )
+        val core = PhoneCore(env = env)
+
+        // Normal search tap in Meituan executes directly without confirmation fatigue.
+        val s1 = core.dispatch("phone_screen", emptyMap(), caller).screenId!!
+        val searchTap = core.dispatch("phone_tap", mapOf("screen" to s1, "id" to 1), caller)
+        assertTrue(searchTap.ok)
+        assertEquals(0, env.confirmationRequests.size)
+
+        // Payment tap in Meituan requires confirmation with targetBounds + friendly app name + highlight lifecycle.
+        val payTap = core.dispatch("phone_tap", mapOf("screen" to searchTap.screenId!!, "id" to 2), caller)
+        assertTrue(payTap.ok)
+        assertEquals(1, env.confirmationRequests.size)
+        val payReq = env.confirmationRequests.single()
+        assertEquals(payBounds, payReq.targetBounds)
+        assertEquals("美团", payReq.targetAppName)
+        assertTrue(payReq.title.contains("美团"))
+        assertFalse(payReq.title.contains("com.sankuai.meituan"))
+        assertEquals(2, env.confirmHighlights.size)
+        assertEquals(payBounds, env.confirmHighlights[0].first)
+        assertEquals(null, env.confirmHighlights[1].first)
+
+        // Normal search tap in WeChat executes directly, while Delete tap requires confirmation with targetBounds.
+        env.fakeDriver.currentFrame = FakePhoneDriver.sampleFrame(
+            packageName = "com.tencent.mm",
+            elements = listOf(
+                FakePhoneDriver.elem(1, text = "搜索聊天记录"),
+                FakePhoneDriver.elem(2, text = "删除", bounds = deleteBounds),
+            ),
+        )
+        val s2 = core.dispatch("phone_screen", emptyMap(), caller).screenId!!
+        val wechatSearch = core.dispatch("phone_tap", mapOf("screen" to s2, "id" to 1), caller)
+        assertTrue(wechatSearch.ok)
+        assertEquals(1, env.confirmationRequests.size)
+
+        val wechatDelete = core.dispatch("phone_tap", mapOf("screen" to wechatSearch.screenId!!, "id" to 2), caller)
+        assertTrue(wechatDelete.ok)
+        assertEquals(2, env.confirmationRequests.size)
+        val delReq = env.confirmationRequests.last()
+        assertEquals(deleteBounds, delReq.targetBounds)
+        assertEquals("微信", delReq.targetAppName)
+        assertEquals(null, env.confirmHighlights.last().first)
+    }
+
+    @Test
+    fun guideModeBlocksDirectMutationsWhileAllowingOpenIntentReadAndGuide() {
+        val env = FakePhoneEnv()
+        env.currentOperationMode = PhoneOperationMode.GUIDE
+        val core = PhoneCore(env = env)
+
+        // Allowed in GUIDE mode: apps, open, intent, screen, collect, guide, guide_clear, handoff.
+        assertTrue(core.dispatch("phone_apps", mapOf("query" to "Shop"), caller).ok)
+        assertTrue(core.dispatch("phone_open", mapOf("app" to "Shop Demo"), caller).ok)
+        assertTrue(core.dispatch("phone_intent", mapOf("kind" to "view", "uri" to "https://example.com"), caller).ok)
+        val screenOut = core.dispatch("phone_screen", emptyMap(), caller)
+        assertTrue(screenOut.ok)
+        val screenId = screenOut.screenId!!
+        assertTrue(core.dispatch("phone_collect", mapOf("max_pages" to 1), caller).ok)
+        assertTrue(
+            core.dispatch("phone_guide", mapOf("instruction" to "点击 Go", "on" to mapOf("text" to "Go")), caller).ok,
+        )
+        assertTrue(core.dispatch("phone_guide_clear", emptyMap(), caller).ok)
+        assertTrue(core.dispatch("phone_handoff", mapOf("reason" to "请完成验证"), caller).ok)
+
+        env.fakeDriver.recordedCalls.clear()
+
+        // Direct UI mutation tools MUST be hard-blocked with GUIDE_MODE_REQUIRES_GUIDE_TOOL.
+        val blocked = listOf(
+            core.dispatch("phone_tap", mapOf("screen" to screenId, "id" to 2), caller),
+            core.dispatch("phone_type", mapOf("screen" to screenId, "id" to 1, "text" to "abc"), caller),
+            core.dispatch("phone_scroll", mapOf("direction" to "down"), caller),
+            core.dispatch("phone_key", mapOf("key" to "back"), caller),
+            core.dispatch("phone_run", mapOf("steps" to listOf(mapOf("action" to "tap", "on" to mapOf("text" to "Go")))), caller),
+        )
+        for (out in blocked) {
+            assertFalse("Expected GUIDE mode block for: ${out.text}", out.ok)
+            assertEquals(PhoneErrorCodes.GUIDE_MODE_REQUIRES_GUIDE_TOOL, out.errorCode)
+            assertTrue("Expected phone_guide instruction in: ${out.text}", out.text.contains("phone_guide"))
+        }
+        assertFalse(
+            env.fakeDriver.recordedCalls.any {
+                it.startsWith("tap") || it.startsWith("type") || it.startsWith("scroll") || it.startsWith("pressKey")
+            },
+        )
+    }
+
+    @Test
+    fun autoDegradeOnHighRiskUsesGuideSpotlightInsteadOfAutoClicking() {
+        val env = FakePhoneEnv()
+        env.currentOperationMode = PhoneOperationMode.AUTO
+        env.currentPolicies = PhonePolicies.default().copy(autoDegradeOnHighRisk = true)
+        val payBounds = RectBounds(100, 1600, 980, 1740)
+        env.fakeDriver.currentFrame = FakePhoneDriver.sampleFrame(
+            packageName = "com.sankuai.meituan",
+            elements = listOf(
+                FakePhoneDriver.elem(1, text = "立即支付", bounds = payBounds),
+            ),
+        )
+        env.guideHandler = { spec, _ ->
+            assertEquals(GuideStyle.SPOTLIGHT, spec.style)
+            assertFalse(spec.allowDelegateStep)
+            assertTrue(spec.instruction.contains("检测到高风险操作"))
+            assertTrue(spec.annotations.isNotEmpty())
+            GuideWaitResult(GuideWaitStatus.USER_ACTED, detail = "user_confirmed_tap")
+        }
+        val core = PhoneCore(env = env)
+
+        val s1 = core.dispatch("phone_screen", emptyMap(), caller).screenId!!
+        val out = core.dispatch("phone_tap", mapOf("screen" to s1, "id" to 1), caller)
+        assertTrue(out.ok)
+        assertEquals(0, env.confirmationRequests.size)
+        assertEquals(1, env.guideRequests.size)
+        assertFalse(env.fakeDriver.recordedCalls.any { it.startsWith("tapNode") })
+        assertTrue(env.thinkingStatuses.contains("已操作，正在分析下一步…"))
+
+        // If user cancels the degraded guide spotlight, return CONFIRMATION_CANCELLED.
+        env.guideHandler = { _, _ -> GuideWaitResult(GuideWaitStatus.CANCELLED) }
+        val s2 = core.dispatch("phone_screen", emptyMap(), caller).screenId!!
+        val cancelled = core.dispatch("phone_tap", mapOf("screen" to s2, "id" to 1), caller)
+        assertFalse(cancelled.ok)
+        assertEquals(PhoneErrorCodes.CONFIRMATION_CANCELLED, cancelled.errorCode)
+        assertFalse(env.fakeDriver.recordedCalls.any { it.startsWith("tapNode") })
+    }
+
+    @Test
+    fun endRunClassifiesAllFiveRunCompletionKindsCorrectly() {
+        // 1. IDLE_NO_PHONE_USE when no phone tool ran.
+        run {
+            val env = FakePhoneEnv()
+            val core = PhoneCore(env = env)
+            core.endRun("s1", "idle-run")
+            val completion = env.runCompletions.single()
+            assertEquals(PhoneRunCompletionKind.IDLE_NO_PHONE_USE, completion.kind)
+            assertEquals("", completion.title)
+            assertEquals("", completion.summary)
+            assertFalse(completion.autoReturnRecommended)
+        }
+
+        // 2. INFO_QUERY for read-only / collect tasks, honoring autoReturnAfterQuery.
+        run {
+            val env = FakePhoneEnv()
+            env.currentPolicies = PhonePolicies.default().copy(autoReturnAfterQuery = true)
+            val core = PhoneCore(env = env)
+            val c = PhoneCaller("s1", "query-run", "c1")
+            assertTrue(core.dispatch("phone_screen", emptyMap(), c).ok)
+            assertTrue(core.dispatch("phone_collect", mapOf("max_pages" to 1), c).ok)
+            core.endRun(c.sessionId, c.runId)
+            val completion = env.runCompletions.single()
+            assertEquals(PhoneRunCompletionKind.INFO_QUERY, completion.kind)
+            assertEquals("已完成，点此查看结果", completion.title)
+            assertTrue(completion.autoReturnRecommended)
+        }
+
+        // 3. ACTION_IN_APP for in-app write/tap actions, NEVER auto-returning even if autoReturnAfterQuery is true.
+        run {
+            val env = FakePhoneEnv()
+            env.currentPolicies = PhonePolicies.default().copy(autoReturnAfterQuery = true)
+            val core = PhoneCore(env = env)
+            val c = PhoneCaller("s1", "action-run", "c1")
+            val s1 = core.dispatch("phone_screen", emptyMap(), c).screenId!!
+            assertTrue(core.dispatch("phone_tap", mapOf("screen" to s1, "id" to 2), c).ok)
+            core.endRun(c.sessionId, c.runId)
+            val completion = env.runCompletions.single()
+            assertEquals(PhoneRunCompletionKind.ACTION_IN_APP, completion.kind)
+            assertEquals("已完成", completion.title)
+            assertFalse(completion.autoReturnRecommended)
+        }
+
+        // 4. HANDOFF_OR_BLOCKED when run ends in handoff or security block.
+        run {
+            val env = FakePhoneEnv()
+            env.fakeDriver.currentFrame = FakePhoneDriver.sampleFrame(secureWindow = true)
+            val core = PhoneCore(env = env)
+            val c = PhoneCaller("s1", "handoff-run", "c1")
+            assertFalse(core.dispatch("phone_screen", emptyMap(), c).ok)
+            core.endRun(c.sessionId, c.runId)
+            val completion = env.runCompletions.single()
+            assertEquals(PhoneRunCompletionKind.HANDOFF_OR_BLOCKED, completion.kind)
+            assertEquals("需要你继续操作", completion.title)
+            assertFalse(completion.autoReturnRecommended)
+        }
+
+        // 5. CANCELLED when run ends cancelled.
+        run {
+            val env = FakePhoneEnv()
+            val core = PhoneCore(env = env)
+            val c = PhoneCaller("s1", "cancel-run", "c1")
+            assertTrue(core.dispatch("phone_screen", emptyMap(), c).ok)
+            core.endRun(c.sessionId, c.runId, cancelled = true, summary = "用户已手动停止")
+            val completion = env.runCompletions.single()
+            assertEquals(PhoneRunCompletionKind.CANCELLED, completion.kind)
+            assertEquals("已停止操作", completion.title)
+            assertEquals("用户已手动停止", completion.summary)
+            assertFalse(completion.autoReturnRecommended)
+        }
+    }
+
+    @Test
+    fun actionIndicatorsThinkingStatusAndChineseCopyWithFriendlyAppNamesWork() {
+        val env = FakePhoneEnv()
+        env.appDisplayNames["com.custom.notes"] = "随手记"
+        env.fakeDriver.currentFrame = FakePhoneDriver.sampleFrame(
+            packageName = "com.google.android.deskclock",
+            elements = listOf(
+                FakePhoneDriver.elem(1, text = "新建闹钟", bounds = RectBounds(100, 200, 300, 280)),
+                FakePhoneDriver.elem(2, text = "删除闹钟", bounds = RectBounds(100, 400, 300, 480)),
+            ),
+        )
+        val core = PhoneCore(env = env)
+
+        // Screen read shows friendly Chinese app name ("时钟"), never raw package name in detail.
+        val s1 = core.dispatch("phone_screen", emptyMap(), caller).screenId!!
+        assertTrue(env.islandUpdates.last().contains("正在查看屏幕"))
+        assertTrue(env.islandUpdates.last().contains("时钟"))
+        assertFalse(env.islandUpdates.last().substringAfter("|").contains("com.google.android.deskclock"))
+
+        // Tap emits virtual AI action indicator at target center.
+        val tapOut = core.dispatch("phone_tap", mapOf("screen" to s1, "id" to 1), caller)
+        assertTrue(tapOut.ok)
+        assertEquals(1, env.actionIndicators.size)
+        assertEquals(200, env.actionIndicators[0].x)
+        assertEquals(240, env.actionIndicators[0].y)
+
+        // Scroll emits swipe start & end coordinates.
+        assertTrue(core.dispatch("phone_scroll", mapOf("direction" to "down"), caller).ok)
+        assertEquals(2, env.actionIndicators.size)
+        assertNotNull(env.actionIndicators[1].endX)
+        assertNotNull(env.actionIndicators[1].endY)
+
+        // Custom app display name via env.resolveAppDisplayName used on confirmation title.
+        env.fakeDriver.currentFrame = FakePhoneDriver.sampleFrame(
+            packageName = "com.custom.notes",
+            elements = listOf(
+                FakePhoneDriver.elem(1, text = "删除全部", bounds = RectBounds(50, 50, 250, 130)),
+            ),
+        )
+        val s2 = core.dispatch("phone_screen", emptyMap(), caller).screenId!!
+        assertTrue(core.dispatch("phone_tap", mapOf("screen" to s2, "id" to 1), caller).ok)
+        assertEquals("随手记", env.confirmationRequests.last().targetAppName)
+        assertTrue(env.confirmationRequests.last().title.contains("随手记"))
+
+        // Guide completion triggers thinking status immediately; interjection triggers adjustment thinking status.
+        env.currentOperationMode = PhoneOperationMode.GUIDE
+        env.guideHandler = { _, _ -> GuideWaitResult(GuideWaitStatus.USER_ACTED) }
+        env.pendingInterjections.add("换一个闹钟时间")
+        val guideOut = core.dispatch("phone_guide", mapOf("instruction" to "请点击保存"), caller)
+        assertTrue(guideOut.ok)
+        assertTrue(env.thinkingStatuses.contains("已操作，正在分析下一步…"))
+        assertTrue(env.thinkingStatuses.contains("已收到指令，正在调整…"))
     }
 }

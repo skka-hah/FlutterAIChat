@@ -23,8 +23,19 @@ final productToolHandlersProvider =
 typedef ProductTurnCleanup = Future<void> Function({
   required String sessionId,
   required String runId,
+  bool cancelled,
 });
 
 /// Optional product-specific turn cleanup injected only by the selected entry point.
 final productTurnCleanupProvider =
     Provider<ProductTurnCleanup?>((ref) => null);
+
+/// Optional product-specific runtime context sections appended to the planner's
+/// runtime user context snapshot.
+typedef ProductRuntimeContextProvider = Future<List<String>> Function(
+  int? groupId,
+);
+
+/// Optional product-specific runtime context injected only by the selected entry point.
+final productRuntimeContextProvider =
+    Provider<ProductRuntimeContextProvider?>((ref) => null);

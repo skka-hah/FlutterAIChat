@@ -59,7 +59,7 @@ class TurnHarness {
   final TranscriptBuilderService _transcriptBuilderService;
   final TurnVerifier _turnVerifier;
   final ToolCallService _toolCallService;
-  final DecisionToolCallExecutor _decisionToolCallExecutor;
+  late final DecisionToolCallExecutor _decisionToolCallExecutor;
   final AgentLoopLimits _limits;
   final SessionContextService? _sessionContextService;
   final ChatStorage _chatStorage;
@@ -67,37 +67,7 @@ class TurnHarness {
   final ExplicitSkillInvocationParser? _explicitSkillParser;
   final EphemeralToolVisualBuffer _ephemeralVisualBuffer;
 
-  TurnHarness._({
-    required AgentPlannerService plannerService,
-    required ChatTurnRepository turnRepository,
-    required ChatTurnStepRepository? stepRepository,
-    required ChatEventRepository eventRepository,
-    required TranscriptBuilderService transcriptBuilderService,
-    required TurnVerifier turnVerifier,
-    required ToolCallService toolCallService,
-    required ChatStorage chatStorage,
-    required DecisionToolCallExecutor decisionToolCallExecutor,
-    required SessionContextService? sessionContextService,
-    required FollowUpDispatchQueue? followUpDispatchQueue,
-    required ExplicitSkillInvocationParser? explicitSkillParser,
-    required AgentLoopLimits limits,
-    required EphemeralToolVisualBuffer ephemeralVisualBuffer,
-  })  : _plannerService = plannerService,
-        _turnRepository = turnRepository,
-        _stepRepository = stepRepository,
-        _eventRepository = eventRepository,
-        _transcriptBuilderService = transcriptBuilderService,
-        _turnVerifier = turnVerifier,
-        _toolCallService = toolCallService,
-        _chatStorage = chatStorage,
-        _decisionToolCallExecutor = decisionToolCallExecutor,
-        _sessionContextService = sessionContextService,
-        _followUpDispatchQueue = followUpDispatchQueue,
-        _explicitSkillParser = explicitSkillParser,
-        _limits = limits,
-        _ephemeralVisualBuffer = ephemeralVisualBuffer;
-
-  factory TurnHarness({
+  TurnHarness({
     required AgentPlannerService plannerService,
     required ChatTurnRepository turnRepository,
     ChatTurnStepRepository? turnStepRepository,
@@ -112,33 +82,30 @@ class TurnHarness {
     DecisionToolCallExecutor? decisionToolCallExecutor,
     EphemeralToolVisualBuffer? ephemeralVisualBuffer,
     AgentLoopLimits limits = const AgentLoopLimits(),
-  }) {
-    final visualBuffer = ephemeralVisualBuffer ?? EphemeralToolVisualBuffer();
-    return TurnHarness._(
-      plannerService: plannerService,
-      turnRepository: turnRepository,
-      stepRepository: turnStepRepository,
-      eventRepository: eventRepository,
-      transcriptBuilderService: transcriptBuilderService,
-      turnVerifier: turnVerifier,
-      toolCallService: toolCallService,
-      chatStorage: chatStorage,
-      decisionToolCallExecutor: decisionToolCallExecutor ??
-          DefaultDecisionToolCallExecutor(
-            turnRepository: turnRepository,
-            stepRepository: turnStepRepository,
-            eventRepository: eventRepository,
-            toolCallService: toolCallService,
-            hasWaitingSteer: followUpDispatchQueue?.hasWaitingSteer,
-            limits: limits,
-            onEphemeralVisualObservation: visualBuffer.record,
-          ),
-      sessionContextService: sessionContextService,
-      followUpDispatchQueue: followUpDispatchQueue,
-      explicitSkillParser: explicitSkillParser,
-      limits: limits,
-      ephemeralVisualBuffer: visualBuffer,
-    );
+  })  : _plannerService = plannerService,
+        _turnRepository = turnRepository,
+        _stepRepository = turnStepRepository,
+        _eventRepository = eventRepository,
+        _transcriptBuilderService = transcriptBuilderService,
+        _turnVerifier = turnVerifier,
+        _toolCallService = toolCallService,
+        _chatStorage = chatStorage,
+        _sessionContextService = sessionContextService,
+        _followUpDispatchQueue = followUpDispatchQueue,
+        _explicitSkillParser = explicitSkillParser,
+        _limits = limits,
+        _ephemeralVisualBuffer =
+            ephemeralVisualBuffer ?? EphemeralToolVisualBuffer() {
+    _decisionToolCallExecutor = decisionToolCallExecutor ??
+        DefaultDecisionToolCallExecutor(
+          turnRepository: turnRepository,
+          stepRepository: turnStepRepository,
+          eventRepository: eventRepository,
+          toolCallService: toolCallService,
+          hasWaitingSteer: followUpDispatchQueue?.hasWaitingSteer,
+          limits: limits,
+          onEphemeralVisualObservation: _ephemeralVisualBuffer.record,
+        );
   }
 
   Stream<ChatEvent> runTurn({

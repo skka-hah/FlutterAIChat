@@ -29,7 +29,10 @@ import com.skka.ai_chat.phone.PhoneEnv
 import com.skka.ai_chat.phone.PhoneErrorCodes
 import com.skka.ai_chat.phone.PhoneOperationMode
 import com.skka.ai_chat.phone.PhonePolicies
+import com.skka.ai_chat.phone.PhoneRunCompletion
+import com.skka.ai_chat.phone.PhoneRunCompletionKind
 import com.skka.ai_chat.phone.PhoneUnlocks
+import com.skka.ai_chat.phone.RectBounds
 import com.skka.ai_chat.phone.ScreenElement
 import com.skka.ai_chat.phone.ScreenFrame
 import com.skka.ai_chat.phone.ScreenshotImage
@@ -40,6 +43,7 @@ import io.flutter.plugin.common.MethodChannel
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
@@ -65,7 +69,17 @@ internal object LabsPhoneHost : PhoneEnv, PhoneDriver {
     private const val KEY_OPERATION_MODE = "operation_mode"
     private const val KEY_GUIDE_STYLE = "guide_style"
     private const val KEY_TTS_ENABLED = "tts_enabled"
+    private const val KEY_AUTO_RETURN_AFTER_QUERY = "auto_return_after_query"
     private const val DEFAULT_OPEN_SETTLE_MS = 380L
+    private const val MAX_APP_LABEL_CACHE_SIZE = 128
+
+    internal data class EndRunArgs(
+        val sessionId: String,
+        val runId: String,
+        val cancelled: Boolean,
+        val summary: String?,
+        val completionHint: String?,
+    )
 
     private val mainHandler: Handler by lazy { Handler(Looper.getMainLooper()) }
     private val workerExecutor by lazy {
@@ -82,6 +96,7 @@ internal object LabsPhoneHost : PhoneEnv, PhoneDriver {
     private val stateLock = Any()
     private val interjections = ConcurrentLinkedQueue<String>()
     private val callbacksWired = AtomicBoolean(false)
+    private val appDisplayNameCache = ConcurrentHashMap<String, String>()
 
     @Volatile private var appContext: Context? = null
     @Volatile private var eventSink: EventChannel.EventSink? = null
@@ -94,6 +109,7 @@ internal object LabsPhoneHost : PhoneEnv, PhoneDriver {
     @Volatile private var cachedMode: PhoneOperationMode? = null
     @Volatile private var cachedGuideStyle: GuideStyle? = null
     @Volatile private var cachedTtsEnabled: Boolean? = null
+    @Volatile private var cachedAutoReturnAfterQuery: Boolean? = null
     @Volatile private var lastGuideSpeakText: String? = null
     @Volatile private var activeGuideWaitHandle: LabsPhoneA11yService.GuideWaitHandle? = null
 
@@ -170,11 +186,12 @@ internal object LabsPhoneHost : PhoneEnv, PhoneDriver {
     }
 
     fun stopActiveTask(
-        reason: String = "Stopped by user",
+        reason: String = "用户主动停止任务",
         interrupted: Boolean = true,
     ) {
         lastTaskInterrupted = interrupted
         signalActiveGuideWait(GuideWaitResult(GuideWaitStatus.CANCELLED, detail = reason))
+        LabsPhoneA11yService.instance?.clearRevealedGraceTarget()
         LabsGuideCanvasOverlay.clear()
         LabsGuideTts.stop()
         lastGuideSpeakText = null
@@ -193,6 +210,81 @@ internal object LabsPhoneHost : PhoneEnv, PhoneDriver {
             )
         }
     }
+
+    fun endRun(
+        sessionId: String,
+        runId: String,
+        cancelled: Boolean = false,
+        summary: String? = null,
+        completionHint: String? = null,
+    ) {
+        val ctx = appContext
+        signalActiveGuideWait(GuideWaitResult(GuideWaitStatus.CANCELLED, detail = "run_ended"))
+        LabsPhoneA11yService.instance?.clearRevealedGraceTarget()
+        LabsGuideCanvasOverlay.clear()
+        LabsGuideTts.stop()
+        lastGuideSpeakText = null
+        core.endRun(
+            sessionId = sessionId,
+            runId = runId,
+            cancelled = cancelled,
+            summary = summary,
+            completionHint = completionHint,
+        )
+        lastCapturedScreenId = null
+        lastTaskInterrupted = false
+        // Stop foreground service cleanly while letting any active TYPE_APPLICATION_OVERLAY
+        // completion card shown by core.endRun -> showRunCompletion live until dismissed.
+        ctx?.let { LabsPhoneForegroundService.stop(it) }
+        notifyStatusChanged()
+    }
+
+    fun bringLabsAppToForeground(context: Context? = appContext): Boolean {
+        val ctx = (context ?: appContext)?.applicationContext ?: return false
+        LabsPhoneForegroundService.cancelCompletionNotification(ctx)
+        LabsOverlayIsland.dismissCompletionCard()
+        val launchIntent = try {
+            ctx.packageManager.getLaunchIntentForPackage(ctx.packageName)
+        } catch (_: RuntimeException) {
+            null
+        } ?: return false
+        launchIntent.addFlags(
+            Intent.FLAG_ACTIVITY_NEW_TASK or
+                Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                Intent.FLAG_ACTIVITY_REORDER_TO_FRONT,
+        )
+        return try {
+            ctx.startActivity(launchIntent)
+            true
+        } catch (_: RuntimeException) {
+            false
+        }
+    }
+
+    internal fun parseEndRunArgs(args: Map<*, *>?): EndRunArgs {
+        val sessionId = (args?.get("sessionId") as? String)?.trim().orEmpty()
+        val runId = (args?.get("runId") as? String)?.trim().orEmpty()
+        val cancelled = args?.get("cancelled") as? Boolean ?: false
+        val summary = (args?.get("summary") as? String)?.trim()?.takeIf { it.isNotEmpty() }
+        val completionHint = (args?.get("completionHint") as? String)?.trim()?.takeIf { it.isNotEmpty() }
+        return EndRunArgs(
+            sessionId = sessionId,
+            runId = runId,
+            cancelled = cancelled,
+            summary = summary,
+            completionHint = completionHint,
+        )
+    }
+
+    internal fun formatInstalledAppsForChannel(apps: List<InstalledApp>): List<Map<String, Any?>> =
+        apps.map { app ->
+            mapOf(
+                "package" to app.packageName,
+                "packageName" to app.packageName,
+                "label" to app.label,
+            )
+        }
 
     // -------------------------------------------------------------------------
     // MethodChannel Dispatch
@@ -223,7 +315,13 @@ internal object LabsPhoneHost : PhoneEnv, PhoneDriver {
                 result.success(buildStatusMap(ctx))
             }
 
-            "setGuidePreferences" -> {
+            "setGuidePreferences",
+            "updateSettings",
+            -> {
+                val rawMode = args?.get("mode") as? String
+                if (!rawMode.isNullOrBlank()) {
+                    applyOperationMode(ctx, PhoneOperationMode.fromWire(rawMode), fromOverlay = false)
+                }
                 val rawStyle = args?.get("guideStyle") as? String
                 if (!rawStyle.isNullOrBlank()) {
                     persistGuideStyle(ctx, GuideStyle.fromWire(rawStyle))
@@ -235,8 +333,25 @@ internal object LabsPhoneHost : PhoneEnv, PhoneDriver {
                         LabsGuideTts.stop()
                     }
                 }
+                val rawAutoReturn = args?.get("autoReturnAfterQuery") as? Boolean
+                if (rawAutoReturn != null) {
+                    persistAutoReturnAfterQuery(ctx, rawAutoReturn)
+                    val currentPolicies = loadPolicies(ctx)
+                    if (currentPolicies.autoReturnAfterQuery != rawAutoReturn) {
+                        persistPolicies(ctx, currentPolicies.copy(autoReturnAfterQuery = rawAutoReturn))
+                    }
+                }
                 notifyStatusChanged()
                 result.success(buildStatusMap(ctx))
+            }
+
+            "listInstalledApps" -> {
+                val query = (args?.get("query") as? String)?.trim()?.takeIf { it.isNotEmpty() }
+                selfCheckExecutor.execute {
+                    val apps = LabsIntentLauncher(ctx).listInstalledApps(query)
+                    val payload = formatInstalledAppsForChannel(apps)
+                    mainHandler.post { result.success(payload) }
+                }
             }
 
             "clearGuide" -> {
@@ -282,6 +397,9 @@ internal object LabsPhoneHost : PhoneEnv, PhoneDriver {
                     return
                 }
                 persistPolicies(ctx, updated)
+                if (updated.autoReturnAfterQuery != loadAutoReturnAfterQuery(ctx)) {
+                    persistAutoReturnAfterQuery(ctx, updated.autoReturnAfterQuery)
+                }
                 val statusMap = buildStatusMap(ctx)
                 emitEvent(mapOf("type" to "status_changed", "status" to statusMap))
                 result.success(
@@ -318,10 +436,12 @@ internal object LabsPhoneHost : PhoneEnv, PhoneDriver {
                     val normalizedArgs = normalizeToolArguments(tool, rawToolArgs)
                     lastTaskInterrupted = false
                     if (isEnabled() && tool != "phone_apps") {
+                        LabsPhoneForegroundService.cancelCompletionNotification(ctx)
+                        LabsOverlayIsland.dismissCompletionCard()
                         LabsPhoneForegroundService.startOrUpdate(
                             ctx,
                             headline = "AI 手机操控运行中",
-                            detail = "正在执行 $tool",
+                            detail = friendlyToolDetail(tool),
                         )
                     }
                     val output = try {
@@ -347,18 +467,14 @@ internal object LabsPhoneHost : PhoneEnv, PhoneDriver {
             }
 
             "endRun" -> {
-                val sessionId = (args?.get("sessionId") as? String)?.trim().orEmpty()
-                val runId = (args?.get("runId") as? String)?.trim().orEmpty()
-                signalActiveGuideWait(GuideWaitResult(GuideWaitStatus.CANCELLED, detail = "run_ended"))
-                LabsGuideCanvasOverlay.clear()
-                LabsGuideTts.stop()
-                lastGuideSpeakText = null
-                core.endRun(sessionId, runId)
-                lastCapturedScreenId = null
-                lastTaskInterrupted = false
-                LabsOverlayIsland.dismiss()
-                LabsPhoneForegroundService.stop(ctx)
-                notifyStatusChanged()
+                val parsed = parseEndRunArgs(args)
+                endRun(
+                    sessionId = parsed.sessionId,
+                    runId = parsed.runId,
+                    cancelled = parsed.cancelled,
+                    summary = parsed.summary,
+                    completionHint = parsed.completionHint,
+                )
                 result.success(true)
             }
 
@@ -491,6 +607,89 @@ internal object LabsPhoneHost : PhoneEnv, PhoneDriver {
         return loadTtsEnabled(ctx)
     }
 
+    override fun autoReturnAfterQuery(): Boolean {
+        val ctx = appContext ?: return cachedAutoReturnAfterQuery ?: policies().autoReturnAfterQuery
+        return loadAutoReturnAfterQuery(ctx)
+    }
+
+    override fun showAiActionIndicator(
+        x: Int,
+        y: Int,
+        endX: Int?,
+        endY: Int?,
+        label: String?,
+    ) {
+        val ctx = appContext ?: return
+        LabsGuideCanvasOverlay.showAiActionIndicator(
+            context = ctx,
+            x = x,
+            y = y,
+            endX = endX,
+            endY = endY,
+            label = label,
+        )
+    }
+
+    override fun showThinkingStatus(statusText: String) {
+        val ctx = appContext ?: return
+        LabsOverlayIsland.showThinkingStatus(ctx, statusText)
+    }
+
+    override fun showRunCompletion(completion: PhoneRunCompletion) {
+        val ctx = appContext ?: return
+        LabsGuideCanvasOverlay.clear()
+        if (completion.kind == PhoneRunCompletionKind.INFO_QUERY ||
+            completion.kind == PhoneRunCompletionKind.HANDOFF_OR_BLOCKED
+        ) {
+            LabsPhoneForegroundService.postCompletionNotification(
+                context = ctx,
+                title = completion.title,
+                summary = completion.summary,
+            )
+        }
+        LabsOverlayIsland.showCompletionCard(
+            context = ctx,
+            completion = completion,
+            onReturnToApp = { bringLabsAppToForeground(ctx) },
+            onDismiss = { notifyStatusChanged() },
+        )
+    }
+
+    override fun resolveAppDisplayName(packageName: String): String? {
+        val normalized = packageName.trim()
+        if (normalized.isEmpty()) return null
+        appDisplayNameCache[normalized]?.let { return it }
+        val ctx = appContext ?: return null
+        val resolved = try {
+            val pm = ctx.packageManager
+            val info = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                pm.getApplicationInfo(normalized, PackageManager.ApplicationInfoFlags.of(0))
+            } else {
+                @Suppress("DEPRECATION")
+                pm.getApplicationInfo(normalized, 0)
+            }
+            pm.getApplicationLabel(info)?.toString()?.trim()?.takeIf { it.isNotEmpty() }
+        } catch (_: Exception) {
+            null
+        }
+        if (resolved != null) {
+            if (appDisplayNameCache.size >= MAX_APP_LABEL_CACHE_SIZE) {
+                appDisplayNameCache.clear()
+            }
+            appDisplayNameCache[normalized] = resolved
+        }
+        return resolved
+    }
+
+    override fun highlightConfirmTarget(bounds: RectBounds?, label: String?) {
+        val ctx = appContext ?: return
+        LabsGuideCanvasOverlay.highlightConfirmTarget(
+            context = ctx,
+            bounds = bounds,
+            label = label,
+        )
+    }
+
     override fun showGuideStep(spec: GuideStepSpec, frame: ScreenFrame?): GuideWaitResult {
         val ctx = appContext ?: return GuideWaitResult(GuideWaitStatus.CANCELLED, detail = "host_unavailable")
         if (!LabsOverlayIsland.canDraw(ctx)) {
@@ -547,6 +746,7 @@ internal object LabsPhoneHost : PhoneEnv, PhoneDriver {
                     initialFrame = frame,
                     shouldCancel = { !core.isBusy() || isScreenLocked() },
                     waitHandle = waitHandle,
+                    isPaused = { LabsOverlayIsland.isPaused() },
                 )
             } else {
                 waitHandle.sleepInterruptible(spec.timeoutMs.coerceAtLeast(1_000L))
@@ -697,6 +897,7 @@ internal object LabsPhoneHost : PhoneEnv, PhoneDriver {
             "mode" to loadMode(ctx).wire,
             "guideStyle" to loadGuideStyle(ctx).wire,
             "ttsEnabled" to loadTtsEnabled(ctx),
+            "autoReturnAfterQuery" to loadAutoReturnAfterQuery(ctx),
             "a11yState" to a11yWire,
             "overlayGranted" to overlayGranted,
             "notificationGranted" to notificationGranted,
@@ -708,6 +909,22 @@ internal object LabsPhoneHost : PhoneEnv, PhoneDriver {
             "foregroundPackage" to foreground,
             "policies" to serializePoliciesForFlutter(policies),
         )
+    }
+
+    private fun friendlyToolDetail(tool: String): String = when (tool) {
+        "phone_open" -> "正在打开目标应用"
+        "phone_intent" -> "正在跳转系统功能"
+        "phone_screen" -> "正在读取当前屏幕"
+        "phone_tap" -> "正在点击页面控件"
+        "phone_type" -> "正在输入文本内容"
+        "phone_scroll" -> "正在滑动浏览页面"
+        "phone_key" -> "正在执行系统按键"
+        "phone_collect" -> "正在整理页面信息"
+        "phone_run" -> "正在连续执行操作步骤"
+        "phone_guide" -> "正在引导当前操作步骤"
+        "phone_guide_clear" -> "正在清理屏幕指引"
+        "phone_handoff" -> "等待你手动接管"
+        else -> "正在执行跨应用任务"
     }
 
     private fun executeSelfCheck(ctx: Context): Map<String, Any?> {
@@ -1119,7 +1336,7 @@ internal object LabsPhoneHost : PhoneEnv, PhoneDriver {
     // SharedPreferences Persistence & Policy Wire Mapping
     // -------------------------------------------------------------------------
 
-    private fun normalizeIncomingPoliciesMap(raw: Map<*, *>): Map<String, Any?> {
+    internal fun normalizeIncomingPoliciesMap(raw: Map<*, *>): Map<String, Any?> {
         val out = LinkedHashMap<String, Any?>()
 
         // Deny / blocked packages.
@@ -1148,6 +1365,13 @@ internal object LabsPhoneHost : PhoneEnv, PhoneDriver {
         val autoDismiss = raw["autoDismissEnabled"] ?: raw["autoDismissPopups"] ?: raw["autoDismissSafePopups"]
         if (autoDismiss != null) out["autoDismissEnabled"] = autoDismiss
 
+        if (raw.containsKey("autoReturnAfterQuery")) {
+            out["autoReturnAfterQuery"] = raw["autoReturnAfterQuery"]
+        }
+        if (raw.containsKey("autoDegradeOnHighRisk")) {
+            out["autoDegradeOnHighRisk"] = raw["autoDegradeOnHighRisk"]
+        }
+
         // Unlocks (accept both Dart and Kotlin key names).
         val rawUnlocks = raw["unlocks"] as? Map<*, *>
         if (rawUnlocks != null) {
@@ -1166,8 +1390,10 @@ internal object LabsPhoneHost : PhoneEnv, PhoneDriver {
         return out
     }
 
-    private fun serializePoliciesForFlutter(policies: PhonePolicies): Map<String, Any> = mapOf(
+    internal fun serializePoliciesForFlutter(policies: PhonePolicies): Map<String, Any> = mapOf(
         "autoDismissPopups" to policies.autoDismissEnabled,
+        "autoReturnAfterQuery" to policies.autoReturnAfterQuery,
+        "autoDegradeOnHighRisk" to policies.autoDegradeOnHighRisk,
         "sensitivePackages" to policies.confirmEveryWritePackages,
         "blockedPackages" to policies.denyPackages,
         "alwaysAllowedPackages" to policies.alwaysAllowPackages,
@@ -1244,6 +1470,26 @@ internal object LabsPhoneHost : PhoneEnv, PhoneDriver {
             .apply()
     }
 
+    private fun loadAutoReturnAfterQuery(ctx: Context): Boolean {
+        cachedAutoReturnAfterQuery?.let { return it }
+        val prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val value = if (prefs.contains(KEY_AUTO_RETURN_AFTER_QUERY)) {
+            prefs.getBoolean(KEY_AUTO_RETURN_AFTER_QUERY, false)
+        } else {
+            loadPolicies(ctx).autoReturnAfterQuery
+        }
+        cachedAutoReturnAfterQuery = value
+        return value
+    }
+
+    private fun persistAutoReturnAfterQuery(ctx: Context, enabled: Boolean) {
+        cachedAutoReturnAfterQuery = enabled
+        ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_AUTO_RETURN_AFTER_QUERY, enabled)
+            .apply()
+    }
+
     private fun applyOperationMode(
         ctx: Context,
         nextMode: PhoneOperationMode,
@@ -1313,6 +1559,8 @@ internal object LabsPhoneHost : PhoneEnv, PhoneDriver {
         obj.put("alwaysAllowEnabled", policies.alwaysAllowEnabled)
         obj.put("alwaysAllowPackages", JSONArray(policies.alwaysAllowPackages))
         obj.put("autoDismissEnabled", policies.autoDismissEnabled)
+        obj.put("autoReturnAfterQuery", policies.autoReturnAfterQuery)
+        obj.put("autoDegradeOnHighRisk", policies.autoDegradeOnHighRisk)
         val unlocks = JSONObject().apply {
             put("systemPages", policies.unlocks.systemPages)
             put("secretFields", policies.unlocks.secretFields)
@@ -1351,6 +1599,8 @@ internal object LabsPhoneHost : PhoneEnv, PhoneDriver {
                 alwaysAllowPackages = alwaysAllow,
                 autoDismissEnabled = obj.optBoolean("autoDismissEnabled", true),
                 unlocks = unlocks,
+                autoReturnAfterQuery = obj.optBoolean("autoReturnAfterQuery", false),
+                autoDegradeOnHighRisk = obj.optBoolean("autoDegradeOnHighRisk", false),
             )
         } catch (_: Exception) {
             PhonePolicies.default()
@@ -1397,6 +1647,7 @@ internal object LabsPhoneHost : PhoneEnv, PhoneDriver {
             enqueueInterjection(ctx, text)
         }
         LabsOverlayIsland.onPauseChanged = {
+            synchronized(stateLock) { activeGuideWaitHandle }?.notifyStateChanged()
             notifyStatusChanged()
         }
         LabsOverlayIsland.guideCallbacks = LabsOverlayIsland.GuideIslandCallbacks(
@@ -1432,6 +1683,14 @@ internal object LabsPhoneHost : PhoneEnv, PhoneDriver {
         val trimmed = text.trim()
         if (trimmed.isEmpty()) return
         interjections.offer(trimmed)
+        // Wake any blocked Guide wait immediately so the model receives the user's interjection
+        // without blocking until the 30s guide timeout expires.
+        signalActiveGuideWait(
+            GuideWaitResult(
+                status = GuideWaitStatus.NEED_CLARIFICATION,
+                detail = "user_interjection:$trimmed",
+            ),
+        )
         emitEvent(
             mapOf(
                 "type" to "interjection",

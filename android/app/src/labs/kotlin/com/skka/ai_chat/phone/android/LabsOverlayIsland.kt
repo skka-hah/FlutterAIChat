@@ -1,16 +1,25 @@
 package com.skka.ai_chat.phone.android
 
+import android.Manifest
+import android.animation.ValueAnimator
 import android.annotation.SuppressLint
 import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Color
 import android.graphics.PixelFormat
+import android.graphics.Rect
 import android.graphics.Typeface
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
+import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
+import android.speech.RecognitionListener
+import android.speech.RecognizerIntent
+import android.speech.SpeechRecognizer
 import android.text.TextUtils
 import android.util.Log
 import android.util.TypedValue
@@ -20,6 +29,7 @@ import android.view.View
 import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.view.WindowManager
+import android.view.animation.DecelerateInterpolator
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.widget.Button
@@ -29,10 +39,13 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import android.widget.Toast
 import com.skka.ai_chat.phone.ConfirmationDecision
 import com.skka.ai_chat.phone.ConfirmationRequest
 import com.skka.ai_chat.phone.HandoffResult
 import com.skka.ai_chat.phone.PhoneOperationMode
+import com.skka.ai_chat.phone.PhoneRunCompletion
+import com.skka.ai_chat.phone.PhoneRunCompletionKind
 import java.util.ArrayDeque
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -55,10 +68,14 @@ import kotlin.math.abs
  */
 object LabsOverlayIsland {
     const val WINDOW_TITLE = "LabsPhoneOverlayIsland"
+    const val COMPLETION_WINDOW_TITLE = "LabsPhoneCompletionCard"
     private const val CONFIRM_WINDOW_TITLE = "LabsPhoneConfirmCard"
     private const val TAG = "LabsOverlayIsland"
     private const val MAX_STEP_LOG = 6
     private const val CAPTURE_HIDE_SETTLE_MS = 45L
+    private const val ACTION_IN_APP_DISMISS_MS = 3_000L
+    private const val INFO_QUERY_DISMISS_MS = 8_000L
+    private const val THINKING_TICK_MS = 360L
 
     enum class IslandMode {
         CAPSULE,
@@ -104,13 +121,25 @@ object LabsOverlayIsland {
     private var islandPosY: Int = 0
     private var islandPosInitialized: Boolean = false
     private var inputFocusableActive: Boolean = false
+    private var thinkingStatusText: String? = null
+    private var thinkingDotPhase: Int = 0
+    private var isVoiceListening: Boolean = false
 
     // Attached overlay windows (touched ONLY on main thread).
     private var appContextRef: Context? = null
     private var islandRoot: FrameLayout? = null
     private var islandParams: WindowManager.LayoutParams? = null
+    private var activeInterjectInput: EditText? = null
     private var confirmRoot: FrameLayout? = null
     private var confirmParams: WindowManager.LayoutParams? = null
+    private var completionRoot: FrameLayout? = null
+    private var completionParams: WindowManager.LayoutParams? = null
+    private var completionTimerRunnable: Runnable? = null
+    private var completionCountdownRunnable: Runnable? = null
+    private var thinkingTickRunnable: Runnable? = null
+    private var thinkingLabelView: TextView? = null
+    private var speechRecognizer: SpeechRecognizer? = null
+    private var ballSnapAnimator: ValueAnimator? = null
 
     // Active blocking prompts.
     private class PendingConfirmation {
@@ -164,6 +193,7 @@ object LabsOverlayIsland {
         val app = context.applicationContext
         synchronized(stateLock) {
             appContextRef = app
+            thinkingStatusText = null
             if (!appPackage.isNullOrBlank()) {
                 currentAppPackage = appPackage
             }
@@ -178,8 +208,85 @@ object LabsOverlayIsland {
         }
         if (!canDraw(app)) return
         runOnMain {
+            stopThinkingAnimationOnMain()
+            dismissCompletionCardOnMain(app)
             ensureIslandAttached(app)
             renderIsland(app, animate = false)
+        }
+    }
+
+    /**
+     * Shows an immediate animated thinking-state pill on the island (e.g. right after the user
+     * taps a guided step while the model plans the next step).
+     */
+    fun showThinkingStatus(context: Context, statusText: String) {
+        val app = context.applicationContext
+        val cleanText = statusText.trim().ifEmpty { "已操作，正在分析下一步…" }
+        synchronized(stateLock) {
+            appContextRef = app
+            thinkingStatusText = cleanText
+            thinkingDotPhase = 0
+        }
+        if (!canDraw(app)) return
+        runOnMain {
+            dismissCompletionCardOnMain(app)
+            ensureIslandAttached(app)
+            renderIsland(app, animate = false)
+            startThinkingAnimationOnMain()
+        }
+    }
+
+    /**
+     * Displays the tiered completion handback UI after a run ends without stealing focus from
+     * the foreground app unless the user taps return or an explicit opt-in countdown finishes.
+     */
+    fun showCompletionCard(
+        context: Context,
+        completion: PhoneRunCompletion,
+        onReturnToApp: () -> Unit,
+        onDismiss: () -> Unit,
+    ) {
+        val app = context.applicationContext
+        synchronized(stateLock) {
+            appContextRef = app
+        }
+        if (completion.kind == PhoneRunCompletionKind.IDLE_NO_PHONE_USE) {
+            dismiss()
+            onDismiss()
+            return
+        }
+        // Clear active task island / confirmation first while keeping the completion card independent.
+        cancelActivePrompts("run_completed")
+        synchronized(stateLock) {
+            recentSteps.clear()
+            activeGuideState = null
+            thinkingStatusText = null
+            mode = IslandMode.CAPSULE
+            inputFocusableActive = false
+        }
+        if (!canDraw(app)) {
+            runOnMain {
+                stopThinkingAnimationOnMain()
+                stopVoiceRecognitionOnMain()
+                dismissConfirmationCardOnMain(app)
+                dismissIslandOnMain(app)
+            }
+            onDismiss()
+            return
+        }
+        runOnMain {
+            stopThinkingAnimationOnMain()
+            stopVoiceRecognitionOnMain()
+            dismissConfirmationCardOnMain(app)
+            dismissIslandOnMain(app)
+            showCompletionCardOnMain(app, completion, onReturnToApp, onDismiss)
+        }
+    }
+
+    fun dismissCompletionCard() {
+        val app = synchronized(stateLock) { appContextRef } ?: return
+        runOnMain {
+            dismissCompletionCardOnMain(app)
         }
     }
 
@@ -210,6 +317,7 @@ object LabsOverlayIsland {
         val app = context.applicationContext
         synchronized(stateLock) {
             appContextRef = app
+            thinkingStatusText = null
             activeGuideState = ActiveGuideUiState(
                 allowDelegateStep = allowDelegateStep,
                 hasSpeechText = hasSpeechText,
@@ -219,6 +327,8 @@ object LabsOverlayIsland {
         }
         if (!canDraw(app)) return
         runOnMain {
+            stopThinkingAnimationOnMain()
+            dismissCompletionCardOnMain(app)
             ensureIslandAttached(app)
             renderIsland(app, animate = false)
         }
@@ -256,11 +366,14 @@ object LabsOverlayIsland {
             try {
                 val iView = islandRoot
                 val cView = confirmRoot
+                val compView = completionRoot
                 if ((iView != null && iView.visibility == View.VISIBLE) ||
-                    (cView != null && cView.visibility == View.VISIBLE)
+                    (cView != null && cView.visibility == View.VISIBLE) ||
+                    (compView != null && compView.visibility == View.VISIBLE)
                 ) {
                     iView?.visibility = View.INVISIBLE
                     cView?.visibility = View.INVISIBLE
+                    compView?.visibility = View.INVISIBLE
                     didHideIsland.set(true)
                 }
                 if (LabsGuideCanvasOverlay.setHiddenForCapture(true)) {
@@ -282,6 +395,7 @@ object LabsOverlayIsland {
                     if (didHideIsland.get()) {
                         islandRoot?.visibility = View.VISIBLE
                         confirmRoot?.visibility = View.VISIBLE
+                        completionRoot?.visibility = View.VISIBLE
                     }
                     if (didHideGuide.get()) {
                         LabsGuideCanvasOverlay.setHiddenForCapture(false)
@@ -478,13 +592,18 @@ object LabsOverlayIsland {
             currentHeadline = "手机操控运行中"
             currentDetail = "准备就绪"
             activeGuideState = null
+            thinkingStatusText = null
             mode = IslandMode.CAPSULE
             inputFocusableActive = false
+            isVoiceListening = false
             appContextRef
         }
         if (app != null) {
             runOnMain {
+                stopThinkingAnimationOnMain()
+                stopVoiceRecognitionOnMain()
                 dismissConfirmationCardOnMain(app)
+                dismissCompletionCardOnMain(app)
                 dismissIslandOnMain(app)
             }
         }
@@ -510,6 +629,7 @@ object LabsOverlayIsland {
             WindowManager.LayoutParams.TYPE_PHONE
         }
 
+    @SuppressLint("ClickableViewAccessibility")
     private fun ensureIslandAttached(app: Context) {
         if (islandRoot != null || !canDraw(app)) return
         val wm = app.getSystemService(Context.WINDOW_SERVICE) as? WindowManager ?: return
@@ -531,22 +651,40 @@ object LabsOverlayIsland {
             gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
             x = islandPosX.coerceIn(-(metrics.widthPixels / 2), metrics.widthPixels / 2)
             y = islandPosY.coerceIn(dp(app, 12), (metrics.heightPixels * 0.8f).toInt())
+            softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_PAN
             title = WINDOW_TITLE
         }
         val container = FrameLayout(app).apply {
             clipToPadding = false
             clipChildren = false
+            setOnTouchListener { _, event ->
+                if (event.actionMasked == MotionEvent.ACTION_OUTSIDE && inputFocusableActive) {
+                    setIslandFocusable(app, false, activeInterjectInput)
+                    true
+                } else {
+                    false
+                }
+            }
+            addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+                reportIslandBoundsOnMain()
+            }
         }
         try {
             wm.addView(container, params)
             islandRoot = container
             islandParams = params
+            container.post { reportIslandBoundsOnMain() }
         } catch (error: RuntimeException) {
             Log.w(TAG, "Failed to attach overlay island: ${error.javaClass.simpleName}")
         }
     }
 
     private fun dismissIslandOnMain(app: Context) {
+        ballSnapAnimator?.cancel()
+        ballSnapAnimator = null
+        activeInterjectInput = null
+        thinkingLabelView = null
+        LabsGuideCanvasOverlay.updateIslandExclusionRect(null)
         val view = islandRoot ?: return
         islandRoot = null
         islandParams = null
@@ -560,6 +698,23 @@ object LabsOverlayIsland {
             } catch (_: RuntimeException) {
             }
         }
+    }
+
+    private fun reportIslandBoundsOnMain() {
+        val root = islandRoot
+        if (root == null || root.visibility != View.VISIBLE || root.width <= 0 || root.height <= 0) {
+            LabsGuideCanvasOverlay.updateIslandExclusionRect(null)
+            return
+        }
+        val loc = IntArray(2)
+        root.getLocationOnScreen(loc)
+        val rect = Rect(
+            loc[0],
+            loc[1],
+            loc[0] + root.width,
+            loc[1] + root.height,
+        )
+        LabsGuideCanvasOverlay.updateIslandExclusionRect(rect)
     }
 
     private fun renderIsland(app: Context, animate: Boolean) {
@@ -576,6 +731,8 @@ object LabsOverlayIsland {
         val steps: List<String>
         val paused: Boolean
         val handoffReason: String?
+        val thinkingText: String?
+        val voiceActive: Boolean
         synchronized(stateLock) {
             snapshotMode = mode
             snapshotOpMode = operationMode
@@ -586,34 +743,49 @@ object LabsOverlayIsland {
             steps = recentSteps.toList()
             paused = isPausedFlag
             handoffReason = activeHandoffReason
+            thinkingText = thinkingStatusText
+            voiceActive = isVoiceListening
         }
 
-        // Restore non-focusable whenever leaving expanded card.
-        if (snapshotMode != IslandMode.EXPANDED && inputFocusableActive) {
-            setIslandFocusable(app, false, null)
+        // Restore non-focusable and stop voice recognition whenever leaving expanded card.
+        if (snapshotMode != IslandMode.EXPANDED) {
+            if (inputFocusableActive) {
+                setIslandFocusable(app, false, activeInterjectInput)
+            }
+            if (voiceActive) {
+                stopVoiceRecognitionOnMain()
+            }
+            activeInterjectInput = null
         }
+
+        thinkingLabelView = null
+        val displayHeadline = if (paused && handoffReason == null) "已暂停" else headline
+        val displayDetail = if (paused && handoffReason == null) "点击继续以恢复任务" else detail
 
         val child: View = when (snapshotMode) {
             IslandMode.CAPSULE -> buildCapsuleView(
                 app = app,
                 pkg = pkg,
-                headline = headline,
-                detail = detail,
+                headline = displayHeadline,
+                detail = displayDetail,
                 paused = paused,
                 isHandoff = handoffReason != null,
                 opMode = snapshotOpMode,
                 guideState = snapshotGuide,
+                thinkingText = thinkingText,
             )
             IslandMode.EXPANDED -> buildExpandedCardView(
                 app = app,
                 pkg = pkg,
-                headline = headline,
-                detail = detail,
+                headline = displayHeadline,
+                detail = displayDetail,
                 steps = steps,
                 paused = paused,
                 handoffReason = handoffReason,
                 opMode = snapshotOpMode,
                 guideState = snapshotGuide,
+                thinkingText = thinkingText,
+                voiceListening = voiceActive,
             )
             IslandMode.MINIMIZED_BALL -> buildMinimizedBallView(
                 app = app,
@@ -637,6 +809,8 @@ object LabsOverlayIsland {
         }
         root.addView(child, childLp)
 
+        ballSnapAnimator?.cancel()
+        ballSnapAnimator = null
         val metrics = app.resources.displayMetrics
         when (snapshotMode) {
             IslandMode.CAPSULE -> {
@@ -652,9 +826,15 @@ object LabsOverlayIsland {
                 params.y = dp(app, 48)
             }
             IslandMode.MINIMIZED_BALL -> {
-                params.gravity = Gravity.TOP or (if (edgeDockedRight) Gravity.END else Gravity.START)
+                val ballSizePx = dp(app, 48)
+                val edgeMargin = dp(app, 8)
+                params.gravity = Gravity.TOP or Gravity.START
                 params.width = WindowManager.LayoutParams.WRAP_CONTENT
-                params.x = dp(app, 8)
+                params.x = if (edgeDockedRight) {
+                    (metrics.widthPixels - ballSizePx - edgeMargin).coerceAtLeast(edgeMargin)
+                } else {
+                    edgeMargin
+                }
                 params.y = islandPosY.coerceIn(dp(app, 80), (metrics.heightPixels * 0.72f).toInt())
             }
         }
@@ -663,6 +843,7 @@ object LabsOverlayIsland {
             wm.updateViewLayout(root, params)
         } catch (_: RuntimeException) {
         }
+        root.post { reportIslandBoundsOnMain() }
 
         if (animate) {
             child.alpha = 0f
@@ -687,9 +868,11 @@ object LabsOverlayIsland {
         isHandoff: Boolean,
         opMode: PhoneOperationMode,
         guideState: ActiveGuideUiState?,
+        thinkingText: String?,
     ): View {
         val accentColor = when {
             isHandoff || paused -> COLOR_AMBER
+            thinkingText != null -> COLOR_INFO_BLUE
             opMode == PhoneOperationMode.GUIDE -> COLOR_CORAL
             opMode == PhoneOperationMode.GUIDE_READONLY -> COLOR_INFO_BLUE
             else -> COLOR_EMERALD
@@ -701,10 +884,11 @@ object LabsOverlayIsland {
                 fillColor = COLOR_GLASS_BG,
                 strokeColor = when {
                     isHandoff -> COLOR_AMBER
+                    thinkingText != null -> COLOR_INFO_BORDER
                     guideState != null -> COLOR_CORAL_BORDER
                     else -> COLOR_GLASS_BORDER
                 },
-                radiusPx = dp(app, if (guideState != null) 22 else 28).toFloat(),
+                radiusPx = dp(app, if (guideState != null || thinkingText != null) 22 else 28).toFloat(),
                 strokePx = dp(app, 1),
             )
             elevation = dp(app, 12).toFloat()
@@ -791,8 +975,13 @@ object LabsOverlayIsland {
 
         wrapper.addView(row)
 
-        // Compact Guide quick-action chips row when a Guide step is active.
-        if (guideState != null) {
+        // Immediate thinking-state pill while waiting for LLM after user action.
+        if (thinkingText != null) {
+            val thinkingPill = buildThinkingPill(app, thinkingText)
+            (thinkingPill.layoutParams as LinearLayout.LayoutParams).topMargin = dp(app, 6)
+            wrapper.addView(thinkingPill)
+        } else if (guideState != null) {
+            // Compact Guide quick-action chips row when a Guide step is active.
             val chipRow = buildGuideActionChipsRow(app, opMode, guideState, compact = true)
             (chipRow.layoutParams as LinearLayout.LayoutParams).topMargin = dp(app, 6)
             wrapper.addView(chipRow)
@@ -820,6 +1009,8 @@ object LabsOverlayIsland {
         handoffReason: String?,
         opMode: PhoneOperationMode,
         guideState: ActiveGuideUiState?,
+        thinkingText: String?,
+        voiceListening: Boolean,
     ): View {
         val isHandoff = handoffReason != null
         val accentColor = when {
@@ -933,6 +1124,10 @@ object LabsOverlayIsland {
                 ).apply { topMargin = dp(app, 10) }
             }
             card.addView(banner)
+        } else if (thinkingText != null) {
+            val thinkingBanner = buildThinkingPill(app, thinkingText, matchParent = true)
+            (thinkingBanner.layoutParams as LinearLayout.LayoutParams).topMargin = dp(app, 10)
+            card.addView(thinkingBanner)
         }
 
         // Scrollable recent steps log (last 6 steps).
@@ -1007,15 +1202,15 @@ object LabsOverlayIsland {
             ).apply { topMargin = dp(app, 10) }
         }
         val input = EditText(app).apply {
-            hint = "插话补充指示..."
-            setHintTextColor(COLOR_TEXT_MUTED)
+            hint = if (voiceListening) "正在聆听，请说话…" else "插话补充指示..."
+            setHintTextColor(if (voiceListening) COLOR_CORAL_LIGHT else COLOR_TEXT_MUTED)
             setTextColor(COLOR_TEXT_PRIMARY)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
             isSingleLine = true
             imeOptions = EditorInfo.IME_ACTION_SEND
             background = pillDrawable(
                 fillColor = COLOR_SURFACE_SUBTLE,
-                strokeColor = COLOR_GLASS_BORDER,
+                strokeColor = if (voiceListening) COLOR_CORAL_BORDER else COLOR_GLASS_BORDER,
                 radiusPx = dp(app, 12).toFloat(),
                 strokePx = dp(app, 1),
             )
@@ -1023,6 +1218,7 @@ object LabsOverlayIsland {
             minHeight = dp(app, 44)
             layoutParams = LinearLayout.LayoutParams(0, dp(app, 44), 1f)
         }
+        activeInterjectInput = input
         val sendInterjection = {
             val text = input.text?.toString()?.trim().orEmpty()
             if (text.isNotEmpty()) {
@@ -1054,6 +1250,31 @@ object LabsOverlayIsland {
                 false
             }
         }
+        // Voice barge-in mic chip (44dp touch target; gracefully falls back to text if permission absent).
+        val voiceBtn = TextView(app).apply {
+            text = if (voiceListening) "停" else "语音"
+            contentDescription = if (voiceListening) "停止语音插嘴" else "语音插嘴"
+            gravity = Gravity.CENTER
+            setTextColor(if (voiceListening) Color.WHITE else COLOR_CORAL_LIGHT)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            setTypeface(typeface, Typeface.BOLD)
+            background = pillDrawable(
+                fillColor = if (voiceListening) COLOR_CORAL else COLOR_CORAL_SOFT,
+                strokeColor = COLOR_CORAL_BORDER,
+                radiusPx = dp(app, 12).toFloat(),
+                strokePx = dp(app, 1),
+            )
+            minWidth = dp(app, 48)
+            minHeight = dp(app, 44)
+            setPadding(dp(app, 10), 0, dp(app, 10), 0)
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                dp(app, 44),
+            ).apply { marginStart = dp(app, 6) }
+            setOnClickListener {
+                toggleVoiceBargeInOnMain(app, input)
+            }
+        }
         val sendBtn = Button(app).apply {
             text = "发送"
             isAllCaps = false
@@ -1066,15 +1287,16 @@ object LabsOverlayIsland {
                 radiusPx = dp(app, 12).toFloat(),
                 strokePx = 0,
             )
-            minWidth = dp(app, 58)
+            minWidth = dp(app, 54)
             minHeight = dp(app, 44)
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT,
                 dp(app, 44),
-            ).apply { marginStart = dp(app, 8) }
+            ).apply { marginStart = dp(app, 6) }
             setOnClickListener { sendInterjection() }
         }
         interjectRow.addView(input)
+        interjectRow.addView(voiceBtn)
         interjectRow.addView(sendBtn)
         card.addView(interjectRow)
 
@@ -1097,10 +1319,10 @@ object LabsOverlayIsland {
                     radiusPx = dp(app, 12).toFloat(),
                     strokePx = dp(app, 1),
                 )
-                minHeight = dp(app, 42)
+                minHeight = dp(app, 44)
                 layoutParams = LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
-                    dp(app, 42),
+                    dp(app, 44),
                 ).apply { topMargin = dp(app, 10) }
                 setOnClickListener {
                     guideCallbacks?.onSwitchMode?.invoke(PhoneOperationMode.GUIDE)
@@ -1220,7 +1442,7 @@ object LabsOverlayIsland {
                 text = label
                 gravity = Gravity.CENTER
                 setTextColor(fgColor)
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, if (compact) 11.5f else 12.5f)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, if (compact) 12f else 12.5f)
                 setTypeface(typeface, Typeface.BOLD)
                 background = pillDrawable(
                     fillColor = bgColor,
@@ -1228,17 +1450,17 @@ object LabsOverlayIsland {
                     radiusPx = dp(app, 14).toFloat(),
                     strokePx = dp(app, 1),
                 )
-                setPadding(dp(app, 11), dp(app, 6), dp(app, 11), dp(app, 6))
-                minHeight = dp(app, if (compact) 30 else 36)
+                setPadding(dp(app, 11), dp(app, 8), dp(app, 11), dp(app, 8))
+                minHeight = dp(app, 44)
                 layoutParams = if (compact) {
                     LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.WRAP_CONTENT,
-                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        dp(app, 44),
                     ).apply {
                         if (row.childCount > 0) marginStart = dp(app, 6)
                     }
                 } else {
-                    LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    LinearLayout.LayoutParams(0, dp(app, 44), 1f).apply {
                         if (row.childCount > 0) marginStart = dp(app, 6)
                     }
                 }
@@ -1247,15 +1469,22 @@ object LabsOverlayIsland {
             row.addView(chip)
         }
 
-        // "听不懂" — always available during an active guide step.
-        addChip("听不懂", COLOR_SURFACE_SUBTLE, COLOR_TEXT_PRIMARY, COLOR_GLASS_BORDER) {
-            guideCallbacks?.onNeedClarification?.invoke()
-        }
-
         // "帮我点" — ONLY visible when allowDelegateStep == true AND mode != GUIDE_READONLY.
         if (guideState.allowDelegateStep && opMode != PhoneOperationMode.GUIDE_READONLY) {
             addChip("帮我点", COLOR_CORAL_SOFT, COLOR_CORAL_LIGHT, COLOR_CORAL_BORDER) {
                 guideCallbacks?.onDelegateStep?.invoke()
+            }
+        }
+
+        // "重指" — always available during an active guide step to clarify or redraw.
+        addChip("重指", COLOR_SURFACE_SUBTLE, COLOR_TEXT_PRIMARY, COLOR_GLASS_BORDER) {
+            guideCallbacks?.onNeedClarification?.invoke()
+        }
+
+        // "转自动" — available in GUIDE mode (strictly hidden in GUIDE_READONLY).
+        if (opMode == PhoneOperationMode.GUIDE) {
+            addChip("转自动", COLOR_EMERALD_SOFT, COLOR_EMERALD, COLOR_EMERALD_BORDER) {
+                guideCallbacks?.onSwitchMode?.invoke(PhoneOperationMode.AUTO)
             }
         }
 
@@ -1267,6 +1496,223 @@ object LabsOverlayIsland {
         }
 
         return row
+    }
+
+    private fun buildThinkingPill(
+        app: Context,
+        statusText: String,
+        matchParent: Boolean = false,
+    ): LinearLayout {
+        val pill = LinearLayout(app).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = pillDrawable(
+                fillColor = COLOR_INFO_SOFT,
+                strokeColor = COLOR_INFO_BORDER,
+                radiusPx = dp(app, 14).toFloat(),
+                strokePx = dp(app, 1),
+            )
+            setPadding(dp(app, 12), dp(app, 8), dp(app, 12), dp(app, 8))
+            minimumHeight = dp(app, 36)
+            layoutParams = LinearLayout.LayoutParams(
+                if (matchParent) ViewGroup.LayoutParams.MATCH_PARENT else ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            )
+        }
+        val dot = View(app).apply {
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(COLOR_INFO_LIGHT)
+            }
+            layoutParams = LinearLayout.LayoutParams(dp(app, 8), dp(app, 8)).apply {
+                marginEnd = dp(app, 8)
+            }
+        }
+        val baseLabel = statusText.trimEnd('.', '…').ifBlank { "已操作，正在分析下一步" }
+        val textView = TextView(app).apply {
+            text = "$baseLabel…"
+            setTextColor(COLOR_INFO_LIGHT)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            setTypeface(typeface, Typeface.BOLD)
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+        }
+        thinkingLabelView = textView
+        pill.addView(dot)
+        pill.addView(textView)
+        return pill
+    }
+
+    private fun startThinkingAnimationOnMain() {
+        stopThinkingAnimationOnMain()
+        val runnable = object : Runnable {
+            override fun run() {
+                val base = synchronized(stateLock) {
+                    val raw = thinkingStatusText ?: return
+                    thinkingDotPhase = (thinkingDotPhase + 1) % 3
+                    raw.trimEnd('.', '…').ifBlank { "已操作，正在分析下一步" }
+                }
+                val suffix = when (thinkingDotPhase) {
+                    0 -> "·"
+                    1 -> "··"
+                    else -> "···"
+                }
+                thinkingLabelView?.text = "$base$suffix"
+                mainHandler.postDelayed(this, THINKING_TICK_MS)
+            }
+        }
+        thinkingTickRunnable = runnable
+        mainHandler.postDelayed(runnable, THINKING_TICK_MS)
+    }
+
+    private fun stopThinkingAnimationOnMain() {
+        thinkingTickRunnable?.let { mainHandler.removeCallbacks(it) }
+        thinkingTickRunnable = null
+    }
+
+    private fun toggleVoiceBargeInOnMain(app: Context, input: EditText) {
+        val currentlyListening = synchronized(stateLock) { isVoiceListening }
+        if (currentlyListening) {
+            stopVoiceRecognitionOnMain()
+            renderIsland(app, animate = false)
+            return
+        }
+
+        val hasAudioPermission = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            try {
+                app.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+            } catch (_: RuntimeException) {
+                false
+            }
+        } else {
+            true
+        }
+        if (!hasAudioPermission) {
+            setIslandFocusable(app, true, input)
+            try {
+                Toast.makeText(app, "请先授予麦克风权限或直接文字输入", Toast.LENGTH_SHORT).show()
+            } catch (_: RuntimeException) {
+            }
+            return
+        }
+
+        val available = try {
+            SpeechRecognizer.isRecognitionAvailable(app)
+        } catch (_: RuntimeException) {
+            false
+        }
+        if (!available) {
+            setIslandFocusable(app, true, input)
+            try {
+                Toast.makeText(app, "当前设备暂不支持语音识别，请直接文字输入", Toast.LENGTH_SHORT).show()
+            } catch (_: RuntimeException) {
+            }
+            return
+        }
+
+        stopVoiceRecognitionOnMain()
+        val recognizer = try {
+            SpeechRecognizer.createSpeechRecognizer(app)
+        } catch (error: RuntimeException) {
+            Log.w(TAG, "Unable to create SpeechRecognizer: ${error.javaClass.simpleName}")
+            setIslandFocusable(app, true, input)
+            try {
+                Toast.makeText(app, "无法启动语音识别，请直接文字输入", Toast.LENGTH_SHORT).show()
+            } catch (_: RuntimeException) {
+            }
+            return
+        }
+
+        speechRecognizer = recognizer
+        synchronized(stateLock) { isVoiceListening = true }
+        recognizer.setRecognitionListener(object : RecognitionListener {
+            override fun onReadyForSpeech(params: Bundle?) = Unit
+            override fun onBeginningOfSpeech() = Unit
+            override fun onRmsChanged(rmsdB: Float) = Unit
+            override fun onBufferReceived(buffer: ByteArray?) = Unit
+            override fun onEndOfSpeech() = Unit
+            override fun onEvent(eventType: Int, params: Bundle?) = Unit
+
+            override fun onPartialResults(partialResults: Bundle?) {
+                val partial = partialResults
+                    ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                    ?.firstOrNull()
+                    ?.trim()
+                    ?.takeIf { it.isNotEmpty() }
+                    ?: return
+                activeInterjectInput?.setText(partial)
+            }
+
+            override fun onResults(results: Bundle?) {
+                val spoken = results
+                    ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                    ?.firstOrNull()
+                    ?.trim()
+                    .orEmpty()
+                stopVoiceRecognitionOnMain()
+                if (spoken.isNotEmpty()) {
+                    setIslandFocusable(app, false, activeInterjectInput)
+                    onInterjectionSubmitted?.invoke(spoken)
+                    synchronized(stateLock) {
+                        if (recentSteps.size >= MAX_STEP_LOG) recentSteps.removeFirst()
+                        recentSteps.addLast("语音插话：$spoken")
+                    }
+                }
+                if (islandRoot != null) {
+                    renderIsland(app, animate = false)
+                }
+            }
+
+            override fun onError(error: Int) {
+                stopVoiceRecognitionOnMain()
+                if (islandRoot != null) {
+                    renderIsland(app, animate = false)
+                }
+                if (error != SpeechRecognizer.ERROR_CLIENT) {
+                    try {
+                        Toast.makeText(app, "未识别到语音，可重试或直接输入", Toast.LENGTH_SHORT).show()
+                    } catch (_: RuntimeException) {
+                    }
+                }
+            }
+        })
+
+        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE, "zh-CN")
+            putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+        }
+        try {
+            recognizer.startListening(intent)
+            renderIsland(app, animate = false)
+        } catch (error: RuntimeException) {
+            Log.w(TAG, "SpeechRecognizer.startListening failed: ${error.javaClass.simpleName}")
+            stopVoiceRecognitionOnMain()
+            setIslandFocusable(app, true, input)
+            try {
+                Toast.makeText(app, "请先授予麦克风权限或直接文字输入", Toast.LENGTH_SHORT).show()
+            } catch (_: RuntimeException) {
+            }
+        }
+    }
+
+    private fun stopVoiceRecognitionOnMain() {
+        synchronized(stateLock) { isVoiceListening = false }
+        val recognizer = speechRecognizer ?: return
+        speechRecognizer = null
+        try {
+            recognizer.stopListening()
+        } catch (_: RuntimeException) {
+        }
+        try {
+            recognizer.cancel()
+        } catch (_: RuntimeException) {
+        }
+        try {
+            recognizer.destroy()
+        } catch (_: RuntimeException) {
+        }
     }
 
     private fun buildAppIconBadge(
@@ -1357,6 +1803,8 @@ object LabsOverlayIsland {
             val metrics = app.resources.displayMetrics
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
+                    ballSnapAnimator?.cancel()
+                    ballSnapAnimator = null
                     downRawX = event.rawX
                     downRawY = event.rawY
                     startX = params.x
@@ -1374,13 +1822,18 @@ object LabsOverlayIsland {
                         val nextY = (startY + dy).coerceIn(dp(app, 12), (metrics.heightPixels * 0.80f).toInt())
                         params.y = nextY
                         islandPosY = nextY
-                        if (!isBall) {
+                        if (isBall) {
+                            val ballW = root.width.takeIf { it > 0 } ?: dp(app, 48)
+                            val maxX = (metrics.widthPixels - ballW).coerceAtLeast(0)
+                            params.x = (startX + dx).coerceIn(0, maxX)
+                        } else {
                             val nextX = (startX + dx).coerceIn(-(metrics.widthPixels / 2), metrics.widthPixels / 2)
                             params.x = nextX
                             islandPosX = nextX
                         }
                         try {
                             wm.updateViewLayout(root, params)
+                            reportIslandBoundsOnMain()
                         } catch (_: RuntimeException) {
                         }
                     }
@@ -1389,7 +1842,18 @@ object LabsOverlayIsland {
                 MotionEvent.ACTION_UP -> {
                     if (!dragging) {
                         onTap()
-                    } else if (!isBall) {
+                    } else if (isBall) {
+                        val ballW = root.width.takeIf { it > 0 } ?: dp(app, 48)
+                        val edgeMargin = dp(app, 8)
+                        val centerX = params.x + ballW / 2
+                        edgeDockedRight = centerX >= (metrics.widthPixels / 2)
+                        val targetX = if (edgeDockedRight) {
+                            (metrics.widthPixels - ballW - edgeMargin).coerceAtLeast(edgeMargin)
+                        } else {
+                            edgeMargin
+                        }
+                        animateBallSnapOnMain(wm, root, params, params.x, targetX)
+                    } else {
                         // Dragging capsule near screen edge snaps into Minimized Edge Ball.
                         val edgeThreshold = metrics.widthPixels * 0.34f
                         if (abs(params.x) > edgeThreshold) {
@@ -1403,6 +1867,39 @@ object LabsOverlayIsland {
                 else -> false
             }
         }
+    }
+
+    private fun animateBallSnapOnMain(
+        wm: WindowManager,
+        root: FrameLayout,
+        params: WindowManager.LayoutParams,
+        fromX: Int,
+        toX: Int,
+    ) {
+        ballSnapAnimator?.cancel()
+        if (fromX == toX) {
+            reportIslandBoundsOnMain()
+            return
+        }
+        val animator = ValueAnimator.ofInt(fromX, toX).apply {
+            duration = 180L
+            interpolator = DecelerateInterpolator()
+            addUpdateListener { anim ->
+                if (islandRoot !== root) {
+                    anim.cancel()
+                    return@addUpdateListener
+                }
+                params.x = anim.animatedValue as Int
+                try {
+                    wm.updateViewLayout(root, params)
+                    reportIslandBoundsOnMain()
+                } catch (_: RuntimeException) {
+                    anim.cancel()
+                }
+            }
+        }
+        ballSnapAnimator = animator
+        animator.start()
     }
 
     private fun togglePauseOrResume(app: Context) {
@@ -1431,11 +1928,14 @@ object LabsOverlayIsland {
         val params = islandParams ?: return
         val wm = app.getSystemService(Context.WINDOW_SERVICE) as? WindowManager ?: return
         inputFocusableActive = focusable
+        params.softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_PAN
         params.flags = if (focusable) {
             (params.flags and WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE.inv()) or
-                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
+                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+                WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH
         } else {
-            params.flags or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+            (params.flags or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE) and
+                WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH.inv()
         }
         try {
             wm.updateViewLayout(root, params)
@@ -1502,11 +2002,13 @@ object LabsOverlayIsland {
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
             setTypeface(typeface, Typeface.BOLD)
         })
-        val appLabel = resolveAppLabel(app, request.packageName) ?: request.packageName
+        val appLabel = request.targetAppName?.trim()?.takeIf { it.isNotEmpty() }
+            ?: resolveAppLabel(app, request.packageName)
+            ?: "当前应用"
         titleCol.addView(TextView(app).apply {
-            text = "$appLabel (${request.packageName})"
+            text = appLabel
             setTextColor(COLOR_AMBER_LIGHT)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
         })
@@ -1598,6 +2100,11 @@ object LabsOverlayIsland {
 
         container.addView(card)
 
+        val targetBounds = request.targetBounds
+        val placeAtTop = targetBounds != null &&
+            targetBounds.isValid &&
+            targetBounds.centerY > (metrics.heightPixels * 0.48f)
+
         val params = WindowManager.LayoutParams(
             cardWidth,
             WindowManager.LayoutParams.WRAP_CONTENT,
@@ -1607,8 +2114,8 @@ object LabsOverlayIsland {
                 WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
             PixelFormat.TRANSLUCENT,
         ).apply {
-            gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
-            y = dp(app, 32)
+            gravity = (if (placeAtTop) Gravity.TOP else Gravity.BOTTOM) or Gravity.CENTER_HORIZONTAL
+            y = dp(app, if (placeAtTop) 48 else 32)
             title = CONFIRM_WINDOW_TITLE
         }
 
@@ -1617,7 +2124,7 @@ object LabsOverlayIsland {
             confirmRoot = container
             confirmParams = params
             card.alpha = 0f
-            card.translationY = dp(app, 20).toFloat()
+            card.translationY = dp(app, if (placeAtTop) -20 else 20).toFloat()
             card.animate()
                 .alpha(1f)
                 .translationY(0f)
@@ -1633,6 +2140,380 @@ object LabsOverlayIsland {
         val view = confirmRoot ?: return
         confirmRoot = null
         confirmParams = null
+        val wm = app.getSystemService(Context.WINDOW_SERVICE) as? WindowManager ?: return
+        try {
+            wm.removeViewImmediate(view)
+        } catch (_: RuntimeException) {
+            try {
+                wm.removeView(view)
+            } catch (_: RuntimeException) {
+            }
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // Tiered Run Completion Handback Overlay (P0-3)
+    // -------------------------------------------------------------------------
+
+    private fun showCompletionCardOnMain(
+        app: Context,
+        completion: PhoneRunCompletion,
+        onReturnToApp: () -> Unit,
+        onDismiss: () -> Unit,
+    ) {
+        dismissCompletionCardOnMain(app)
+        val wm = app.getSystemService(Context.WINDOW_SERVICE) as? WindowManager ?: run {
+            onDismiss()
+            return
+        }
+        val metrics = app.resources.displayMetrics
+        val container = FrameLayout(app)
+
+        val finishDismiss = {
+            dismissCompletionCardOnMain(app)
+            onDismiss()
+        }
+        val finishReturn = {
+            dismissCompletionCardOnMain(app)
+            onReturnToApp()
+        }
+
+        val cardView: View
+        val cardWidth: Int
+
+        when (completion.kind) {
+            PhoneRunCompletionKind.IDLE_NO_PHONE_USE -> {
+                onDismiss()
+                return
+            }
+
+            PhoneRunCompletionKind.ACTION_IN_APP -> {
+                // Compact 3-second pill with subtle "回聊" button; never steals focus from target app.
+                cardWidth = WindowManager.LayoutParams.WRAP_CONTENT
+                val pill = LinearLayout(app).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    background = pillDrawable(
+                        fillColor = COLOR_GLASS_BG,
+                        strokeColor = COLOR_EMERALD_BORDER,
+                        radiusPx = dp(app, 24).toFloat(),
+                        strokePx = dp(app, 1),
+                    )
+                    elevation = dp(app, 12).toFloat()
+                    setPadding(dp(app, 14), dp(app, 6), dp(app, 8), dp(app, 6))
+                }
+                pill.addView(TextView(app).apply {
+                    text = completion.title.trim().takeIf { it.isNotEmpty() && it.length <= 12 } ?: "已完成 ✓"
+                    setTextColor(COLOR_EMERALD)
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
+                    setTypeface(typeface, Typeface.BOLD)
+                    maxLines = 1
+                    ellipsize = TextUtils.TruncateAt.END
+                })
+                val returnPillBtn = TextView(app).apply {
+                    text = "回聊"
+                    gravity = Gravity.CENTER
+                    setTextColor(COLOR_TEXT_PRIMARY)
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+                    setTypeface(typeface, Typeface.BOLD)
+                    background = pillDrawable(
+                        fillColor = COLOR_SURFACE_SUBTLE,
+                        strokeColor = COLOR_GLASS_BORDER,
+                        radiusPx = dp(app, 16).toFloat(),
+                        strokePx = dp(app, 1),
+                    )
+                    minHeight = dp(app, 44)
+                    minWidth = dp(app, 54)
+                    setPadding(dp(app, 12), 0, dp(app, 12), 0)
+                    layoutParams = LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        dp(app, 44),
+                    ).apply { marginStart = dp(app, 10) }
+                    setOnClickListener { finishReturn() }
+                }
+                pill.addView(returnPillBtn)
+                cardView = pill
+                scheduleCompletionAutoDismiss(app, ACTION_IN_APP_DISMISS_MS, onDismiss)
+            }
+
+            PhoneRunCompletionKind.INFO_QUERY -> {
+                cardWidth = minOf(metrics.widthPixels - dp(app, 28), dp(app, 360))
+                val card = LinearLayout(app).apply {
+                    orientation = LinearLayout.VERTICAL
+                    background = pillDrawable(
+                        fillColor = COLOR_GLASS_CARD_BG,
+                        strokeColor = COLOR_EMERALD_BORDER,
+                        radiusPx = dp(app, 20).toFloat(),
+                        strokePx = dp(app, 1),
+                    )
+                    elevation = dp(app, 16).toFloat()
+                    setPadding(dp(app, 16), dp(app, 12), dp(app, 14), dp(app, 14))
+                }
+
+                // Header row with title + close button.
+                val header = LinearLayout(app).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                }
+                header.addView(TextView(app).apply {
+                    text = completion.title.trim().ifEmpty { "查询已完成" }
+                    setTextColor(COLOR_TEXT_PRIMARY)
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f)
+                    setTypeface(typeface, Typeface.BOLD)
+                    maxLines = 1
+                    ellipsize = TextUtils.TruncateAt.END
+                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                })
+                header.addView(buildCircleActionButton(
+                    app = app,
+                    label = "✕",
+                    contentDescriptionText = "关闭提示",
+                    bgColor = COLOR_SURFACE_SUBTLE,
+                    fgColor = COLOR_TEXT_SECONDARY,
+                ) { finishDismiss() })
+                card.addView(header)
+
+                if (completion.summary.isNotBlank()) {
+                    card.addView(TextView(app).apply {
+                        text = completion.summary.trim()
+                        setTextColor(COLOR_TEXT_SECONDARY)
+                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+                        maxLines = 2
+                        ellipsize = TextUtils.TruncateAt.END
+                        layoutParams = LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.WRAP_CONTENT,
+                        ).apply { topMargin = dp(app, 6) }
+                    })
+                }
+
+                val countdownView = TextView(app).apply {
+                    setTextColor(COLOR_INFO_LIGHT)
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                    setTypeface(typeface, Typeface.BOLD)
+                    visibility = if (completion.autoReturnRecommended) View.VISIBLE else View.GONE
+                    text = "2秒后返回聊天"
+                    layoutParams = LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ).apply { topMargin = dp(app, 8) }
+                }
+                card.addView(countdownView)
+
+                val actions = LinearLayout(app).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    layoutParams = LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ).apply { topMargin = dp(app, 10) }
+                }
+
+                val stayBtn = Button(app).apply {
+                    text = "留在当前页"
+                    isAllCaps = false
+                    setTextColor(COLOR_TEXT_PRIMARY)
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+                    setTypeface(typeface, Typeface.BOLD)
+                    background = pillDrawable(
+                        fillColor = COLOR_SURFACE_SUBTLE,
+                        strokeColor = COLOR_GLASS_BORDER,
+                        radiusPx = dp(app, 12).toFloat(),
+                        strokePx = dp(app, 1),
+                    )
+                    minHeight = dp(app, 44)
+                    visibility = if (completion.autoReturnRecommended) View.VISIBLE else View.GONE
+                    layoutParams = LinearLayout.LayoutParams(0, dp(app, 44), 1f).apply {
+                        marginEnd = dp(app, 8)
+                    }
+                }
+                stayBtn.setOnClickListener {
+                    cancelCompletionTimersOnMain()
+                    countdownView.visibility = View.GONE
+                    stayBtn.visibility = View.GONE
+                    scheduleCompletionAutoDismiss(app, INFO_QUERY_DISMISS_MS, onDismiss)
+                }
+
+                val returnBtn = Button(app).apply {
+                    text = "回聊看详情"
+                    isAllCaps = false
+                    setTextColor(Color.parseColor("#06281E"))
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
+                    setTypeface(typeface, Typeface.BOLD)
+                    background = pillDrawable(
+                        fillColor = COLOR_EMERALD,
+                        strokeColor = COLOR_EMERALD,
+                        radiusPx = dp(app, 12).toFloat(),
+                        strokePx = 0,
+                    )
+                    minHeight = dp(app, 44)
+                    layoutParams = LinearLayout.LayoutParams(0, dp(app, 44), 1f)
+                    setOnClickListener { finishReturn() }
+                }
+                actions.addView(stayBtn)
+                actions.addView(returnBtn)
+                card.addView(actions)
+                cardView = card
+
+                if (completion.autoReturnRecommended) {
+                    var secondsLeft = 2
+                    val tick = object : Runnable {
+                        override fun run() {
+                            if (completionRoot == null) return
+                            secondsLeft -= 1
+                            if (secondsLeft <= 0) {
+                                finishReturn()
+                            } else {
+                                countdownView.text = "${secondsLeft}秒后返回聊天"
+                                mainHandler.postDelayed(this, 1_000L)
+                            }
+                        }
+                    }
+                    completionCountdownRunnable = tick
+                    mainHandler.postDelayed(tick, 1_000L)
+                } else {
+                    scheduleCompletionAutoDismiss(app, INFO_QUERY_DISMISS_MS, onDismiss)
+                }
+            }
+
+            PhoneRunCompletionKind.HANDOFF_OR_BLOCKED,
+            PhoneRunCompletionKind.CANCELLED,
+            -> {
+                // Persistent card until user interacts or dismisses.
+                cardWidth = minOf(metrics.widthPixels - dp(app, 28), dp(app, 360))
+                val isCancelled = completion.kind == PhoneRunCompletionKind.CANCELLED
+                val accentColor = if (isCancelled) COLOR_GLASS_BORDER else COLOR_AMBER
+                val defaultTitle = if (isCancelled) "任务已停止" else "需要你继续处理"
+
+                val card = LinearLayout(app).apply {
+                    orientation = LinearLayout.VERTICAL
+                    background = pillDrawable(
+                        fillColor = COLOR_GLASS_CARD_BG,
+                        strokeColor = accentColor,
+                        radiusPx = dp(app, 20).toFloat(),
+                        strokePx = dp(app, 1),
+                    )
+                    elevation = dp(app, 16).toFloat()
+                    setPadding(dp(app, 16), dp(app, 12), dp(app, 14), dp(app, 14))
+                }
+                val header = LinearLayout(app).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                }
+                header.addView(TextView(app).apply {
+                    text = completion.title.trim().ifEmpty { defaultTitle }
+                    setTextColor(if (isCancelled) COLOR_TEXT_PRIMARY else COLOR_AMBER_LIGHT)
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f)
+                    setTypeface(typeface, Typeface.BOLD)
+                    maxLines = 1
+                    ellipsize = TextUtils.TruncateAt.END
+                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                })
+                header.addView(buildCircleActionButton(
+                    app = app,
+                    label = "✕",
+                    contentDescriptionText = "关闭提示",
+                    bgColor = COLOR_SURFACE_SUBTLE,
+                    fgColor = COLOR_TEXT_SECONDARY,
+                ) { finishDismiss() })
+                card.addView(header)
+
+                if (completion.summary.isNotBlank()) {
+                    card.addView(TextView(app).apply {
+                        text = completion.summary.trim()
+                        setTextColor(COLOR_TEXT_SECONDARY)
+                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+                        maxLines = 3
+                        ellipsize = TextUtils.TruncateAt.END
+                        layoutParams = LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.WRAP_CONTENT,
+                        ).apply { topMargin = dp(app, 6) }
+                    })
+                }
+
+                val returnBtn = Button(app).apply {
+                    text = "回聊天"
+                    isAllCaps = false
+                    setTextColor(Color.WHITE)
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
+                    setTypeface(typeface, Typeface.BOLD)
+                    background = pillDrawable(
+                        fillColor = COLOR_ACCENT_BLUE,
+                        strokeColor = COLOR_ACCENT_BLUE,
+                        radiusPx = dp(app, 12).toFloat(),
+                        strokePx = 0,
+                    )
+                    minHeight = dp(app, 44)
+                    layoutParams = LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        dp(app, 44),
+                    ).apply { topMargin = dp(app, 12) }
+                    setOnClickListener { finishReturn() }
+                }
+                card.addView(returnBtn)
+                cardView = card
+            }
+        }
+
+        container.addView(cardView)
+        val params = WindowManager.LayoutParams(
+            cardWidth,
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            overlayWindowType(),
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            PixelFormat.TRANSLUCENT,
+        ).apply {
+            gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+            y = dp(app, 48)
+            title = COMPLETION_WINDOW_TITLE
+        }
+
+        try {
+            wm.addView(container, params)
+            completionRoot = container
+            completionParams = params
+            cardView.alpha = 0f
+            cardView.translationY = -dp(app, 16).toFloat()
+            cardView.animate()
+                .alpha(1f)
+                .translationY(0f)
+                .setDuration(180L)
+                .start()
+        } catch (error: RuntimeException) {
+            Log.w(TAG, "Failed to show completion card: ${error.javaClass.simpleName}")
+            cancelCompletionTimersOnMain()
+            onDismiss()
+        }
+    }
+
+    private fun scheduleCompletionAutoDismiss(
+        app: Context,
+        delayMs: Long,
+        onDismiss: () -> Unit,
+    ) {
+        cancelCompletionTimersOnMain()
+        val runnable = Runnable {
+            dismissCompletionCardOnMain(app)
+            onDismiss()
+        }
+        completionTimerRunnable = runnable
+        mainHandler.postDelayed(runnable, delayMs)
+    }
+
+    private fun cancelCompletionTimersOnMain() {
+        completionTimerRunnable?.let { mainHandler.removeCallbacks(it) }
+        completionTimerRunnable = null
+        completionCountdownRunnable?.let { mainHandler.removeCallbacks(it) }
+        completionCountdownRunnable = null
+    }
+
+    private fun dismissCompletionCardOnMain(app: Context) {
+        cancelCompletionTimersOnMain()
+        val view = completionRoot ?: return
+        completionRoot = null
+        completionParams = null
         val wm = app.getSystemService(Context.WINDOW_SERVICE) as? WindowManager ?: return
         try {
             wm.removeViewImmediate(view)

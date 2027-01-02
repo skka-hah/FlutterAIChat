@@ -10,6 +10,7 @@ import android.graphics.PathMeasure
 import android.graphics.PixelFormat
 import android.graphics.PorterDuff
 import android.graphics.PorterDuffXfermode
+import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Typeface
 import android.os.Build
@@ -24,6 +25,7 @@ import android.util.Log
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
+import android.view.WindowInsets
 import android.view.WindowManager
 import com.skka.ai_chat.phone.GuideAnnotation
 import com.skka.ai_chat.phone.GuideBrush
@@ -71,11 +73,101 @@ internal object LabsGuideCanvasOverlay {
     private var canvasView: GuideCanvasView? = null
     private var hiddenForCapture: Boolean = false
     private var wasVisibleBeforeCaptureHide: Boolean = false
+    private var islandExclusionRect: Rect? = null
 
     fun canDraw(context: Context): Boolean = try {
         Build.VERSION.SDK_INT < Build.VERSION_CODES.M || Settings.canDrawOverlays(context.applicationContext)
     } catch (_: Exception) {
         false
+    }
+
+    /**
+     * Reports the live floating island bounding rectangle in screen coordinates so Skydive
+     * callout bubbles dynamically avoid the island regardless of expansion or drag position.
+     */
+    fun updateIslandExclusionRect(rect: Rect?) {
+        val copy = rect?.let { Rect(it) }
+        runOnMain {
+            islandExclusionRect = copy
+            canvasView?.setIslandExclusionRect(copy)
+        }
+    }
+
+    /**
+     * Renders a pulsing amber caution highlight around the confirmation target control while a
+     * confirmation card is visible. Passing `bounds = null` clears the highlight immediately.
+     */
+    fun highlightConfirmTarget(
+        context: Context,
+        bounds: RectBounds?,
+        label: String? = null,
+        screenWidth: Int = 0,
+        screenHeight: Int = 0,
+    ) {
+        val app = context.applicationContext
+        if (bounds == null || !bounds.isValid) {
+            runOnMain {
+                val view = canvasView ?: return@runOnMain
+                view.clearConfirmHighlight()
+                if (!view.hasAnyActiveVisual()) {
+                    detachCanvasOnMain()
+                }
+            }
+            return
+        }
+        if (!canDraw(app)) return
+        runOnMain {
+            appContextRef = app
+            val view = ensureAttachedOnMain(app) ?: return@runOnMain
+            val metrics = app.resources.displayMetrics
+            val resolvedW = if (screenWidth > 0) screenWidth else metrics.widthPixels.coerceAtLeast(1)
+            val resolvedH = if (screenHeight > 0) screenHeight else metrics.heightPixels.coerceAtLeast(1)
+            view.setConfirmHighlight(bounds, label, resolvedW, resolvedH)
+            if (!hiddenForCapture) {
+                view.visibility = View.VISIBLE
+            } else {
+                wasVisibleBeforeCaptureHide = true
+            }
+        }
+    }
+
+    /**
+     * Renders a brief touch-through animated virtual AI cursor ripple (tap) or curved swipe trail
+     * (~440–560ms) and automatically returns to 0fps idle sleep once the animation finishes.
+     */
+    fun showAiActionIndicator(
+        context: Context,
+        x: Int,
+        y: Int,
+        endX: Int? = null,
+        endY: Int? = null,
+        label: String? = null,
+        screenWidth: Int = 0,
+        screenHeight: Int = 0,
+    ) {
+        val app = context.applicationContext
+        if (!canDraw(app)) return
+        runOnMain {
+            appContextRef = app
+            val view = ensureAttachedOnMain(app) ?: return@runOnMain
+            val metrics = app.resources.displayMetrics
+            val resolvedW = if (screenWidth > 0) screenWidth else metrics.widthPixels.coerceAtLeast(1)
+            val resolvedH = if (screenHeight > 0) screenHeight else metrics.heightPixels.coerceAtLeast(1)
+            view.showAiActionIndicator(
+                x = x,
+                y = y,
+                endX = endX,
+                endY = endY,
+                label = label,
+                screenWidth = resolvedW,
+                screenHeight = resolvedH,
+            )
+            if (!hiddenForCapture) {
+                view.visibility = View.VISIBLE
+            } else {
+                wasVisibleBeforeCaptureHide = true
+            }
+        }
     }
 
     fun show(
@@ -143,20 +235,24 @@ internal object LabsGuideCanvasOverlay {
         runOnMain {
             hiddenForCapture = false
             wasVisibleBeforeCaptureHide = false
-            val app = appContextRef
-            val view = canvasView
-            canvasView = null
-            if (view != null) {
-                view.clearState()
-                val wm = app?.getSystemService(Context.WINDOW_SERVICE) as? WindowManager
-                if (wm != null) {
+            detachCanvasOnMain()
+        }
+    }
+
+    private fun detachCanvasOnMain() {
+        val app = appContextRef
+        val view = canvasView
+        canvasView = null
+        if (view != null) {
+            view.clearState()
+            val wm = app?.getSystemService(Context.WINDOW_SERVICE) as? WindowManager
+            if (wm != null) {
+                try {
+                    wm.removeViewImmediate(view)
+                } catch (_: RuntimeException) {
                     try {
-                        wm.removeViewImmediate(view)
+                        wm.removeView(view)
                     } catch (_: RuntimeException) {
-                        try {
-                            wm.removeView(view)
-                        } catch (_: RuntimeException) {
-                        }
                     }
                 }
             }
@@ -196,7 +292,16 @@ internal object LabsGuideCanvasOverlay {
         canvasView?.let { return it }
         if (!canDraw(app)) return null
         val wm = app.getSystemService(Context.WINDOW_SERVICE) as? WindowManager ?: return null
-        val view = GuideCanvasView(app)
+        val view = GuideCanvasView(app) {
+            mainHandler.post {
+                val current = canvasView
+                if (current != null && !current.hasAnyActiveVisual()) {
+                    detachCanvasOnMain()
+                }
+            }
+        }.apply {
+            setIslandExclusionRect(islandExclusionRect)
+        }
         val windowType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
         } else {
@@ -245,9 +350,24 @@ internal object LabsGuideCanvasOverlay {
     // Custom Full-Screen Skydive Canvas View
     // -------------------------------------------------------------------------
 
-    private class GuideCanvasView(context: Context) : View(context) {
+    private class GuideCanvasView(
+        context: Context,
+        private val onVisualsIdle: () -> Unit,
+    ) : View(context) {
         private val density = context.resources.displayMetrics.density
         private val scaledDensity = context.resources.displayMetrics.scaledDensity
+
+        private data class AiActionIndicator(
+            val x: Int,
+            val y: Int,
+            val endX: Int?,
+            val endY: Int?,
+            val label: String?,
+            val startedAtMs: Long,
+            val durationMs: Long,
+            val sourceW: Int,
+            val sourceH: Int,
+        )
 
         private var activeSpec: GuideStepSpec? = null
         private var activeSourceFrame: ScreenFrame? = null
@@ -255,6 +375,15 @@ internal object LabsGuideCanvasOverlay {
         private var logicalScreenH: Int = 2400
         private var primaryAccent: GuideColor = GuideColor.PRIMARY
         private var shownAtUptimeMs: Long = 0L
+
+        private var islandExclusionRect: Rect? = null
+        private var confirmHighlightBounds: RectBounds? = null
+        private var confirmHighlightLabel: String? = null
+        private var confirmHighlightStartMs: Long = 0L
+        private var confirmScreenW: Int = 1080
+        private var confirmScreenH: Int = 2400
+        private var activeAiIndicator: AiActionIndicator? = null
+        private var idleNotified: Boolean = false
 
         private val ttlRunnable = Runnable {
             invalidate()
@@ -332,15 +461,86 @@ internal object LabsGuideCanvasOverlay {
             logicalScreenH = screenHeight.coerceAtLeast(1)
             primaryAccent = primaryAccentOverride
             shownAtUptimeMs = SystemClock.uptimeMillis()
+            idleNotified = false
             scheduleNextTtlWakeup(spec, elapsedMs = 0L)
             invalidate()
         }
+
+        fun setIslandExclusionRect(rect: Rect?) {
+            val copy = rect?.let { Rect(it) }
+            if (islandExclusionRect == copy) return
+            islandExclusionRect = copy
+            if (activeSpec != null) {
+                invalidate()
+            }
+        }
+
+        fun setConfirmHighlight(
+            bounds: RectBounds,
+            label: String?,
+            screenWidth: Int,
+            screenHeight: Int,
+        ) {
+            confirmHighlightBounds = bounds
+            confirmHighlightLabel = label?.trim()?.takeIf { it.isNotEmpty() }
+            confirmHighlightStartMs = SystemClock.uptimeMillis()
+            confirmScreenW = screenWidth.coerceAtLeast(1)
+            confirmScreenH = screenHeight.coerceAtLeast(1)
+            idleNotified = false
+            invalidate()
+        }
+
+        fun clearConfirmHighlight() {
+            if (confirmHighlightBounds == null) return
+            confirmHighlightBounds = null
+            confirmHighlightLabel = null
+            invalidate()
+        }
+
+        fun showAiActionIndicator(
+            x: Int,
+            y: Int,
+            endX: Int?,
+            endY: Int?,
+            label: String?,
+            screenWidth: Int,
+            screenHeight: Int,
+        ) {
+            val isSwipe = endX != null && endY != null
+            activeAiIndicator = AiActionIndicator(
+                x = x,
+                y = y,
+                endX = endX,
+                endY = endY,
+                label = label?.trim()?.takeIf { it.isNotEmpty() },
+                startedAtMs = SystemClock.uptimeMillis(),
+                durationMs = if (isSwipe) AI_SWIPE_INDICATOR_MS else AI_TAP_INDICATOR_MS,
+                sourceW = screenWidth.coerceAtLeast(1),
+                sourceH = screenHeight.coerceAtLeast(1),
+            )
+            idleNotified = false
+            invalidate()
+        }
+
+        fun hasAnyActiveVisual(): Boolean =
+            activeSpec != null || confirmHighlightBounds != null || activeAiIndicator != null
 
         fun clearState() {
             removeCallbacks(ttlRunnable)
             activeSpec = null
             activeSourceFrame = null
+            confirmHighlightBounds = null
+            confirmHighlightLabel = null
+            activeAiIndicator = null
+            idleNotified = true
             invalidate()
+        }
+
+        override fun onApplyWindowInsets(insets: WindowInsets): WindowInsets {
+            if (activeSpec != null) {
+                invalidate()
+            }
+            return super.onApplyWindowInsets(insets)
         }
 
         override fun onDetachedFromWindow() {
@@ -349,10 +549,56 @@ internal object LabsGuideCanvasOverlay {
         }
 
         override fun onDraw(canvas: Canvas) {
-            val spec = activeSpec ?: return
             val viewW = width.coerceAtLeast(1)
             val viewH = height.coerceAtLeast(1)
             val nowMs = SystemClock.uptimeMillis()
+            var needsNextFrame = false
+
+            val spec = activeSpec
+            if (spec != null) {
+                if (drawGuideSpec(canvas, spec, viewW, viewH, nowMs)) {
+                    needsNextFrame = true
+                }
+            }
+
+            val confirmBounds = confirmHighlightBounds
+            if (confirmBounds != null && confirmBounds.isValid) {
+                drawConfirmHighlight(canvas, confirmBounds, confirmHighlightLabel, viewW, viewH, nowMs)
+                needsNextFrame = true
+            }
+
+            val aiIndicator = activeAiIndicator
+            if (aiIndicator != null) {
+                val stillAnimating = drawAiActionIndicator(canvas, aiIndicator, viewW, viewH, nowMs)
+                if (stillAnimating) {
+                    needsNextFrame = true
+                } else {
+                    activeAiIndicator = null
+                }
+            }
+
+            // Zero-fps battery-saving sleep: only invalidate while an animation is active.
+            if (needsNextFrame) {
+                postInvalidateOnAnimation()
+            } else {
+                if (spec != null) {
+                    val elapsedMs = (nowMs - shownAtUptimeMs).coerceAtLeast(0L)
+                    scheduleNextTtlWakeup(spec, elapsedMs)
+                }
+                if (!hasAnyActiveVisual() && !idleNotified) {
+                    idleNotified = true
+                    onVisualsIdle()
+                }
+            }
+        }
+
+        private fun drawGuideSpec(
+            canvas: Canvas,
+            spec: GuideStepSpec,
+            viewW: Int,
+            viewH: Int,
+            nowMs: Long,
+        ): Boolean {
             val elapsedMs = (nowMs - shownAtUptimeMs).coerceAtLeast(0L)
 
             val scaleX = viewW.toFloat() / logicalScreenW.toFloat()
@@ -387,15 +633,29 @@ internal object LabsGuideCanvasOverlay {
             // Track collision-free occupied rects for GuideLabelPlacer.
             val safeArea = computeSafeArea(viewW, viewH)
             val occupied = ArrayList<PlacementRect>(16)
-            // Reserve top-center island area so bubbles never cover the floating control island.
-            occupied.add(
-                PlacementRect(
-                    left = viewW * 0.12f,
-                    top = 0f,
-                    right = viewW * 0.88f,
-                    bottom = dp(96f),
-                ),
-            )
+            // Dynamically reserve the live floating island bounding rect (or top-center fallback)
+            // so callout bubbles never cover the island even when expanded or dragged.
+            val liveIsland = islandExclusionRect
+            if (liveIsland != null && liveIsland.width() > 0 && liveIsland.height() > 0) {
+                val pad = dp(6f)
+                occupied.add(
+                    PlacementRect(
+                        left = (liveIsland.left - pad).coerceAtLeast(0f),
+                        top = (liveIsland.top - pad).coerceAtLeast(0f),
+                        right = (liveIsland.right + pad).coerceAtMost(viewW.toFloat()),
+                        bottom = (liveIsland.bottom + pad).coerceAtMost(viewH.toFloat()),
+                    ),
+                )
+            } else {
+                occupied.add(
+                    PlacementRect(
+                        left = viewW * 0.12f,
+                        top = safeArea.top,
+                        right = viewW * 0.88f,
+                        bottom = safeArea.top + dp(68f),
+                    ),
+                )
+            }
             if (targetRect != null) {
                 occupied.add(targetRect.toPlacementRect())
             }
@@ -653,12 +913,235 @@ internal object LabsGuideCanvasOverlay {
                 occupied.add(placed.rect)
             }
 
-            // 5. Zero-fps battery-saving sleep: only invalidate while an animation is active.
-            if (needsNextFrame) {
-                postInvalidateOnAnimation()
+            return needsNextFrame
+        }
+
+        // ---------------------------------------------------------------------
+        // Confirmation Target Caution Highlight (P0-4)
+        // ---------------------------------------------------------------------
+
+        private fun drawConfirmHighlight(
+            canvas: Canvas,
+            bounds: RectBounds,
+            label: String?,
+            viewW: Int,
+            viewH: Int,
+            nowMs: Long,
+        ) {
+            val elapsedMs = (nowMs - confirmHighlightStartMs).coerceAtLeast(0L)
+            val scaleX = viewW.toFloat() / confirmScreenW.toFloat()
+            val scaleY = viewH.toFloat() / confirmScreenH.toFloat()
+            val rect = scaleBounds(bounds, scaleX, scaleY)
+            val pad = dp(4f)
+            val padded = RectF(
+                (rect.left - pad).coerceAtLeast(dp(2f)),
+                (rect.top - pad).coerceAtLeast(dp(2f)),
+                (rect.right + pad).coerceAtMost(viewW - dp(2f)),
+                (rect.bottom + pad).coerceAtMost(viewH - dp(2f)),
+            )
+            val corner = dp(10f)
+
+            // Soft translucent amber fill.
+            fillPaint.color = withAlpha(COLOR_WARNING, 38)
+            canvas.drawRoundRect(padded, corner, corner, fillPaint)
+
+            // Continuous pulsing caution halo.
+            drawBreathingPulse(canvas, padded, COLOR_WARNING, elapsedMs)
+
+            // Animated dashed outer caution frame + crisp inner border.
+            val dashPhase = -((elapsedMs % 900L) / 900f) * dp(16f)
+            strokePaint.pathEffect = DashPathEffect(floatArrayOf(dp(8f), dp(6f)), dashPhase)
+            strokePaint.color = withAlpha(COLOR_WARNING, 210)
+            strokePaint.strokeWidth = dp(2.2f)
+            scratchRect.set(
+                padded.left - dp(3f),
+                padded.top - dp(3f),
+                padded.right + dp(3f),
+                padded.bottom + dp(3f),
+            )
+            canvas.drawRoundRect(scratchRect, corner + dp(2f), corner + dp(2f), strokePaint)
+            strokePaint.pathEffect = null
+
+            strokePaint.color = COLOR_WARNING
+            strokePaint.strokeWidth = dp(3.4f)
+            canvas.drawRoundRect(padded, corner, corner, strokePaint)
+
+            // Caution badge pill on top-left corner.
+            val badgeText = label?.take(12) ?: "即将操作"
+            drawCornerBadge(canvas, padded.left, padded.top, badgeText, COLOR_WARNING)
+        }
+
+        // ---------------------------------------------------------------------
+        // Virtual AI Cursor / Click Ripple & Swipe Trail (P1)
+        // ---------------------------------------------------------------------
+
+        private fun drawAiActionIndicator(
+            canvas: Canvas,
+            indicator: AiActionIndicator,
+            viewW: Int,
+            viewH: Int,
+            nowMs: Long,
+        ): Boolean {
+            val elapsedMs = (nowMs - indicator.startedAtMs).coerceAtLeast(0L)
+            if (elapsedMs >= indicator.durationMs) return false
+
+            val scaleX = viewW.toFloat() / indicator.sourceW.toFloat()
+            val scaleY = viewH.toFloat() / indicator.sourceH.toFloat()
+            val sx = (indicator.x * scaleX).coerceIn(0f, viewW.toFloat())
+            val sy = (indicator.y * scaleY).coerceIn(0f, viewH.toFloat())
+            val progress = (elapsedMs.toFloat() / indicator.durationMs.toFloat()).coerceIn(0f, 1f)
+
+            if (indicator.endX != null && indicator.endY != null) {
+                val ex = (indicator.endX * scaleX).coerceIn(0f, viewW.toFloat())
+                val ey = (indicator.endY * scaleY).coerceIn(0f, viewH.toFloat())
+                drawAiSwipeIndicator(canvas, sx, sy, ex, ey, indicator.label, progress, elapsedMs, viewW, viewH)
             } else {
-                scheduleNextTtlWakeup(spec, elapsedMs)
+                drawAiTapIndicator(canvas, sx, sy, indicator.label, progress, viewW, viewH)
             }
+            return true
+        }
+
+        private fun drawAiTapIndicator(
+            canvas: Canvas,
+            cx: Float,
+            cy: Float,
+            label: String?,
+            progress: Float,
+            viewW: Int,
+            viewH: Int,
+        ) {
+            val easeOut = 1f - (1f - progress) * (1f - progress) * (1f - progress)
+            val fadeOut = (1f - ((progress - 0.55f) / 0.45f).coerceIn(0f, 1f))
+
+            // Expanding outer cyan ripple ring.
+            val outerRadius = dp(9f) + dp(30f) * easeOut
+            val outerAlpha = ((1f - easeOut) * 195f).toInt().coerceIn(0, 255)
+            strokePaint.pathEffect = null
+            strokePaint.color = withAlpha(COLOR_AI_CYAN, outerAlpha)
+            strokePaint.strokeWidth = dp(2.8f)
+            canvas.drawCircle(cx, cy, outerRadius, strokePaint)
+
+            // Secondary warm amber inner ripple ring (slightly delayed).
+            val innerT = ((progress - 0.12f) / 0.88f).coerceIn(0f, 1f)
+            val innerEase = 1f - (1f - innerT) * (1f - innerT)
+            val innerRadius = dp(6f) + dp(20f) * innerEase
+            val innerAlpha = ((1f - innerEase) * 175f).toInt().coerceIn(0, 255)
+            strokePaint.color = withAlpha(COLOR_WARNING, innerAlpha)
+            strokePaint.strokeWidth = dp(2.2f)
+            canvas.drawCircle(cx, cy, innerRadius, strokePaint)
+
+            // Translucent cyan halo + crisp AI cursor dot.
+            fillPaint.color = withAlpha(COLOR_AI_CYAN, (75f * fadeOut).toInt())
+            canvas.drawCircle(cx, cy, dp(14f), fillPaint)
+            fillPaint.color = withAlpha(COLOR_AI_CYAN, (235f * fadeOut).toInt())
+            canvas.drawCircle(cx, cy, dp(7.5f), fillPaint)
+            fillPaint.color = withAlpha(Color.WHITE, (245f * fadeOut).toInt())
+            canvas.drawCircle(cx, cy, dp(3.5f), fillPaint)
+
+            if (!label.isNullOrBlank() && fadeOut > 0.08f) {
+                drawAiActionPill(canvas, cx, cy - dp(28f), label, fadeOut, viewW, viewH)
+            }
+        }
+
+        private fun drawAiSwipeIndicator(
+            canvas: Canvas,
+            sx: Float,
+            sy: Float,
+            ex: Float,
+            ey: Float,
+            label: String?,
+            progress: Float,
+            elapsedMs: Long,
+            viewW: Int,
+            viewH: Int,
+        ) {
+            val dx = ex - sx
+            val dy = ey - sy
+            val dist = hypot(dx, dy)
+            val fadeOut = (1f - ((progress - 0.72f) / 0.28f).coerceIn(0f, 1f))
+            val moveT = (progress / 0.78f).coerceIn(0f, 1f)
+            val easedT = 1f - (1f - moveT) * (1f - moveT) * (1f - moveT)
+
+            val curveOffset = if (dist > dp(48f)) min(dist * 0.12f, dp(30f)) else 0f
+            val nx = if (dist > 1f) -dy / dist else 0f
+            val ny = if (dist > 1f) dx / dist else 0f
+            val ctrlX = (sx + ex) / 2f + nx * curveOffset
+            val ctrlY = (sy + ey) / 2f + ny * curveOffset
+
+            scratchPath.reset()
+            scratchPath.moveTo(sx, sy)
+            if (curveOffset > 0f) {
+                scratchPath.quadTo(ctrlX, ctrlY, ex, ey)
+            } else {
+                scratchPath.lineTo(ex, ey)
+            }
+
+            val partial = extractRevealedPath(scratchPath, easedT, scratchPartial)
+            val dashPhase = -((elapsedMs % 600L) / 600f) * dp(16f)
+            strokePaint.pathEffect = DashPathEffect(floatArrayOf(dp(9f), dp(6f)), dashPhase)
+            strokePaint.color = withAlpha(COLOR_AI_CYAN, (210f * fadeOut).toInt())
+            strokePaint.strokeWidth = dp(4f)
+            canvas.drawPath(partial, strokePaint)
+            strokePaint.pathEffect = null
+
+            // Arrowhead once swipe reaches near destination.
+            if (easedT >= 0.75f && dist > dp(10f)) {
+                val tx = if (curveOffset > 0f) ex - ctrlX else dx
+                val ty = if (curveOffset > 0f) ey - ctrlY else dy
+                val angle = atan2(ty.toDouble(), tx.toDouble())
+                drawArrowHead(canvas, ex, ey, angle, dp(11f), withAlpha(COLOR_WARNING, (220f * fadeOut).toInt()))
+            }
+
+            // Moving AI cursor orb along quadratic Bezier.
+            val inv = 1f - easedT
+            val orbX = inv * inv * sx + 2f * inv * easedT * ctrlX + easedT * easedT * ex
+            val orbY = inv * inv * sy + 2f * inv * easedT * ctrlY + easedT * easedT * ey
+
+            fillPaint.color = withAlpha(COLOR_AI_CYAN, (85f * fadeOut).toInt())
+            canvas.drawCircle(orbX, orbY, dp(16f), fillPaint)
+            fillPaint.color = withAlpha(COLOR_AI_CYAN, (235f * fadeOut).toInt())
+            canvas.drawCircle(orbX, orbY, dp(8.5f), fillPaint)
+            fillPaint.color = withAlpha(Color.WHITE, (245f * fadeOut).toInt())
+            canvas.drawCircle(orbX, orbY, dp(3.8f), fillPaint)
+
+            if (!label.isNullOrBlank() && fadeOut > 0.08f) {
+                drawAiActionPill(canvas, ctrlX, ctrlY - dp(22f), label, fadeOut, viewW, viewH)
+            }
+        }
+
+        private fun drawAiActionPill(
+            canvas: Canvas,
+            centerX: Float,
+            centerY: Float,
+            label: String,
+            alphaFactor: Float,
+            viewW: Int,
+            viewH: Int,
+        ) {
+            val text = label.trim().take(18)
+            if (text.isEmpty()) return
+            val padH = dp(10f)
+            val pillH = dp(24f)
+            val textW = stepPillTextPaint.measureText(text)
+            val pillW = textW + padH * 2f
+            val left = (centerX - pillW / 2f).coerceIn(dp(8f), (viewW - pillW - dp(8f)).coerceAtLeast(dp(8f)))
+            val top = (centerY - pillH / 2f).coerceIn(dp(12f), (viewH - pillH - dp(12f)).coerceAtLeast(dp(12f)))
+
+            scratchRect.set(left, top, left + pillW, top + pillH)
+            fillPaint.color = withAlpha(COLOR_CALLOUT_BG, (230f * alphaFactor).toInt())
+            canvas.drawRoundRect(scratchRect, pillH / 2f, pillH / 2f, fillPaint)
+
+            strokePaint.pathEffect = null
+            strokePaint.color = withAlpha(COLOR_AI_CYAN, (200f * alphaFactor).toInt())
+            strokePaint.strokeWidth = dp(1.2f)
+            canvas.drawRoundRect(scratchRect, pillH / 2f, pillH / 2f, strokePaint)
+
+            val prevAlpha = stepPillTextPaint.alpha
+            stepPillTextPaint.alpha = (255f * alphaFactor).toInt().coerceIn(0, 255)
+            val fm = stepPillTextPaint.fontMetrics
+            val baseline = scratchRect.centerY() - (fm.ascent + fm.descent) / 2f
+            canvas.drawText(text, scratchRect.centerX(), baseline, stepPillTextPaint)
+            stepPillTextPaint.alpha = prevAlpha
         }
 
         private fun buildEffectiveAnnotations(
@@ -874,7 +1357,7 @@ internal object LabsGuideCanvasOverlay {
             badge: String,
             colorInt: Int,
         ) {
-            val text = badge.trim().take(6)
+            val text = badge.trim().take(10)
             if (text.isEmpty()) return
             val textW = badgeTextPaint.measureText(text)
             val radius = dp(11f)
@@ -1247,15 +1730,43 @@ internal object LabsGuideCanvasOverlay {
         // ---------------------------------------------------------------------
 
         private fun computeSafeArea(viewW: Int, viewH: Int): PlacementRect {
-            val statusInset = dp(48f)
-            val islandClearance = dp(96f)
-            val topInset = max(statusInset, islandClearance)
-            val bottomInset = dp(52f)
-            val sideInset = dp(12f)
+            var sysTop = dp(28f)
+            var sysBottom = dp(24f)
+            var sysLeft = 0f
+            var sysRight = 0f
+
+            val insets = rootWindowInsets
+            if (insets != null) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    val topBars = insets.getInsetsIgnoringVisibility(
+                        WindowInsets.Type.statusBars() or WindowInsets.Type.displayCutout(),
+                    )
+                    val navBars = insets.getInsetsIgnoringVisibility(
+                        WindowInsets.Type.navigationBars(),
+                    )
+                    sysTop = max(topBars.top.toFloat(), dp(12f))
+                    sysBottom = max(navBars.bottom.toFloat(), dp(12f))
+                    sysLeft = max(topBars.left, navBars.left).toFloat()
+                    sysRight = max(topBars.right, navBars.right).toFloat()
+                } else {
+                    @Suppress("DEPRECATION")
+                    run {
+                        sysTop = max(insets.systemWindowInsetTop.toFloat(), dp(24f))
+                        sysBottom = max(insets.systemWindowInsetBottom.toFloat(), dp(16f))
+                        sysLeft = insets.systemWindowInsetLeft.toFloat()
+                        sysRight = insets.systemWindowInsetRight.toFloat()
+                    }
+                }
+            }
+
+            val topInset = (sysTop + dp(8f)).coerceAtMost(viewH * 0.30f)
+            val bottomInset = (sysBottom + dp(8f)).coerceAtMost(viewH * 0.25f)
+            val leftInset = sysLeft + dp(12f)
+            val rightInset = sysRight + dp(12f)
             return PlacementRect(
-                left = sideInset,
-                top = topInset.coerceAtMost(viewH * 0.35f),
-                right = (viewW - sideInset).coerceAtLeast(sideInset + 1f),
+                left = leftInset,
+                top = topInset,
+                right = (viewW - rightInset).coerceAtLeast(leftInset + 1f),
                 bottom = (viewH - bottomInset).coerceAtLeast(topInset + 1f),
             )
         }
@@ -1384,6 +1895,8 @@ internal object LabsGuideCanvasOverlay {
     private const val PULSE_CYCLE_MS = 1_200L
     private const val TARGET_PULSE_TOTAL_MS = 3_600L
     private const val SWIPE_CYCLE_MS = 1_450L
+    private const val AI_TAP_INDICATOR_MS = 440L
+    private const val AI_SWIPE_INDICATOR_MS = 560L
 
     private const val COLOR_SPOTLIGHT_DIM = 0x99000000.toInt()
     private val COLOR_CALLOUT_BG = Color.parseColor("#E61E1E24")
@@ -1395,4 +1908,5 @@ internal object LabsGuideCanvasOverlay {
     private val COLOR_WARNING = Color.parseColor("#F59E0B")
     private val COLOR_DANGER = Color.parseColor("#EF4444")
     private val COLOR_INFO = Color.parseColor("#3B82F6")
+    private val COLOR_AI_CYAN = Color.parseColor("#06B6D4")
 }

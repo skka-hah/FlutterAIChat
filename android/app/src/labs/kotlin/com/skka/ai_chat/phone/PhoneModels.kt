@@ -115,6 +115,25 @@ data class ConfirmationRequest(
     val packageName: String,
     val actionKind: String,
     val detail: String,
+    val targetBounds: RectBounds? = null,
+    val targetAppName: String? = null,
+)
+
+typealias PhoneConfirmRequest = ConfirmationRequest
+
+enum class PhoneRunCompletionKind {
+    IDLE_NO_PHONE_USE,
+    INFO_QUERY,
+    ACTION_IN_APP,
+    HANDOFF_OR_BLOCKED,
+    CANCELLED,
+}
+
+data class PhoneRunCompletion(
+    val kind: PhoneRunCompletionKind,
+    val title: String,
+    val summary: String,
+    val autoReturnRecommended: Boolean = false,
 )
 
 data class HandoffResult(
@@ -163,6 +182,19 @@ interface PhoneEnv {
     fun showGuideStep(spec: GuideStepSpec, frame: ScreenFrame?): GuideWaitResult =
         GuideWaitResult(GuideWaitStatus.NON_BLOCKING)
     fun clearGuideOverlay() {}
+    fun showAiActionIndicator(
+        x: Int,
+        y: Int,
+        endX: Int? = null,
+        endY: Int? = null,
+        label: String? = null,
+    ) {}
+    fun showThinkingStatus(statusText: String) {}
+    fun showRunCompletion(completion: PhoneRunCompletion) {}
+    fun resolveAppDisplayName(packageName: String): String? = null
+    fun highlightConfirmTarget(bounds: RectBounds?, label: String?) {}
+    fun autoReturnAfterQuery(): Boolean = policies().autoReturnAfterQuery
+    fun autoDegradeOnHighRisk(): Boolean = policies().autoDegradeOnHighRisk
 }
 
 object PhoneErrorCodes {
@@ -203,5 +235,6 @@ object PhoneErrorCodes {
     const val WAIT_TIMEOUT = "WAIT_TIMEOUT"
 
     const val READONLY_MODE_BLOCKED = "READONLY_MODE_BLOCKED"
+    const val GUIDE_MODE_REQUIRES_GUIDE_TOOL = "GUIDE_MODE_REQUIRES_GUIDE_TOOL"
     const val GUIDE_UNAVAILABLE = "GUIDE_UNAVAILABLE"
 }

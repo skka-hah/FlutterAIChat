@@ -91,11 +91,10 @@ object LabsLocalOcr {
             pendingTask = task
             val visionText = Tasks.await(task, effectiveTimeoutMs, TimeUnit.MILLISECONDS)
 
-            val labeledA11yBounds = existingElements
+            val labeledA11yElements = existingElements
                 .filter { el ->
                     el.bounds.isValid && (el.text.isNotBlank() || el.contentDesc.isNotBlank())
                 }
-                .map { it.bounds }
 
             val results = ArrayList<ScreenElement>()
             var nextId = startId.coerceAtLeast(1)
@@ -113,7 +112,7 @@ object LabsLocalOcr {
                         bottom = box.bottom.coerceAtMost(bitmap.height),
                     )
                     if (!bounds.isValid) continue
-                    if (stronglyOverlapsAny(bounds, labeledA11yBounds)) continue
+                    if (isRedundantWithLabeledA11y(rawText, bounds, labeledA11yElements)) continue
 
                     val isSecret = PhoneSafetyGate.matchesSecretPattern(rawText)
                     val safeText = if (isSecret) {
@@ -148,23 +147,42 @@ object LabsLocalOcr {
         }
     }
 
-    private fun stronglyOverlapsAny(
+    /**
+     * Deduplicates an OCR text line against already-labeled A11y elements WITHOUT letting large
+     * labeled container views (such as a titled WebView or section wrapper) swallow inner
+     * `<canvas>` / custom-view OCR hits.
+     */
+    private fun isRedundantWithLabeledA11y(
+        ocrText: String,
         candidate: RectBounds,
-        existing: List<RectBounds>,
+        existing: List<ScreenElement>,
     ): Boolean {
         val candidateArea = candidate.area()
         if (candidateArea <= 0L) return true
-        for (other in existing) {
+        val normalizedOcr = ocrText.replace(Regex("\\s+"), "").lowercase()
+        for (el in existing) {
+            val other = el.bounds
+            val otherArea = other.area()
+            if (otherArea <= 0L) continue
             val interLeft = maxOf(candidate.left, other.left)
             val interTop = maxOf(candidate.top, other.top)
             val interRight = minOf(candidate.right, other.right)
             val interBottom = minOf(candidate.bottom, other.bottom)
             if (interRight <= interLeft || interBottom <= interTop) continue
             val interArea = (interRight - interLeft).toLong() * (interBottom - interTop).toLong()
-            val minArea = minOf(candidateArea, other.area()).coerceAtLeast(1L)
-            val overlapRatio = interArea.toDouble() / minArea.toDouble()
-            if (overlapRatio >= OVERLAP_DEDUP_THRESHOLD) {
+            val unionArea = (candidateArea + otherArea - interArea).coerceAtLeast(1L)
+            val iou = interArea.toDouble() / unionArea.toDouble()
+            if (iou >= OVERLAP_DEDUP_THRESHOLD) {
                 return true
+            }
+            // If an enclosing A11y button/text node already carries the same text, dedup even when
+            // the button padding makes its box larger than the OCR text glyph box.
+            val containedRatio = interArea.toDouble() / candidateArea.toDouble()
+            if (containedRatio >= 0.70 && normalizedOcr.isNotEmpty()) {
+                val elText = (el.text + " " + el.contentDesc).replace(Regex("\\s+"), "").lowercase()
+                if (elText.contains(normalizedOcr) || (elText.isNotEmpty() && normalizedOcr.contains(elText))) {
+                    return true
+                }
             }
         }
         return false

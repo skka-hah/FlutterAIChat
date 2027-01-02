@@ -169,14 +169,21 @@ class LabsPhoneStatusNotifier extends StateNotifier<LabsPhoneState> {
   Future<bool> setGuidePreferences({
     LabsGuideStyle? guideStyle,
     bool? ttsEnabled,
+    bool? autoReturnAfterQuery,
   }) async {
     if (!mounted || state.isBusy) return false;
     state = state.copyWith(isBusy: true, clearErrorMessage: true);
     try {
-      final updated = await _channel.setGuidePreferences(
-        guideStyle: guideStyle,
-        ttsEnabled: ttsEnabled,
-      );
+      final updated = autoReturnAfterQuery != null
+          ? await _channel.updateSettings(
+              guideStyle: guideStyle,
+              ttsEnabled: ttsEnabled,
+              autoReturnAfterQuery: autoReturnAfterQuery,
+            )
+          : await _channel.setGuidePreferences(
+              guideStyle: guideStyle,
+              ttsEnabled: ttsEnabled,
+            );
       if (!mounted) return false;
       state = state.copyWith(
         status: updated,
@@ -187,7 +194,9 @@ class LabsPhoneStatusNotifier extends StateNotifier<LabsPhoneState> {
           guideStyle == null || updated.guideStyle == guideStyle;
       final ttsMatches =
           ttsEnabled == null || updated.ttsEnabled == ttsEnabled;
-      return styleMatches && ttsMatches;
+      final autoReturnMatches = autoReturnAfterQuery == null ||
+          updated.autoReturnAfterQuery == autoReturnAfterQuery;
+      return styleMatches && ttsMatches && autoReturnMatches;
     } catch (_) {
       if (!mounted) return false;
       state = state.copyWith(
@@ -196,6 +205,22 @@ class LabsPhoneStatusNotifier extends StateNotifier<LabsPhoneState> {
       );
       return false;
     }
+  }
+
+  Future<bool> updateSettings({
+    LabsGuideStyle? guideStyle,
+    bool? ttsEnabled,
+    bool? autoReturnAfterQuery,
+  }) {
+    return setGuidePreferences(
+      guideStyle: guideStyle,
+      ttsEnabled: ttsEnabled,
+      autoReturnAfterQuery: autoReturnAfterQuery,
+    );
+  }
+
+  Future<List<LabsInstalledApp>> listInstalledApps({String? query}) {
+    return _channel.listInstalledApps(query: query);
   }
 
   Future<bool> clearGuide() async {

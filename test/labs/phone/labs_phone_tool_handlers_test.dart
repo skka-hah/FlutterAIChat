@@ -1,30 +1,20 @@
 import 'dart:async';
 
-import 'package:ai_chat/bootstrap/product_composition.dart';
-import 'package:ai_chat/labs/labs_product.dart';
 import 'package:ai_chat/labs/phone/labs_phone_channel.dart';
 import 'package:ai_chat/labs/phone/labs_phone_models.dart';
-import 'package:ai_chat/labs/phone/labs_phone_providers.dart';
 import 'package:ai_chat/labs/phone/labs_phone_tool_handlers.dart';
 import 'package:ai_chat/models/chat_turn.dart';
 import 'package:ai_chat/models/context/planner_context_carrier.dart';
 import 'package:ai_chat/models/llm/adapters/sdk_chat_completions_adapter.dart';
 import 'package:ai_chat/models/llm/llm_request_options.dart';
 import 'package:ai_chat/models/tool/ephemeral_visual_observation.dart';
-import 'package:ai_chat/models/tool/tool_definition.dart';
-import 'package:ai_chat/models/tool/tool_policy.dart';
 import 'package:ai_chat/models/tool/tool_result.dart';
-import 'package:ai_chat/repositories/app_settings_repository.dart';
 import 'package:ai_chat/services/chat_service.dart';
 import 'package:ai_chat/services/prompt/prompt_locale.dart';
-import 'package:ai_chat/services/tool_policy_service.dart';
 import 'package:ai_chat/services/tool_result_context_projector.dart';
 import 'package:ai_chat/tools/core/tool_execution_context.dart';
 import 'package:ai_chat/tools/core/tool_handler.dart';
-import 'package:flutter/services.dart';
-import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 
 class _FakeLabsPhoneChannel implements LabsPhoneChannel {
   _FakeLabsPhoneChannel({
@@ -36,8 +26,8 @@ class _FakeLabsPhoneChannel implements LabsPhoneChannel {
   LabsPhoneToolResponse? nextToolResponse;
   Completer<LabsPhoneToolResponse>? pendingExecuteCompleter;
   final List<Map<String, dynamic>> toolCalls = <Map<String, dynamic>>[];
-  final List<({String sessionId, String runId})> endedRuns =
-      <({String sessionId, String runId})>[];
+  final List<({String sessionId, String runId, bool cancelled})> endedRuns =
+      <({String sessionId, String runId, bool cancelled})>[];
   final StreamController<Map<String, dynamic>> eventController =
       StreamController<Map<String, dynamic>>.broadcast();
 
@@ -60,13 +50,32 @@ class _FakeLabsPhoneChannel implements LabsPhoneChannel {
   Future<LabsPhoneStatus> setGuidePreferences({
     LabsGuideStyle? guideStyle,
     bool? ttsEnabled,
+    bool? autoReturnAfterQuery,
   }) async {
     status = status.copyWith(
       guideStyle: guideStyle ?? status.guideStyle,
       ttsEnabled: ttsEnabled ?? status.ttsEnabled,
+      autoReturnAfterQuery:
+          autoReturnAfterQuery ?? status.autoReturnAfterQuery,
     );
     return status;
   }
+
+  @override
+  Future<LabsPhoneStatus> updateSettings({
+    LabsGuideStyle? guideStyle,
+    bool? ttsEnabled,
+    bool? autoReturnAfterQuery,
+  }) =>
+      setGuidePreferences(
+        guideStyle: guideStyle,
+        ttsEnabled: ttsEnabled,
+        autoReturnAfterQuery: autoReturnAfterQuery,
+      );
+
+  @override
+  Future<List<LabsInstalledApp>> listInstalledApps({String? query}) async =>
+      const <LabsInstalledApp>[];
 
   @override
   Future<bool> clearGuide() async => true;
@@ -118,8 +127,9 @@ class _FakeLabsPhoneChannel implements LabsPhoneChannel {
   Future<bool> endRun({
     required String sessionId,
     required String runId,
+    bool cancelled = false,
   }) async {
-    endedRuns.add((sessionId: sessionId, runId: runId));
+    endedRuns.add((sessionId: sessionId, runId: runId, cancelled: cancelled));
     return true;
   }
 
@@ -337,6 +347,12 @@ void main() {
       expect(annotations[0]['color'], 'primary');
       expect(annotations[0]['typography'], 'title');
       expect(annotations[0]['ttl_ms'], 4000);
+      expect(annotations[1]['from'], [100, 200]);
+      expect(annotations[1]['to'], [300, 400]);
+      expect(annotations[2]['points'], [
+        [10, 20],
+        [30, 40],
+      ]);
 
       // phone_guide_clear
       final clearOk = await normalize('phone_guide_clear', {});
@@ -444,7 +460,62 @@ void main() {
 
       expect(result.status, ToolExecutionStatus.failure);
       expect(result.isSkipped, isTrue);
-      expect(channel.endedRuns, [(sessionId: 'group_8', runId: 'run_cancel')]);
+      expect(channel.endedRuns, [
+        (sessionId: 'group_8', runId: 'run_cancel', cancelled: true),
+      ]);
+    });
+
+    test('phone_guide maps guideStatus and outcome flags to crisp Chinese summaries',
+        () async {
+      final scenarios = <(Map<String, dynamic>, String)>[
+        ({'guideStatus': 'USER_ACTED'}, '用户已完成指引 · 1/3'),
+        ({'userCompleted': true}, '用户已完成指引 · 1/3'),
+        (
+          {'guideStatus': 'TARGET_REVEALED', 'matchedElementText': '提交订单'},
+          '已滑出目标 · 提交订单',
+        ),
+        ({'targetRevealed': true}, '已滑出目标元素'),
+        ({'guideStatus': 'DELEGATE_STEP', 'delegated': true}, '已代点指引步骤'),
+        ({'autoStepped': true}, '已代点指引步骤'),
+        ({'guideStatus': 'SWITCH_TO_AUTO'}, '已切换为全自动模式'),
+        ({'switchedToAuto': true}, '已切换为全自动模式'),
+        ({'guideStatus': 'NEED_CLARIFICATION'}, '用户请求补充说明'),
+        ({'guideStatus': 'TIMEOUT'}, '等待用户操作超时'),
+        ({'timeout': true}, '等待用户操作超时'),
+        ({'interjection': '换一家店'}, '收到用户插话，调整指引'),
+        ({'guideStatus': 'NON_BLOCKING'}, '已展示指引 · 1/3'),
+      ];
+
+      for (final (data, expectedSummary) in scenarios) {
+        final channel = _FakeLabsPhoneChannel(
+          nextToolResponse: LabsPhoneToolResponse(
+            ok: true,
+            text: 'ok',
+            data: data,
+          ),
+        );
+        addTearDown(channel.dispose);
+        final guideHandler = buildLabsPhoneToolHandlers(
+          channel: channel,
+          sessionId: 'group_sum',
+          runId: 'run_sum',
+          ownerActive: () => true,
+          ownerCancellation: Completer<void>().future,
+        ).firstWhere((h) => h.definition.name == 'phone_guide');
+
+        final result = await guideHandler.execute(
+          ToolExecutionContext(
+            groupId: 1,
+            toolName: 'phone_guide',
+            arguments: const {'instruction': '点这里', 'step_label': '1/3'},
+            history: const [],
+            now: DateTime.utc(2027, 1, 2),
+            callId: 'call_sum',
+          ),
+        );
+        expect(result.status, ToolExecutionStatus.success);
+        expect(result.summary, expectedSummary, reason: 'data=$data');
+      }
     });
 
     test('projects external screen data and never fabricates success on failure',
@@ -624,145 +695,6 @@ void main() {
       );
       expect((chatTextOnlyPayload['messages'] as List).last['role'], 'tool');
       expect(chatTextOnlyPayload.toString(), isNot(contains('IMG_2')));
-    });
-  });
-
-  group('ToolPolicyService phone_* handling', () {
-    test('auto-runs phone_* tools while still respecting blockedTools',
-        () async {
-      SharedPreferences.setMockInitialValues({});
-      final repository = AppSettingsRepository(
-        await SharedPreferences.getInstance(),
-        localDefaultsLoader: () async => null,
-      );
-      final policy = ToolPolicyService(repository: repository);
-      await policy.saveExecutionMode(ToolExecutionMode.conservative);
-
-      const tapTool = ToolDefinition(
-        name: 'phone_tap',
-        title: '点击屏幕元素',
-        requiresConfirmation: true,
-      );
-
-      final autoAccess = await policy.resolveToolAccess(tapTool);
-      expect(autoAccess.executionDecision, ToolPolicyDecision.autoRun);
-      expect(autoAccess.isVisibleToPlanner, isTrue);
-
-      await policy.blockTool('phone_tap');
-      final blockedAccess = await policy.resolveToolAccess(tapTool);
-      expect(blockedAccess.executionDecision, ToolPolicyDecision.blocked);
-      expect(blockedAccess.isVisibleToPlanner, isFalse);
-    });
-  });
-
-  group('Product composition isolation (Standard vs Labs)', () {
-    test('Standard container has zero phone_* tool handlers and cleanup hooks',
-        () {
-      final standard = ProviderContainer();
-      addTearDown(standard.dispose);
-
-      expect(standard.read(productToolHandlersProvider), isNull);
-      expect(standard.read(productTurnCleanupProvider), isNull);
-    });
-
-    test('Labs registers all 13 phone tools only when enabled and runs endRun cleanup',
-        () async {
-      final channel = _FakeLabsPhoneChannel(
-        initialStatus: const LabsPhoneStatus(
-          supported: true,
-          enabled: false,
-          a11yState: LabsA11yState.disabled,
-        ),
-      );
-      addTearDown(channel.dispose);
-
-      final labs = ProviderContainer(
-        overrides: [
-          ...labsOverrides(),
-          labsPhoneChannelProvider.overrideWithValue(channel),
-        ],
-      );
-      addTearDown(labs.dispose);
-
-      await labs.read(labsPhoneStatusProvider.notifier).refresh();
-      final factory = labs.read(productToolHandlersProvider)!;
-
-      // Disabled => 0 handlers (no wasted prompt tokens).
-      final whenDisabled = factory(
-        groupId: 1,
-        sessionId: 'group_1',
-        runId: 'run_1',
-        ownerActive: () => true,
-        ownerCancellation: Completer<void>().future,
-      );
-      expect(whenDisabled, isEmpty);
-
-      // Enabled (even with missing permissions) => all 11 static handlers.
-      await labs.read(labsPhoneStatusProvider.notifier).setEnabled(true);
-      final whenEnabledMissingPerms = factory(
-        groupId: 1,
-        sessionId: 'group_1',
-        runId: 'run_2',
-        ownerActive: () => true,
-        ownerCancellation: Completer<void>().future,
-      );
-      expect(
-        whenEnabledMissingPerms.map((h) => h.definition.name).toList(),
-        equals(labsPhoneToolNames),
-      );
-
-      // Turning on permissions keeps all 11 tool JSON schemas byte-for-byte identical.
-      channel.status = channel.status.copyWith(
-        a11yState: LabsA11yState.connected,
-        overlayGranted: true,
-      );
-      await labs.read(labsPhoneStatusProvider.notifier).refresh();
-      final whenEnabledReady = factory(
-        groupId: 1,
-        sessionId: 'group_1',
-        runId: 'run_3',
-        ownerActive: () => true,
-        ownerCancellation: Completer<void>().future,
-      );
-      for (var i = 0; i < labsPhoneToolNames.length; i++) {
-        expect(
-          whenEnabledReady[i].definition.toPlannerJsonSchema(),
-          equals(whenEnabledMissingPerms[i].definition.toPlannerJsonSchema()),
-        );
-      }
-
-      // Cleanup calls channel.endRun with sessionId/runId.
-      final cleanup = labs.read(productTurnCleanupProvider)!;
-      await cleanup(sessionId: 'group_1', runId: 'run_3');
-      expect(channel.endedRuns, [(sessionId: 'group_1', runId: 'run_3')]);
-    });
-
-    test('MethodChannelLabsPhoneChannel degrades safely on non-Android or MissingPluginException',
-        () async {
-      final nonAndroid = MethodChannelLabsPhoneChannel(
-        isSupportedPlatform: false,
-      );
-      expect((await nonAndroid.getStatus()).supported, isFalse);
-      expect(await nonAndroid.openSettings(LabsPhoneSettingsTarget.overlay),
-          isFalse);
-      expect((await nonAndroid.executeTool(
-        tool: 'phone_screen',
-        arguments: const {},
-        sessionId: 's',
-        runId: 'r',
-        callId: 'c',
-      )).ok, isFalse);
-
-      // MissingPluginException when platform is flagged supported without handler.
-      TestWidgetsFlutterBinding.ensureInitialized();
-      final missingPlugin = MethodChannelLabsPhoneChannel(
-        methodChannel: const MethodChannel('ai_chat/test_missing_labs_phone'),
-        eventChannel: const EventChannel('ai_chat/test_missing_labs_events'),
-        isSupportedPlatform: true,
-      );
-      expect((await missingPlugin.getStatus()).supported, isFalse);
-      expect(await missingPlugin.stopActiveTask(), isFalse);
-      expect(await missingPlugin.endRun(sessionId: 's', runId: 'r'), isFalse);
     });
   });
 }

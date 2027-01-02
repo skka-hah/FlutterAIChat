@@ -368,24 +368,30 @@ Future<AppRuntime> _initializeRuntime(
               );
     if (owner != null && groupId > 0 && productTurnCleanup != null) {
       var cleanedUp = false;
-      void triggerProductCleanup() {
+      void triggerProductCleanup({required bool cancelled}) {
         if (cleanedUp) return;
         cleanedUp = true;
         unawaited(
           productTurnCleanup(
             sessionId: productSessionId,
             runId: productRunId,
+            cancelled: cancelled,
           ).catchError((Object _) {}),
         );
       }
 
       unawaited(
-        owner.cancellationRequested.then<void>((_) => triggerProductCleanup()),
+        owner.cancellationRequested
+            .then<void>((_) => triggerProductCleanup(cancelled: true)),
       );
       unawaited(
         owner.done.then<void>(
-          (_) => triggerProductCleanup(),
-          onError: (Object _) => triggerProductCleanup(),
+          (_) => triggerProductCleanup(
+            cancelled: owner.isCancellationRequested,
+          ),
+          onError: (Object _) => triggerProductCleanup(
+            cancelled: owner.isCancellationRequested,
+          ),
         ),
       );
     }
