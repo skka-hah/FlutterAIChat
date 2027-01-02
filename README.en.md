@@ -1,41 +1,53 @@
+<div align="center">
+
+<img src="assets/icons/app_launcher_icon.png" alt="Flutter AI Chat" width="76" />
+
 # Flutter AI Chat
+
+**Bring your favorite AI models into one private, personal space—ask once, and get interactive answers, visual explanations, and reusable mini-apps you can actually use.**
+
+[中文](README.md) | English
 
 [![Regression checks](https://github.com/skka-hah/FlutterAIChat/actions/workflows/regression.yml/badge.svg?branch=main)](https://github.com/skka-hah/FlutterAIChat/actions/workflows/regression.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Flutter 3.35.7](https://img.shields.io/badge/Flutter-3.35.7-02569B?logo=flutter&logoColor=white)](.fvmrc)
-[![Platforms](https://img.shields.io/badge/platforms-Android%20%7C%20iOS%20%7C%20macOS%20%7C%20Web-4CAF50)](#getting-started)
 
-[中文](README.md) | English
+[Download Android Releases](https://github.com/skka-hah/FlutterAIChat/releases) · [Preview Builds (Actions)](https://github.com/skka-hah/FlutterAIChat/actions?query=workflow%3A%22Regression+checks%22+branch%3Amain) · [Get Started](#get-started-in-3-minutes) · [Docs](docs/README.md)
 
-**Flutter AI Chat** is a local-first, bring-your-own-key (BYOK) personal AI workspace across mobile and desktop.
+</div>
 
-Our goal is straightforward: to build a **personal AI space that truly belongs to you and fits naturally into everyday work and life**—a place where conversations do more than exchange ideas, evolving naturally into interactive answers, reusable personal tools, and actions you can delegate and follow through on.
+---
 
-[Android Preview Builds (Actions)](https://github.com/skka-hah/FlutterAIChat/actions?query=workflow%3A%22Regression+checks%22+branch%3Amain) · [Releases](https://github.com/skka-hah/FlutterAIChat/releases) · [Changelog](CHANGELOG.md) · [Security Policy](SECURITY.md)
+## Built for What You Actually Want AI to Help With
 
-## Product Direction
+### Get results you can use right away—not just walls of text to copy by hand
+Plan a weekend trip and get structured cards and places ready to open in maps or save to your calendar. Explore a tricky concept with an interactive diagram right inside the chat. Need a quick reading-notes log, bill splitter, or interval timer? Ask once and turn it into an offline mini-app saved on your phone whenever you need it again.
 
-### Let the Output Match the Task
-Sometimes a concise paragraph is all you need; other times the right answer is an interactive native view, a manipulable visual explanation, or an offline mini-app you can keep on your phone and reuse later. We want the medium to serve the task, so results are immediately usable.
+### Drop in whatever you have on hand—no carefully crafted prompts required
+Snap a photo of a printed page, drop in a 40-page PDF or slide deck, record a voice note, or attach a video, and just say what you need. It reads your materials, verifies facts on the web, exports finished documents, or iterates on images using your references.
 
-### Grounded in Everyday Context, With You in Control
-Voice, photos, local documents, and external information enter the same conversation naturally, while open Skills, MCP servers, and shared device capabilities extend what the workspace can do on demand. Your history and assets stay local by default, your models and keys are yours to choose, and meaningful actions always require your explicit confirmation.
+### Hand off the slow stuff and get on with your day
+Thought of a tweak mid-answer? Steer the conversation or branch a new path without starting over. For research that takes time, delegate it to the built-in personal assistant to work through in the background and ping you when results are ready or a decision needs your call.
 
-### Built Around How People Actually Think and Work
-Complex work rarely unfolds in a single straight line. You can steer mid-turn, branch from earlier points, run parallel research, or hand ongoing tasks to the built-in personal assistant and return whenever results are ready or a decision needs your input.
+### Your models, your data, your call—always
+Plug in your own API keys and switch freely across OpenAI, Claude, Gemini, DeepSeek, and compatible providers whenever a task calls for it. Conversations, files, and opt-in long-term memory stay on your device by default; whenever Skills, MCP servers, or device capabilities touch anything meaningful, it asks clearly before acting.
 
-### Separate Tracks for Daily Reliability and Exploration
-On Android, **Standard** and **Labs** ship as independently installed editions. **Standard** focuses on a calm, dependable, in-app experience; **Labs** provides an isolated proving ground for external backends and deeper OS-level collaboration. Both keep separate application IDs, storage, and permissions so they can run side by side.
+---
 
-## Getting Started
+## Get Started in 3 Minutes
 
-Available across **Android**, **iOS**, **macOS**, and **Web** (mobile delivers the full local and native experience; desktop and Web focus on cross-device access and preview).
+1. **Install the app**: Grab a signed Android APK from [Releases](https://github.com/skka-hah/FlutterAIChat/releases) or a branch `preview` build from [Actions](https://github.com/skka-hah/FlutterAIChat/actions?query=workflow%3A%22Regression+checks%22+branch%3Amain), or run locally on iOS, macOS, or Web below.
+2. **Add your API key**: Open **Settings → Models & Runtime**, pick a preset or enter a custom endpoint, and optionally let AI recommend models matched to how you work.
+3. **Try asking naturally**:
+   - *"Plan a relaxed two-day walking weekend in Kyoto with clear stops and timing."*
+   - *"Draw an interactive moon-phase diagram where I can drag the moon and see how it looks from Earth."*
+   - *"Build me a simple reading-notes mini-app where I can photograph book pages and keep excerpts."*
 
-1. **Install or build**: Download signed Android packages from [Releases](https://github.com/skka-hah/FlutterAIChat/releases) or branch `preview` builds from [Actions](https://github.com/skka-hah/FlutterAIChat/actions?query=workflow%3A%22Regression+checks%22+branch%3Amain), or build locally for other platforms below.
-2. **Connect your models**: Open **Settings → Models & Runtime**, choose a provider preset or custom endpoint, add your API key (supporting major multi-protocol providers), and pick your models.
-3. **Start working**: Send a message, attach local files or voice input, invoke Skills as needed, or connect MCP servers from Settings.
+> **Platforms & Editions**: Runs on **Android, iOS, macOS, and Web** (mobile offers the most complete native experience). On Android, **Standard** is the daily-driver edition while **Labs** installs side by side with isolated storage and permissions for external DSH backends and experimental cross-app assistance.
 
-## Local Development & Verification
+---
+
+## Local Development & Contributing
 
 Requires Flutter `3.35.7` (pinned in [`.fvmrc`](.fvmrc); [FVM](https://fvm.app/) recommended).
 
@@ -58,8 +70,4 @@ unset RUN_LIVE_SKILL_TEST
 fvm flutter test --no-pub --exclude-tags live-headless-agent
 ```
 
-## Learn More
-
-Architecture boundaries, detailed capabilities, testing standards, and release workflows live in the documentation:
-
-[Documentation Index](docs/README.md) · [Changelog](CHANGELOG.md) · [Testing Standards](docs/testing/README.md) · [CI & Delivery Guide](docs/ci/README.md) · [Agent Rules](AGENTS.md) · [Contributing Guide](CONTRIBUTING.md) · [Code of Conduct](CODE_OF_CONDUCT.md) · [Security Policy](SECURITY.md) · [License (MIT)](LICENSE)
+Learn more: [Documentation Index](docs/README.md) · [Changelog](CHANGELOG.md) · [Testing Standards](docs/testing/README.md) · [CI & Delivery](docs/ci/README.md) · [Agent Rules](AGENTS.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [MIT License](LICENSE)
