@@ -162,14 +162,10 @@ def inspect_artifact_with_playwright(
                     )
                     interacted = True
                 elif btn_el.count() > 0:
-                    # Click primary button twice when multi-step so we observe progression.
+                    # Click primary button once and wait for state/animation to settle
+                    # (avoid double-clicking, which toggles 2-state buttons back to start).
                     btn_el.first.click()
-                    page.wait_for_timeout(300)
-                    if btn_el.count() > 0:
-                        try:
-                            btn_el.first.click()
-                        except Exception:
-                            pass
+                    page.wait_for_timeout(550)
                     interacted = True
                 elif range_el.count() > 0:
                     range_el.first.evaluate(
