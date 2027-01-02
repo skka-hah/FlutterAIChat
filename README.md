@@ -3,77 +3,39 @@
 [![Regression checks](https://github.com/skka-hah/FlutterAIChat/actions/workflows/regression.yml/badge.svg?branch=main)](https://github.com/skka-hah/FlutterAIChat/actions/workflows/regression.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Flutter 3.35.7](https://img.shields.io/badge/Flutter-3.35.7-02569B?logo=flutter&logoColor=white)](.fvmrc)
-[![Platforms](https://img.shields.io/badge/platforms-Android%20%7C%20iOS%20%7C%20macOS%20%7C%20Web-4CAF50)](#跨端支持)
+[![Platforms](https://img.shields.io/badge/platforms-Android%20%7C%20iOS%20%7C%20macOS%20%7C%20Web-4CAF50)](#快速开始)
 
 中文 | [English](README.en.md)
 
-**不止于生成一段文字，而是把对话变成能直接使用的成果与行动。**
+**Flutter AI Chat** 是一款本地优先、自带模型密钥（BYOK）的跨平台个人 AI 工作台。
 
-Flutter AI Chat 是一款本地优先、自带密钥（BYOK）的跨平台个人 AI 工作台。大多数聊天应用止步于在封闭生态里吐出一段纯文本，其余整理、核对、操作与落地仍要用户手动搬运；本项目围绕一个明确的目标构建——**让你在手机和电脑上，用自己选择的模型，安全、异步地把真实问题真正办成。**
+我们的目标很直接：打造一个**真正归属于用户自己、贴近日常工作与生活的个人 AI 空间**——在这里，对话不只是交流想法，还能自然沉淀为可交互的回答、长期复用的个人小工具，以及可托付、可跟进的实际行动。
 
 [获取 Android 预览包 (Actions)](https://github.com/skka-hah/FlutterAIChat/actions?query=workflow%3A%22Regression+checks%22+branch%3Amain) · [下载正式版 (Releases)](https://github.com/skka-hah/FlutterAIChat/releases) · [更新日志](CHANGELOG.md) · [安全策略](SECURITY.md)
 
-## 界面预览
+## 产品思路
 
-从一次自然对话，到正文里的可操作图解，再到可长期复用的手机小应用：
+### 让表达形态服从任务本身
+一段简洁的文字、一个可操作的原生交互界面、一张能亲手调节的图解，或是一个留在手机里反复使用的离线小应用——我们希望 AI 按问题本身选择最顺手的呈现方式，让结果拿来就能用。
 
-| 开始一段对话 | 拖动月亮观察月相 | 把书页整理成摘录 |
-| --- | --- | --- |
-| ![新对话首页，可选模型、发送消息和语音输入](assets/readme/chat-home.png) | ![交互月相图，可拖动月亮查看地球上看到的月相](assets/readme/interactive-answer.png) | ![摘录本小应用，可选取书页并把摘录带回对话](assets/readme/reading-notes.png) |
+### 贴近真实资料与现实生活，把主导权留给你
+日常产生的语音、照片、文档和外部信息可以自然进入同一段对话；需要连接更广阔的能力时，通过开放的 Skill、MCP 与系统能力按需延伸。与此同时，数据默认保存在你的本机，模型与密钥由你自由选择，有实际影响的操作始终由你明确确认。
 
-## 核心理念与产品设计
+### 顺应人的思考与工作节奏
+处理复杂事务时，你可以随时插话纠偏、另起分支或并行查证，也可以把需要持续跟进的事情交给内置的个人助手「小伴」，等有结果或需要你决定时再回来查看。
 
-Flutter AI Chat 的所有能力并非零散堆砌，而是围绕四条一以贯之的设计原则展开：
+### 日常体验与前沿探索各自独立
+Android 提供 **Standard** 与 **Labs** 两个独立安装的版本。**Standard** 专注稳定、克制、应用内闭环的日常体验；**Labs** 作为隔离的试验场，用来探索外部后端与更深度的设备协作。两版拥有独立的应用 ID、本地数据与系统授权，互不干扰。架构边界详见 [会话后端边界](docs/architecture/chat-session-backend-boundary.md)。
 
-### 1. 按任务交付“能用的成果”，而不是一味吐文字
-不同问题天然对应不同的最佳交付形态，AI 应按目标选择合适的界面表达，而不是把一切压成大段正文：
-- **直接在回答里操作**：用原生交互组件（时间轴、清单、流程图、地图与地点卡等）组织信息，支持一键复制、填入草稿或直达系统操作。
-- **边看边探索**：对复杂原理或数据生成内联交互图解，在消息流里直接拖动、调节参数，并穿插当轮查证的图片。
-- **沉淀为可复用的小工具**：遇到需要反复使用的场景（如摘录本、分账、计时器、3D 互动演示），直接生成带独立本地存储的离线小应用，随时从对话或作品库重新打开。
+## 快速开始
 
-### 2. 扎根你的真实资料与现实世界，同时守住安全边界
-好用的个人助手不该被关在“纯文本真空”里，也不该越权替你做决定：
-- **读懂手头的资料，也能交出成品**：直接结合语音、照片、PDF（含移动端本机扫描识别）、办公文档与视频发起任务，联网核对来源，并把结果整理导出为可用文档或配合参考图生成视觉素材。
-- **用开放方式连接现实能力**：通过可复用的 **Skill** 固化工作流，通过开放的 **远程 MCP** 与系统共享能力（定位、日历、提醒、离线视觉与分享）把建议落到现实行动。
-- **显式授权是底线**：浏览或生成绝不静默触发操作；写入、删除、调用设备与外部服务均需按需授权与明确确认。
+支持 **Android**、**iOS**、**macOS** 与 **Web**（移动端拥有完整的本地能力与原生体验，桌面与 Web 侧重跨端使用与预览）。
 
-### 3. 从“干等回复”走向“多线程异步协作”
-现实中的工作很少是一问一答就结束的，聊天交互应当顺应人的思考节奏：
-- **随时介入，不必重来**：生成过程中可继续排队或立即纠偏；从任意已完成节点另起分支探索不同方案；复杂查证可同轮并行展开。
-- **交给助手去办，好了提醒你**：内置可定制的个人助手「小伴」承接持续调研与任务交办；跨对话通知与待办视图汇总所有新结果与待确认项，不必反复切会话盯着进度。
+1. **获取应用**：Android 用户可从 [Releases](https://github.com/skka-hah/FlutterAIChat/releases) 下载正式版，或在 [Actions](https://github.com/skka-hah/FlutterAIChat/actions?query=workflow%3A%22Regression+checks%22+branch%3Amain) 下载带 `preview` 标记的分支预览包；其他平台可按下方步骤本地运行。
+2. **接入模型**：在「设置 → 模型与运行时」选择常用供应商预设或填入自定义端点与 API Key（支持主流多协议兼容接口），保存并选择要使用的模型。
+3. **开始使用**：直接发消息、添加资料或语音输入，按需在对话中调用 Skill 或在设置中连接 MCP 服务。
 
-### 4. 模型自由、数据归你、边界清晰
-- **BYOK 与多协议自由**：自由配置 OpenAI、Anthropic、Gemini 及兼容端点，按会话切换模型与推理深度，不被单一平台或订阅锁定。
-- **本地优先**：对话历史、附件、作品、小应用存档与可选的长期记忆默认保存在你的设备本机；仅在你明确发起请求时与所选模型或 MCP 服务通信。
-- **主线克制，探索隔离**：通过 Standard 与 Labs 双轨分离日常稳定体验与前沿实验能力。
-
-## Standard 与 Labs
-
-| Android 版本 | 定位 |
-| --- | --- |
-| **Standard** | 日常主力版本：完整覆盖本地 Agent 工作台、多模态资料、原生富回答、交互图解、小应用、Skill、远程 MCP、小伴与共享宿主能力，严守应用内安全边界。 |
-| **Labs** | 前沿实验版本：在 Standard 基础上隔离承载外部/端内 DSH 会话后端与实验性 Android OS Co-Pilot 跨应用协助。 |
-
-两版拥有独立的应用 ID、本地存储与系统权限，可同时安装、互不干扰。架构边界见 [会话后端边界](docs/architecture/chat-session-backend-boundary.md)。
-
-## 快速上手
-
-1. **安装或运行**：Android 用户可在 [Releases](https://github.com/skka-hah/FlutterAIChat/releases) 获取正式版，或在 [Actions](https://github.com/skka-hah/FlutterAIChat/actions?query=workflow%3A%22Regression+checks%22+branch%3Amain) 下载分支预览包；其他平台按下方命令本地构建。
-2. **接入你的模型**：在「设置 → 模型与运行时」选择常用预设或自定义地址，填入 API Key 并探测模型；也可使用 AI 推荐快速筛选，或单独配置生图模型。
-3. **开始一项真实任务**：发一段话、传一份资料或口述想法；在顶部随时切换模型与推理强度，需要时通过 `/名称` 调用 Skill 或在设置中连接 MCP 服务。
-
-## 跨端支持
-
-| 能力维度 | Android (Standard) | iOS | macOS | Web |
-| --- | :---: | :---: | :---: | :---: |
-| 多协议 BYOK 模型（OpenAI / Anthropic / Gemini 及兼容） | 支持 | 支持 | 支持 | 支持 |
-| 多模态资料（照片、文档/PPTX 提取与导出、联网查证） | 支持（含本机 OCR） | 支持（含本机 OCR） | 支持 | 支持（无本机 OCR） |
-| 原生富回答、交互图解、离线小应用与作品库 | 支持 | 支持 | 预览 | 基础预览 |
-| 小伴交办、并发查证、分支对话与跨对话通知 | 支持 | 支持 | 支持 | 支持 |
-| Skill、远程 MCP 与系统宿主能力 | 支持 | 支持 | 部分宿主能力 | 受浏览器沙箱限制 |
-| 一次性后台定时文本任务 | 支持 | — | — | — |
-
-## 开发与验证
+## 本地运行与验证
 
 环境要求：Flutter `3.35.7`（固定于 [`.fvmrc`](.fvmrc)，推荐使用 [FVM](https://fvm.app/)）。
 
@@ -96,5 +58,8 @@ unset RUN_LIVE_SKILL_TEST
 fvm flutter test --no-pub --exclude-tags live-headless-agent
 ```
 
-更多工程与社区文档：
-[贡献指南](CONTRIBUTING.md) · [安全策略](SECURITY.md) · [许可证 (MIT)](LICENSE) · [更新日志](CHANGELOG.md) · [文档索引](docs/README.md) · [测试规范](docs/testing/README.md) · [构建与发布](docs/ci/README.md) · [仓库协作规则](AGENTS.md)
+## 进一步了解
+
+架构设计、详细能力边界、测试与发布流程维护在项目文档库中：
+
+[文档索引](docs/README.md) · [更新日志](CHANGELOG.md) · [测试规范](docs/testing/README.md) · [构建与发布](docs/ci/README.md) · [仓库协作规则](AGENTS.md) · [贡献指南](CONTRIBUTING.md) · [安全策略](SECURITY.md) · [许可证 (MIT)](LICENSE)
