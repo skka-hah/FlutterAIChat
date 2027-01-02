@@ -14,6 +14,7 @@ Iterable<md.Element> _elements(List<md.Node> nodes) sync* {
 
 Iterable<File> _documents() sync* {
   yield File('README.md');
+  yield File('README.en.md');
   yield File('AGENTS.md');
   yield File('tool/ios_asr_lab/README.md');
   for (final folder in ['docs', '.agents/skills']) {
