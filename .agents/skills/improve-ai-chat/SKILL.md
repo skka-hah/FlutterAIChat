@@ -35,6 +35,19 @@ description: 在 FlutterAIChat 中评审或改进通用问答、规划、上下�
 
 遵循仓库 `AGENTS.md` 的模块边界。工具说明维护在 `ToolDefinition`，提示词中英文对齐。优先复用已有事件、协议和展示策略。把具体问题、预期图样和回归输入放进测试。逐项检查新增分支、示例和默认值，避免把题材、关键词、控件数量、特定 DOM 名称或单个模型习惯写成产品规则。
 
+## 核心聊天链路跨层同步矩阵
+
+改动运行期聊天 Harness 任一层时，对照下表同步核对耦合文件与分层验收，避免“改了一层、漏了投影或测试”：
+
+| 改动内容 | 必须同步核对的文件与测试 |
+| --- | --- |
+| 系统提示词 / 运行时提醒 (`lib/services/prompt/`) | 同步中英文结构（`prompt_catalog.dart`、`prompt_builder_service.dart`）→ 核对 `prompt_builder_service_test.dart` → 核对 `docs/architecture/session-context-management.md` → 用自然请求与反例复测 |
+| 新增或修改工具 (`lib/tools/handlers/`, `ToolDefinition`) | 同步 `descriptionForModel` 与 `argumentSchema` → 核对 `default_tool_runtime_registry.dart`（注册与宿主门控）→ 核对 `tool_policy_service.dart`（审批与并发）→ 核对 `tool_result_context_projector.dart`（结构化回执投影）→ 跑 `tool_policy_service_test.dart` 与 `tool_result_context_projector_test.dart` |
+| 上下文装配、窗口与压缩 (`SessionContextService`, `ToolResultContextProjector`, `InterruptedTurnContext`) | 核对模型回放、文本投影、预算、压缩、恢复与时间线六条路径 → 跑 `test/services/session_context/`、`session_context_service_active_turn_compaction_test.dart` 与 `turn_harness_auto_compaction_restart_test.dart` |
+| 主循环、批次执行与结束校验 (`TurnHarness`, `DecisionToolCallExecutor`, `TurnVerifier`, `TurnDelivery`) | 核对 `test/scripts/model_execution_boundary_test.dart` → 跑 `test/services/turn_harness/`、`test/services/decision_tool_call_executor/`、`turn_verifier_test.dart`、`simulated_turn_projection_integration_test.dart` |
+| 协议适配与流式决策 (`lib/models/llm/adapters/`, `lib/models/llm/runtime/`, `ConfigurableHttpLLM`) | 先跑 `test/models/llm/configurable_http_llm_test.dart` → 再跑受影响 API style 的 `scripts/run_live_llm_contract_tests.sh`（覆盖首轮规划与工具往返） |
+| 回答呈现与富组件 (`packages/answer_ui/`, `answer_media_projector.dart`, `ToolUiRendererRegistry`) | 核对 `docs/architecture/answer-ui-framework.md` 与 `flutter-ui-design` Skill → 跑 `packages/answer_ui` 测试、`inline_components_test.dart`、`streaming_timeline_projection_test.dart` |
+
 ## 涉及多种输出时，按整轮判断交付
 
 逐项对照用户要求，区分取证材料、执行过程、可独立使用的成果和补充正文。同一形式可以承担不同作用。图可以是用户要的成品，也可以只是解释所需的证据。
