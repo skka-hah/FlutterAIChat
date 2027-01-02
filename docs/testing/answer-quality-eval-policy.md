@@ -59,7 +59,11 @@ ANSWER_QUALITY_EVAL_OUT=build/answer_quality_eval/v0_dev \
 fvm flutter test --no-pub --tags live-headless-agent \
   test/integration/chat_send_live/answer_quality_eval_collector_test.dart
 
-# 2) 渲染 Artifact 截图 + L1 硬检查 + 多模态 Rubric 打分 + 生成本地审阅页
+# 2) 离屏 390px 渲染全部 Flutter 原生截图（初始 + 交互后）
+ANSWER_QUALITY_EVAL_RENDER_DIR=build/answer_quality_eval/v0_dev \
+fvm flutter test --no-pub test/widgets/answer_quality_eval_renderer_test.dart
+
+# 3) 渲染 Artifact 截图 + L1 硬检查 + 多模态 Rubric 打分 + 生成本地审阅页
 /Applications/Xcode.app/Contents/Developer/usr/bin/python3 \
   scripts/answer_quality_eval.py score \
   --run-dir build/answer_quality_eval/v0_dev \
