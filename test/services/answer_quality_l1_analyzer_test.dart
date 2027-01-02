@@ -128,6 +128,62 @@ root = Callout("改写", "层叠的木构件托起屋檐。", "tip")
       expect(report.failures, contains('ungrounded_citations:1'));
     });
 
+    test('distinguishes create_application tier mismatch and allows final_delivery visuals',
+        () {
+      final appEvent = ChatEvent(
+        turnId: 1,
+        groupId: 1,
+        sequence: 1,
+        eventType: ChatEventType.toolResult,
+        content: 'ok',
+        payloadJson: const {
+          'toolName': 'create_application',
+          'status': 'success',
+          'data': {'id': 'commute-app'},
+        },
+        createdAt: DateTime(2027, 1, 2),
+      );
+      final appMismatch = analyzer.analyze(
+        answer: '点击上方应用卡片即可使用。',
+        events: [appEvent],
+        expectRichUi: true,
+        expectInteractive: true,
+        expectVisualization: false,
+        isRestraintControl: false,
+        allowTools: false,
+      );
+      expect(appMismatch.passed, isFalse);
+      expect(appMismatch.applicationCount, 1);
+      expect(
+        appMismatch.failures,
+        contains('tier_mismatch_used_create_application_instead_of_native_ui'),
+      );
+
+      final vizEvent = ChatEvent(
+        turnId: 2,
+        groupId: 1,
+        sequence: 1,
+        eventType: ChatEventType.toolResult,
+        content: 'ok',
+        payloadJson: const {
+          'toolName': 'create_visualization',
+          'status': 'success',
+          'data': {'id': 'moon-viz', 'type': 'html'},
+        },
+        createdAt: DateTime(2027, 1, 2),
+      );
+      final finalDeliveryViz = analyzer.analyze(
+        answer: '',
+        events: [vizEvent],
+        expectRichUi: false,
+        expectInteractive: true,
+        expectVisualization: true,
+        isRestraintControl: false,
+        allowTools: true,
+      );
+      expect(finalDeliveryViz.passed, isTrue);
+    });
+
     test('eval dataset and rubric files maintain balanced Dev/Holdout splits and weights',
         () {
       final dataset = jsonDecode(

@@ -3,12 +3,12 @@ library;
 
 import 'dart:convert';
 import 'dart:io';
-import 'dart:typed_data';
 
 import 'package:ai_chat/providers/chat_dependency_providers.dart';
 import 'package:ai_chat/theme/app_theme.dart';
 import 'package:ai_chat/widgets/chat_blocks/final_response_block.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
@@ -62,7 +62,8 @@ Future<bool> _probeNativeInteraction({
     final targets = find.byType(InkWell);
     if (targets.evaluate().isNotEmpty) {
       await tester.tap(targets.first, warnIfMissed: false);
-      await tester.pumpAndSettle();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 350));
       interacted = true;
     }
   } else if (kind == 'controls') {
@@ -70,17 +71,51 @@ Future<bool> _probeNativeInteraction({
     if (sliders.evaluate().isNotEmpty) {
       final box = tester.getRect(sliders.first);
       await tester.tapAt(Offset(box.left + box.width * 0.82, box.center.dy));
-      await tester.pumpAndSettle();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 350));
       interacted = true;
     }
     final segments = find.byType(InkWell);
     if (segments.evaluate().length >= 2) {
       await tester.tap(segments.at(1), warnIfMissed: false);
-      await tester.pumpAndSettle();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 350));
       interacted = true;
     }
   }
   return interacted;
+}
+
+/// Loads Lucide icon font from FontManifest.json and pairs JetBrainsMono with
+/// NotoSansCJKsc so icons and CJK code comments render cleanly offscreen.
+Future<void> _loadExtraEvalFonts() async {
+  try {
+    final manifestJson = await rootBundle.loadString('FontManifest.json');
+    final manifest = jsonDecode(manifestJson);
+    if (manifest is List) {
+      for (final entry in manifest.whereType<Map>()) {
+        final family = entry['family'];
+        if (family is! String || !family.toLowerCase().contains('lucide')) {
+          continue;
+        }
+        final fonts = entry['fonts'];
+        if (fonts is! List || fonts.isEmpty) continue;
+        final loader = FontLoader(family);
+        for (final font in fonts.whereType<Map>()) {
+          final asset = font['asset'];
+          if (asset is String && asset.isNotEmpty) {
+            loader.addFont(rootBundle.load(asset));
+          }
+        }
+        await loader.load();
+      }
+    }
+  } catch (_) {}
+
+  final monoWithCjk = FontLoader('JetBrainsMono')
+    ..addFont(rootBundle.load('fonts/JetBrainsMono-Regular.ttf'))
+    ..addFont(rootBundle.load('fonts/NotoSansCJKsc-Regular.otf'));
+  await monoWithCjk.load();
 }
 
 void main() {
@@ -91,6 +126,7 @@ void main() {
     'renders collected Answer Quality Eval cases at 390px phone width',
     (tester) async {
       await loadGoldenTestFonts();
+      await _loadExtraEvalFonts();
       final runDir = Directory(renderDirPath);
       final manifestFile = File(p.join(runDir.path, 'manifest.json'));
       expect(manifestFile.existsSync(), isTrue,
@@ -163,7 +199,8 @@ void main() {
             ),
           ),
         );
-        await tester.pumpAndSettle();
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 350));
         final exc = tester.takeException();
         if (exc != null) {
           renderException = exc.toString();

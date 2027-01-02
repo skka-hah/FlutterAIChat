@@ -161,7 +161,10 @@ void main() {
               .toList();
           answer = finalEvents.isEmpty ? '' : (finalEvents.last.content ?? '');
 
-          for (final data in harness.llmRequestDoneEvents()) {
+          for (final entry in harness.llmRequestDoneEvents()) {
+            final data = entry['data'] is Map
+                ? (entry['data'] as Map).cast<String, dynamic>()
+                : entry;
             usage['requests'] = (usage['requests'] ?? 0) + 1;
             usage['inputTokens'] = (usage['inputTokens'] ?? 0) +
                 ((data['inputTokens'] as num?)?.toInt() ?? 0);

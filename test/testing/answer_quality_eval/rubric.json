@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "rubricVersion": "1.0.0",
+  "rubricVersion": "1.1.0",
   "description": "Multimodal white-box scoring rubric for FlutterAIChat answer richness, correctness, visual semantics, interactivity, and restraint.",
   "hardCapMaxScoreOnFailure": 50,
   "promptBudgetMaxIncreasePct": 5.0,
@@ -42,9 +42,9 @@
       "weight": 20,
       "hardFailOnZero": true,
       "anchors": {
-        "2": "手机 390px 视口排版舒适、层次清晰、无套娃卡片/溢出/遮挡；图表数值、标签、物理/几何方向与现实语义完全一致。",
-        "1": "整体可读但存在轻微视觉瑕疵（如组件分组割裂、标签略挤、次要配图缺位）。",
-        "0": "存在明显视觉/物理语义错误（如水位高低画反、月相受光面错误、图表数值错位）或严重遮挡、白屏、截断。"
+        "2": "手机 390px 视口排版舒适、层次清晰、无套娃卡片与遮挡；多维对比/图表在窄屏展示完整或采用最贴合手机的结构；图表数值、标签、物理/几何方向与现实语义完全一致。",
+        "1": "整体可读可用，但存在可接受的次要呈现瑕疵（例如多列 Markdown 表格在窄屏需轻度横滑、组件分组略割裂、标签略挤，或未能选用更贴合手机的 CompareView 等结构）。",
+        "0": "存在硬伤级视觉/物理语义错误（如水位高低画反、月相受光面错误、图表数值错位）、白屏、文字重叠遮挡，或内容被死截断且无法滚动查看。"
       }
     },
     {

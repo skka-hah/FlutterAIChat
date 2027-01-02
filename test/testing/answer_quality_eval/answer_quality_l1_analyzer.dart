@@ -36,6 +36,7 @@ class AnswerQualityL1Report {
     required this.toolErrors,
     required this.artifactCount,
     required this.artifactTypes,
+    required this.applicationCount,
     required this.ungroundedCitations,
     required this.answerChars,
   });
@@ -57,6 +58,7 @@ class AnswerQualityL1Report {
   final List<Map<String, String>> toolErrors;
   final int artifactCount;
   final List<String> artifactTypes;
+  final int applicationCount;
   final List<String> ungroundedCitations;
   final int answerChars;
 
@@ -78,6 +80,7 @@ class AnswerQualityL1Report {
         'toolErrors': toolErrors,
         'artifactCount': artifactCount,
         'artifactTypes': artifactTypes,
+        'applicationCount': applicationCount,
         'ungroundedCitations': ungroundedCitations,
         'answerChars': answerChars,
       };
@@ -266,6 +269,7 @@ $artifactLabelLayoutScript
     final toolCalls = <String>[];
     final toolErrors = <Map<String, String>>[];
     final artifactTypes = <String>[];
+    var applicationCount = 0;
 
     for (final event in events) {
       final payload = event.payloadJson;
@@ -278,6 +282,9 @@ $artifactLabelLayoutScript
           if (data is Map && data['type'] is String) {
             artifactTypes.add(data['type'] as String);
           }
+        } else if (name == 'create_application' &&
+            payload['status'] == ToolExecutionStatus.success.name) {
+          applicationCount++;
         }
       } else if (event.eventType == ChatEventType.toolError &&
           payload != null) {
@@ -298,7 +305,9 @@ $artifactLabelLayoutScript
       enforceCitationGrounding: true,
     );
 
-    if (answer.trim().isEmpty) {
+    if (answer.trim().isEmpty &&
+        artifactTypes.isEmpty &&
+        applicationCount == 0) {
       failures.add('empty_final_answer');
     }
     if (parseDiagnostics.isNotEmpty) {
@@ -336,7 +345,12 @@ $artifactLabelLayoutScript
       if (expectVisualization && artifactTypes.isEmpty) {
         failures.add('expected_visualization_artifact_missing');
       }
-      if (expectInteractive &&
+      if (expectRichUi &&
+          !expectVisualization &&
+          uiBlockCount == 0 &&
+          applicationCount > 0) {
+        failures.add('tier_mismatch_used_create_application_instead_of_native_ui');
+      } else if (expectInteractive &&
           !expectVisualization &&
           !hasInteractiveControl) {
         failures.add('expected_interactive_ui_control_missing');
@@ -370,6 +384,7 @@ $artifactLabelLayoutScript
       toolErrors: toolErrors,
       artifactCount: artifactTypes.length,
       artifactTypes: artifactTypes,
+      applicationCount: applicationCount,
       ungroundedCitations: grade.ungroundedCitations,
       answerChars: answer.length,
     );

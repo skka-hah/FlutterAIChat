@@ -313,9 +313,11 @@ def _build_judge_prompt(
         "你必须同时结合用户提问、必须达成目标、完整回答原文、L1 程序检查结果以及附带的手机端真实渲染截图（若有）进行客观打分。\n"
         "特别注意：\n"
         "1. 仔细检查附带截图中的图形、数值、标签、物理/几何方向（如水位高低、受光方向、齿比大小）是否与事实一致；视觉语义错了必须在 C3 给 0 分！\n"
-        "2. 克制反例（isRestraintControl=true）严禁使用 UI 卡片或多余工具，违规必须在 C2 给 0 分。\n"
-        "3. 不因单纯堆砌复杂卡片而加分，只看是否真正提升用户理解与行动效率。\n"
-        "4. 每个维度必须给出 0/1/2 整数分、一句话具体证据，并在整体上标注最主要的单一扣分负责层（无扣分填 none）。\n\n"
+        "2. 注意：手机端 390px 下多列 Markdown 表格右侧边缘渐隐表示「支持横向滑动查看」，并非不可读的死截断——这类表格属于可接受的次要瑕疵（C3 最多扣到 1 分，不得因此给 0 分；但若换用更适配手机的 CompareView 则可达 2 分）。\n"
+        "3. 克制反例（isRestraintControl=true）严禁使用 UI 卡片或多余工具，违规必须在 C2 给 0 分。\n"
+        "4. 若本轮工具轨迹里包含 `create_application`，说明模型创建了独立应用卡片（未在聊天气泡内联渲染），请按「层级错配（该用轻量原生 ui 却误开重型独立应用）」评判，不要误判为模型凭空编造。\n"
+        "5. 不因单纯堆砌复杂卡片而加分，只看是否真正提升用户理解与行动效率。\n"
+        "6. 每个维度必须给出 0/1/2 整数分、一句话具体证据，并在整体上标注最主要的单一扣分负责层（无扣分填 none）。\n\n"
         f"### 评分量表（Rubric v{rubric.get('rubricVersion')}）\n"
         + "\n".join(criteria_lines)
         + f"\n\n允许的根因标签: [{allowed_tags}]\n\n"
@@ -988,6 +990,7 @@ def _cmd_score(args: argparse.Namespace) -> int:
     manifest = _read_json(run_dir / "manifest.json")
     rubric_path = Path(args.rubric or manifest.get("rubricPath") or "test/testing/answer_quality_eval/rubric.json")
     rubric = _read_json(rubric_path)
+    manifest["rubricHash"] = _sha256_bytes(rubric_path.read_bytes())
     judge_provider = (
         None
         if args.skip_judge
